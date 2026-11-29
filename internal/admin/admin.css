@@ -127,7 +127,6 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 .admin-header{display:grid;gap:10px;min-width:0}
 .admin-header .brand{padding:0;min-width:0}
 .admin-header-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;min-width:0}
-.top .admin-language{width:auto;max-width:100%;height:auto;min-height:32px;padding:4px 30px 4px 10px;font-size:13px}
 .top .brand .brand-lockup{align-items:center;flex-wrap:wrap;gap:8px;overflow-wrap:anywhere}
 @media(max-width:1000px){.admin-header{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}.admin-header .brand{flex:1 1 0}.admin-header-controls{justify-content:flex-end}}
 @media(max-width:540px){.admin-section{display:none}}
