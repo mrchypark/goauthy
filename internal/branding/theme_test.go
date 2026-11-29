@@ -259,7 +259,7 @@ func TestLoginAppearanceValidationCSSAndCopyFallback(t *testing.T) {
 	css := theme.CSS()
 	for _, rule := range []string{
 		"body.auth-page .auth-panel{width:min(100%,640px);max-width:640px}",
-		"body.auth-page .auth-topbar .auth-brand{margin-inline:auto}",
+		"body.auth-page .auth-topbar{display:grid;grid-template-columns:1fr auto 1fr}body.auth-page .auth-topbar .auth-brand{grid-column:2;justify-self:center;margin-inline:auto}body.auth-page .auth-topbar>:last-child:not(.auth-brand){grid-column:3;justify-self:end}",
 	} {
 		if !strings.Contains(css, rule) {
 			t.Errorf("CSS missing %q: %s", rule, css)
