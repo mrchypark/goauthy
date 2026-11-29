@@ -242,7 +242,7 @@ func TestRBACPagesCommonBrand(t *testing.T) {
 	handoffReq := httptest.NewRequest(http.MethodGet, "/tenant/account/connection-handoffs/missing", nil)
 	handoffW := httptest.NewRecorder()
 	h.ConnectionHandoffPage(handoffW, handoffReq)
-	for _, want := range []string{`· Acme ID</title>`, `href="/tenant/auth/v1/theme/acme/2"`, `<p class="eyebrow">Acme ID · `} {
+	for _, want := range []string{`· Acme ID</title>`, `href="/tenant/auth/v1/theme/acme/2"`, `<p class="eyebrow">Connection consent</p>`} {
 		if !strings.Contains(handoffW.Body.String(), want) {
 			t.Fatalf("handoff missing %q in %s", want, handoffW.Body.String())
 		}
