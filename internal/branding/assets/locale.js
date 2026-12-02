@@ -9,6 +9,8 @@
     'Theme': '테마', 'System': '시스템', 'Light': '라이트', 'Dark': '다크',
     'Sign in': '로그인', 'Username': '이메일 또는 사용자 이름', 'Email or username': '이메일 또는 사용자 이름', 'Password': '비밀번호',
     'Signing in…': '로그인 중…',
+    'Verifying your sign-in… Security checks may take a few seconds after failed attempts.': '로그인을 확인하는 중입니다… 이전 실패 이력이 있는 경우 보안 확인을 위해 몇 초 이상 걸릴 수 있습니다.',
+    'Repeated failed attempts add a security delay before the next response.': '로그인 실패가 반복되면 보안을 위해 응답이 지연될 수 있습니다.',
     'Login failed': '로그인하지 못했습니다',
     'Too many attempts': '시도 횟수가 많습니다.',
     'Sign-in temporarily unavailable': '로그인 서비스를 일시적으로 사용할 수 없습니다.',
@@ -63,7 +65,17 @@
     if (loginForm) {
       const progress = document.querySelector('[data-login-progress]');
       const submitButton = document.getElementById('login-submit');
-      let submitting = false;
+      let submitting = false, delayHintTimer = 0;
+      const clearDelayHint = () => {
+        if (delayHintTimer && typeof globalThis.clearTimeout === 'function') { globalThis.clearTimeout(delayHintTimer); }
+        delayHintTimer = 0;
+        if (progress) {
+          if (typeof progress.setAttribute === 'function') {
+            progress.setAttribute('data-i18n', 'Signing in…');
+          }
+          progress.textContent = t('Signing in…');
+        }
+      };
       loginForm.addEventListener('submit', event => {
         if (event.defaultPrevented) return;
         if (submitting) {
@@ -72,11 +84,22 @@
         }
         submitting = true;
         if (submitButton) submitButton.disabled = true;
-        if (progress) progress.hidden = false;
+        if (progress) {
+          progress.hidden = false;
+          if (typeof globalThis.setTimeout === 'function') {
+            delayHintTimer = globalThis.setTimeout(() => {
+              if (typeof progress.setAttribute === 'function') {
+                progress.setAttribute('data-i18n', 'Verifying your sign-in… Security checks may take a few seconds after failed attempts.');
+              }
+              progress.textContent = t('Verifying your sign-in… Security checks may take a few seconds after failed attempts.');
+            }, 2500);
+          }
+        }
         loginForm.setAttribute('aria-busy', 'true');
       });
       window.addEventListener('pageshow', () => {
         submitting = false;
+        clearDelayHint();
         if (submitButton) submitButton.disabled = false;
         if (progress) progress.hidden = true;
         loginForm.removeAttribute('aria-busy');
