@@ -37,6 +37,18 @@ func TestGlobalCSSHandlerGetAndHead(t *testing.T) {
 	if head.Header().Get("Content-Type") != "text/css" || head.Header().Get("Cache-Control") != globalCSSCacheControl || head.Header().Get("Content-Length") != strconv.Itoa(get.Body.Len()) {
 		t.Fatalf("HEAD headers=%v", head.Header())
 	}
+
+	etag := get.Header().Get("ETag")
+	if etag == "" {
+		t.Fatal("missing ETag header")
+	}
+	notModifiedReq := httptest.NewRequest(http.MethodGet, "/auth/v1/theme/global.css", nil)
+	notModifiedReq.Header.Set("If-None-Match", etag)
+	notModified := httptest.NewRecorder()
+	handler.ServeHTTP(notModified, notModifiedReq)
+	if notModified.Code != http.StatusNotModified || notModified.Body.Len() != 0 {
+		t.Fatalf("304 status=%d body=%d", notModified.Code, notModified.Body.Len())
+	}
 }
 func TestGlobalCSSHandlerMethodBoundary(t *testing.T) {
 	t.Parallel()
