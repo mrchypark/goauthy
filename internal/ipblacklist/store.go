@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/netip"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/storage"
@@ -42,10 +43,30 @@ type CheckResult struct {
 	Entry   *Entry `json:"entry,omitempty"`
 }
 
+type cachedEntry struct {
+	prefix netip.Prefix
+	entry  Entry
+}
+
+type blacklistSnapshot struct {
+	valid      bool
+	count      int64
+	sumUpdated int64
+	entries    []cachedEntry
+}
+
 type Store struct {
 	db         *rhiza.DB
 	now        func() time.Time
 	maxEntries int
+	mu         sync.RWMutex
+	cache      blacklistSnapshot
+}
+
+func (s *Store) invalidateCache() {
+	s.mu.Lock()
+	s.cache = blacklistSnapshot{}
+	s.mu.Unlock()
 }
 
 func NewStore(db *rhiza.DB, maxEntries int) *Store {
@@ -178,6 +199,7 @@ func (s *Store) Add(ctx context.Context, rawPrefix, note string, expiresAt *time
 		return Entry{}, err
 	}
 	if resp.RowsAffected > 0 {
+		s.invalidateCache()
 		// Linearizably read the stored row so replays with an advanced clock
 		// still return the original timestamps.
 		got, qerr := s.Get(ctx, rawPrefix)
@@ -240,6 +262,7 @@ func (s *Store) Update(ctx context.Context, rawPrefix string, note string, expir
 		return Entry{}, err
 	}
 	if resp.RowsAffected > 0 {
+		s.invalidateCache()
 		// Return the actual stored row unchanged so concurrent updates cannot
 		// cause us to return fabricated stale data.
 		got, qerr := s.Get(ctx, rawPrefix)
@@ -288,6 +311,7 @@ func (s *Store) Delete(ctx context.Context, rawPrefix string, requestID string) 
 		return err
 	}
 	if resp.RowsAffected > 0 {
+		s.invalidateCache()
 		return nil
 	}
 	// Zero-row: check if it was an idempotent replay or truly absent.
@@ -317,78 +341,147 @@ func (s *Store) Check(ctx context.Context, rawIP string) (CheckResult, error) {
 	}
 	addr = addr.Unmap()
 
+	count, sumUpdated, err := s.snapshotMeta(ctx)
+	if err != nil {
+		return CheckResult{}, err
+	}
+	if count == 0 {
+		return CheckResult{Matched: false}, nil
+	}
+
+	s.mu.RLock()
+	snap := s.cache
+	s.mu.RUnlock()
+
+	if !snap.valid || snap.count != count || snap.sumUpdated != sumUpdated {
+		snap, err = s.loadSnapshot(ctx)
+		if err != nil {
+			return CheckResult{}, err
+		}
+	}
+
+	now := s.timeNow().UnixMilli()
+	for i := range snap.entries {
+		ce := &snap.entries[i]
+		if !ce.prefix.Contains(addr) {
+			continue
+		}
+		if ce.entry.ExpiresAtUnixMs != nil && *ce.entry.ExpiresAtUnixMs <= now {
+			continue
+		}
+		matched := ce.entry
+		if ce.entry.ExpiresAtUnixMs != nil {
+			exp := *ce.entry.ExpiresAtUnixMs
+			matched.ExpiresAtUnixMs = &exp
+		}
+		return CheckResult{Matched: true, Prefix: matched.Prefix, Entry: &matched}, nil
+	}
+	return CheckResult{Matched: false}, nil
+}
+
+func (s *Store) snapshotMeta(ctx context.Context) (int64, int64, error) {
+	meta, err := s.db.Query(ctx, rhiza.QueryRequest{
+		SQL:         `SELECT COUNT(*), COALESCE(SUM(updated_at_unix_ms), 0) FROM ip_blacklist_entries`,
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(meta.Rows) != 1 || len(meta.Rows[0]) != 2 {
+		return 0, 0, ErrInvalid
+	}
+	count, ok := meta.Rows[0][0].(int64)
+	if !ok {
+		return 0, 0, ErrInvalid
+	}
+	sumUpdated, ok := toInt64(meta.Rows[0][1])
+	if !ok {
+		return 0, 0, ErrInvalid
+	}
+	return count, sumUpdated, nil
+}
+
+func toInt64(v any) (int64, bool) {
+	switch x := v.(type) {
+	case int64:
+		return x, true
+	case float64:
+		return int64(x), true
+	default:
+		return 0, false
+	}
+}
+
+func (s *Store) loadSnapshot(ctx context.Context) (blacklistSnapshot, error) {
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL:         `SELECT prefix, note, expires_at_unix_ms, created_at_unix_ms, updated_at_unix_ms FROM ip_blacklist_entries`,
 		Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
-		return CheckResult{}, err
+		return blacklistSnapshot{}, err
 	}
 
-	now := s.timeNow().UnixMilli()
-	var best *Entry
-	bestBits := -1
-
+	entries := make([]cachedEntry, 0, len(result.Rows))
+	var sumUpdated int64
 	for _, row := range result.Rows {
 		if len(row) != 5 {
-			return CheckResult{}, ErrInvalid
+			return blacklistSnapshot{}, ErrInvalid
 		}
 		prefixStr, ok := row[0].(string)
 		if !ok {
-			return CheckResult{}, ErrInvalid
+			return blacklistSnapshot{}, ErrInvalid
 		}
 		note, _ := row[1].(string)
 		var expiresMs *int64
 		if row[2] != nil {
 			e, ok := row[2].(int64)
 			if !ok {
-				return CheckResult{}, ErrInvalid
+				return blacklistSnapshot{}, ErrInvalid
 			}
 			expiresMs = &e
 		}
 		createdMs, ok := row[3].(int64)
 		if !ok {
-			return CheckResult{}, ErrInvalid
+			return blacklistSnapshot{}, ErrInvalid
 		}
 		updatedMs, ok := row[4].(int64)
 		if !ok {
-			return CheckResult{}, ErrInvalid
+			return blacklistSnapshot{}, ErrInvalid
 		}
-
-		contains, err := prefixContains(prefixStr, addr)
-		if err != nil {
-			return CheckResult{}, err
-		}
-		if !contains {
-			continue
-		}
-
 		p, err := netip.ParsePrefix(prefixStr)
 		if err != nil {
-			return CheckResult{}, ErrInvalid
+			return blacklistSnapshot{}, ErrInvalid
 		}
-		if p.Bits() <= bestBits {
-			continue
-		}
-
-		if expiresMs != nil && *expiresMs <= now {
-			continue
-		}
-
-		bestBits = p.Bits()
-		best = &Entry{
-			Prefix:          prefixStr,
-			Note:            note,
-			ExpiresAtUnixMs: expiresMs,
-			CreatedAtUnixMs: createdMs,
-			UpdatedAtUnixMs: updatedMs,
-		}
+		sumUpdated += updatedMs
+		entries = append(entries, cachedEntry{
+			prefix: p,
+			entry: Entry{
+				Prefix:          prefixStr,
+				Note:            note,
+				ExpiresAtUnixMs: expiresMs,
+				CreatedAtUnixMs: createdMs,
+				UpdatedAtUnixMs: updatedMs,
+			},
+		})
 	}
 
-	if best == nil {
-		return CheckResult{Matched: false}, nil
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].prefix.Bits() != entries[j].prefix.Bits() {
+			return entries[i].prefix.Bits() > entries[j].prefix.Bits()
+		}
+		return entries[i].entry.Prefix < entries[j].entry.Prefix
+	})
+
+	snap := blacklistSnapshot{
+		valid:      true,
+		count:      int64(len(entries)),
+		sumUpdated: sumUpdated,
+		entries:    entries,
 	}
-	return CheckResult{Matched: true, Prefix: best.Prefix, Entry: best}, nil
+	s.mu.Lock()
+	s.cache = snap
+	s.mu.Unlock()
+	return snap, nil
 }
 
 func (s *Store) List(ctx context.Context) ([]Entry, error) {
