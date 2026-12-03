@@ -35,7 +35,7 @@ func testManagedHostCrossVoterCAS(t *testing.T, protocol string) {
 	start := make(chan struct{})
 	results := make(chan result, 2)
 	for i := range 2 {
-		db, err := NewDatabase(hosts[i])
+		db, err := NewRetryingDatabase(hosts[i])
 		if err != nil {
 			t.Fatal(err)
 		}
