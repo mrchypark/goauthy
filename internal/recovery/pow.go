@@ -37,14 +37,14 @@ const (
 // server stores only a SHA-256 digest of the unsigned challenge, never its
 // secret-derived value or the solved counter.
 type ProofOfWork struct {
-	db     *rhiza.DB
+	db     storage.Database
 	secret string
 	now    func() time.Time
 	random io.Reader
 }
 
-func NewProofOfWork(db *rhiza.DB, resetKey []byte) (*ProofOfWork, error) {
-	if db == nil || len(resetKey) != sha256.Size {
+func NewProofOfWork(db storage.Database, resetKey []byte) (*ProofOfWork, error) {
+	if storage.IsNilDatabase(db) || len(resetKey) != sha256.Size {
 		return nil, ErrInvalidProof
 	}
 	return &ProofOfWork{
@@ -74,7 +74,7 @@ func (p *ProofOfWork) IssueForPeer(ctx context.Context, peer string, difficulty 
 }
 
 func (p *ProofOfWork) issue(ctx context.Context, peer string, difficulty uint8, ttl time.Duration) (string, error) {
-	if p == nil || p.db == nil || difficulty < 10 || difficulty > 98 || ttl < time.Second || ttl > MaxProofTTL {
+	if p == nil || storage.IsNilDatabase(p.db) || difficulty < 10 || difficulty > 98 || ttl < time.Second || ttl > MaxProofTTL {
 		return "", ErrInvalidProof
 	}
 	now := p.now().UTC().Truncate(time.Second)
@@ -132,7 +132,7 @@ func (p *ProofOfWork) issue(ctx context.Context, peer string, difficulty uint8, 
 // the same Rhiza mutation. An expiry equal to now remains valid, matching
 // spow's second-precision contract.
 func (p *ProofOfWork) VerifyAndConsume(ctx context.Context, solved string) error {
-	if p == nil || p.db == nil {
+	if p == nil || storage.IsNilDatabase(p.db) {
 		return ErrInvalidProof
 	}
 	difficulty, expires, challenge, ok := p.parseSolved(solved)

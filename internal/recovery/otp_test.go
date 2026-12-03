@@ -68,7 +68,7 @@ func otpTestToken(t *testing.T, fill byte) (string, string) {
 	return token, digest
 }
 
-func otpScalar(t *testing.T, db *rhiza.DB, sql string, args ...any) int64 {
+func otpScalar(t *testing.T, db storage.Database, sql string, args ...any) int64 {
 	t.Helper()
 	result, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: sql, Args: args, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {

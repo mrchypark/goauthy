@@ -3,7 +3,6 @@ package backupschedule
 import (
 	"context"
 	"errors"
-	"github.com/mrchypark/rhiza"
 	"time"
 )
 
@@ -11,8 +10,8 @@ import (
 // a per-attempt deadline. Failed attempts are reported; the next future slot is
 // then selected. Missed slots are not replayed in a catch-up burst. Report must
 // not log credentials from provider errors and must return promptly.
-func (s *Schedule) Run(ctx context.Context, db *rhiza.DB, scope string, location *time.Location, lease, timeout time.Duration, job func(context.Context) error, report func(time.Time, bool, error)) error {
-	if s == nil || db == nil || scope == "" || len(scope) > 4096 || location == nil || lease < time.Second || lease > time.Hour || timeout <= 0 || job == nil || report == nil {
+func (s *Schedule) Run(ctx context.Context, db database, scope string, location *time.Location, lease, timeout time.Duration, job func(context.Context) error, report func(time.Time, bool, error)) error {
+	if s == nil || invalidDatabase(db) || scope == "" || len(scope) > 4096 || location == nil || lease < time.Second || lease > time.Hour || timeout <= 0 || job == nil || report == nil {
 		return errors.New("invalid backup dispatcher configuration")
 	}
 	for {

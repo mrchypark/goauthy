@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"reflect"
 	"time"
 
 	"github.com/mrchypark/rhiza"
@@ -32,10 +33,14 @@ type Cursor struct {
 	Sequence int64
 }
 
-type Store struct{ db *rhiza.DB }
+type database interface {
+	Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error)
+}
 
-func NewStore(db *rhiza.DB) (*Store, error) {
-	if db == nil {
+type Store struct{ db database }
+
+func NewStore(db database) (*Store, error) {
+	if db == nil || (reflect.ValueOf(db).Kind() == reflect.Pointer && reflect.ValueOf(db).IsNil()) {
 		return nil, ErrInvalid
 	}
 	return &Store{db: db}, nil

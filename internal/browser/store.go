@@ -99,7 +99,7 @@ func SchemaStatements() []rhiza.SQLStatement {
 }
 
 type Store struct {
-	db          *rhiza.DB
+	db          storage.Database
 	idleTimeout time.Duration
 	now         func() time.Time
 }
@@ -107,8 +107,8 @@ type Store struct {
 // NewStore uses a 90 minute idle lifetime unless one explicit positive
 // duration is supplied. The optional argument preserves the original call
 // shape while allowing deployments to set a stricter policy.
-func NewStore(db *rhiza.DB, idleTimeout ...time.Duration) (*Store, error) {
-	if db == nil {
+func NewStore(db storage.Database, idleTimeout ...time.Duration) (*Store, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, errors.New("browser store requires Rhiza DB")
 	}
 	if len(idleTimeout) > 1 || (len(idleTimeout) == 1 && idleTimeout[0] <= 0) {

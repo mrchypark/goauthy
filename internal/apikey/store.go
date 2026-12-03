@@ -60,7 +60,7 @@ type Principal struct {
 	digest string
 }
 type Store struct {
-	db              *rhiza.DB
+	db              storage.Database
 	now             func() time.Time
 	random          func([]byte) (int, error)
 	beforeMutation  func()
@@ -69,8 +69,8 @@ type Store struct {
 	OnAuthFailure   func(context.Context, string)
 }
 
-func NewStore(db *rhiza.DB) (*Store, error) {
-	if db == nil {
+func NewStore(db storage.Database) (*Store, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, ErrInvalid
 	}
 	return &Store{db: db, now: time.Now, random: rand.Read}, nil

@@ -12,6 +12,14 @@ if [ "${1-}" = --login-e2e-diagnostics ]; then
 fi
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+if [ "${CONFIRMATION_RECOVERY_OVERLAY:-0}" = 1 ]; then
+	if [ "$login_e2e_diagnostics" = 1 ]; then
+		echo "--login-e2e-diagnostics cannot be combined with CONFIRMATION_RECOVERY_OVERLAY=1" >&2
+		exit 2
+	fi
+	go test -tags=confirmationproof "$@"
+	exit
+fi
 baseline_ref=${CONFIRMATION_BASELINE_REF:-}
 if [ -n "$baseline_ref" ]; then
 	# Pin both production call sites to the same commit for handler measurements.
@@ -31,12 +39,7 @@ printf '\nvar _ = storage.Execute\n' >> "$tmp/store.go"
 # virtual production file and remove their duplicate declarations from the test.
 awk '/^type confirmationKey / {copy=1} /^func confirmationFixture/ {copy=0} copy {print}' internal/browser/confirmation_overlay_test.go >> "$tmp/store.go"
 awk '/^type confirmationKey / {skip=1} /^func confirmationFixture/ {skip=0} !skip {print}' internal/browser/confirmation_overlay_test.go | sed '/^[[:space:]]*"strings"$/d' > "$tmp/confirmation_overlay_test.go"
-awk '{gsub(/db.Execute\(ctx, request\)/, "confirmationRecoveryExecute(ctx, db, request)"); print}' internal/storage/migrate.go > "$tmp/migrate.go"
 if [ "$login_e2e_diagnostics" = 1 ]; then
-	if [ "${CONFIRMATION_RECOVERY_OVERLAY:-0}" = 1 ]; then
-		echo "--login-e2e-diagnostics cannot be combined with CONFIRMATION_RECOVERY_OVERLAY=1" >&2
-		exit 2
-	fi
 	awk '
 	BEGIN { begin="// BEGIN_E2E_DIAGNOSTIC_HELPERS"; end="// END_E2E_DIAGNOSTIC_HELPERS" }
 	$0 == begin { begins++; if (inside) bad=1; inside=1; next }
@@ -190,5 +193,5 @@ AWK
 	mv "$tmp/handler.instrumented.go" "$tmp/handler.go"
 	cat "$tmp/e2e-diagnostic-helpers.go" >> "$tmp/handler.go"
 fi
-jq -n --arg recovery "${CONFIRMATION_RECOVERY_OVERLAY:-0}" --arg diagnostics "$login_e2e_diagnostics" --arg store "$root/internal/browser/store.go" --arg newstore "$tmp/store.go" --arg test "$root/internal/browser/confirmation_overlay_test.go" --arg newtest "$tmp/confirmation_overlay_test.go" --arg handler "$root/internal/login/handler.go" --arg newhandler "$tmp/handler.go" --arg migrate "$root/internal/storage/migrate.go" --arg newmigrate "$tmp/migrate.go" --arg loginTest "$root/internal/login/end_to_end_cost_test.go" --arg newLoginTest "$tmp/end_to_end_cost_test.go" '{Replace: (if $recovery == "1" then {($migrate):$newmigrate} else {($store):$newstore,($test):$newtest,($handler):$newhandler} + (if $diagnostics == "1" then {($loginTest):$newLoginTest} else {} end) end)}' > "$tmp/overlay.json"
+jq -n --arg diagnostics "$login_e2e_diagnostics" --arg store "$root/internal/browser/store.go" --arg newstore "$tmp/store.go" --arg test "$root/internal/browser/confirmation_overlay_test.go" --arg newtest "$tmp/confirmation_overlay_test.go" --arg handler "$root/internal/login/handler.go" --arg newhandler "$tmp/handler.go" --arg loginTest "$root/internal/login/end_to_end_cost_test.go" --arg newLoginTest "$tmp/end_to_end_cost_test.go" '{Replace: ({($store):$newstore,($test):$newtest,($handler):$newhandler} + (if $diagnostics == "1" then {($loginTest):$newLoginTest} else {} end))}' > "$tmp/overlay.json"
 go test -overlay="$tmp/overlay.json" -tags=confirmationproof "$@"

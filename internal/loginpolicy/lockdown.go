@@ -13,10 +13,13 @@ import (
 )
 
 type LockdownStore struct {
-	db *rhiza.DB
+	db storage.Database
 }
 
-func NewLockdownStore(db *rhiza.DB) *LockdownStore {
+func NewLockdownStore(db storage.Database) *LockdownStore {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
 	return &LockdownStore{db: db}
 }
 

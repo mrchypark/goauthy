@@ -2494,6 +2494,35 @@ func TestMetricsMuxPreservesNativeObjectStoreDisabledNotFound(t *testing.T) {
 	assertArchiveStatsUnavailable(t, response.Body.Bytes())
 }
 
+func TestManagedMetricsMuxNilObjectStoreHandlerDoesNotPanic(t *testing.T) {
+	const token = "metrics-test-token"
+	mux := newMetricsMux(metrics.NewRegistry(), token, nil, nil)
+
+	unauth := httptest.NewRecorder()
+	mux.ServeHTTP(unauth, httptest.NewRequest(http.MethodGet, "/metrics/object-store", nil))
+	if unauth.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /metrics/object-store status=%d, want 401", unauth.Code)
+	}
+
+	for _, path := range []string{"/metrics/object-store", "/metrics/archive/v1"} {
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("GET %s with nil handler status=%d, want 404", path, rec.Code)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /metrics status=%d, want 200", rec.Code)
+	}
+}
+
 func assertArchiveStatsUnavailable(t *testing.T, body []byte) {
 	t.Helper()
 	var stats struct {

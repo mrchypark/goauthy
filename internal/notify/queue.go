@@ -16,7 +16,7 @@ import (
 )
 
 type RhizaQueue struct {
-	DB      *rhiza.DB
+	DB      storage.Database
 	allowed map[string]bool
 }
 
@@ -31,8 +31,8 @@ const cleanupBatchSize = 1000
 // GOAUTHY_EVENT_NOTIFICATION_CONFIG_GENERATION whenever the destination set or a
 // level changes; an unchanged generation keeps the last-writer-wins behaviour
 // that a single-deployment restart needs to re-apply its own configuration.
-func NewRhizaQueue(ctx context.Context, db *rhiza.DB, targets []Target, generation int64) (*RhizaQueue, error) {
-	if db == nil {
+func NewRhizaQueue(ctx context.Context, db storage.Database, targets []Target, generation int64) (*RhizaQueue, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, errors.New("notification queue requires database")
 	}
 	if ctx == nil {
@@ -183,7 +183,7 @@ func (q *RhizaQueue) Ack(ctx context.Context, target, id, lease string, now time
 // no work, so its token must not keep a payload no destination can receive
 // (GA66-NOTIFY-001).
 func (q *RhizaQueue) Cleanup(ctx context.Context, now time.Time, retention time.Duration) (int, error) {
-	if q == nil || q.DB == nil || ctx == nil || now.IsZero() || retention <= 0 {
+	if q == nil || storage.IsNilDatabase(q.DB) || ctx == nil || now.IsZero() || retention <= 0 {
 		return 0, errors.New("notification cleanup requires queue, context, time, and positive retention")
 	}
 	var nonce [16]byte

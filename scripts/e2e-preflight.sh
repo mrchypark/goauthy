@@ -11,8 +11,12 @@ fail() {
 	exit 1
 }
 
+usage_text() {
+	printf 'usage: %s host-capacity [--available-kib KIB] | kiri-inotify [--value VALUE] | kind-inotify --cluster NAME | kind-inotify --value VALUE\n' "$0"
+}
+
 usage() {
-	fail "usage: $0 host-capacity [--available-kib KIB] | kind-inotify --cluster NAME | kind-inotify --value VALUE"
+	fail "$(usage_text)"
 }
 
 number() {
@@ -65,9 +69,10 @@ host_capacity() {
 check_inotify() {
 	label=$1
 	value=$2
+	remediation=${3:-"Increase the host/Kind runtime limit, recreate the dedicated Kind cluster, then rerun the E2E target."}
 	number "$value" || fail "$label has invalid fs.inotify.max_user_instances value: $value"
 	if [ "$value" -lt 256 ]; then
-		fail "$label has fs.inotify.max_user_instances=${value}; need at least 256. Increase the host/Kind runtime limit, recreate the dedicated Kind cluster, then rerun the E2E target."
+		fail "$label has fs.inotify.max_user_instances=${value}; need at least 256. ${remediation}"
 	fi
 }
 
@@ -98,8 +103,38 @@ kind_inotify() {
 	echo "e2e preflight: Kind inotify limits passed for $cluster"
 }
 
+kiri_inotify() {
+	kiri_remediation="Increase fs.inotify.max_user_instances in the kiri-k8s runtime/container (host sysctl or kiri k8s runtime), then rerun the E2E target."
+	if [ "${1:-}" = --value ]; then
+		[ "$#" -eq 2 ] || usage
+		check_inotify fixture "$2" "$kiri_remediation"
+		echo "e2e preflight: kiri-inotify fixture passed ($2 >= 256)"
+		return
+	elif [ "$#" -ne 0 ]; then
+		usage
+	fi
+
+	command -v kiri >/dev/null 2>&1 || fail "kiri is required to inspect kiri-k8s"
+	command -v docker >/dev/null 2>&1 || fail "docker is required to inspect kiri-k8s"
+	kiri_context=${KIRI_DOCKER_CONTEXT:-kiri}
+	kiri_container=${KIRI_CONTAINER_NAME:-kiri-k8s}
+
+	status_json=$(kiri k8s status --json 2>/dev/null) || fail "cannot query kiri k8s status"
+	compact_status=$(printf '%s' "$status_json" | tr -d '[:space:]')
+	case "$compact_status" in
+		*'"state":"running"'*) ;;
+		*) fail "kiri-k8s is not running (status: $status_json); start it with 'kiri k8s start'" ;;
+	esac
+
+	value=$(docker --context "$kiri_context" exec "$kiri_container" cat /proc/sys/fs/inotify/max_user_instances) || fail "cannot read fs.inotify.max_user_instances from $kiri_container"
+	check_inotify "$kiri_container" "$value" "$kiri_remediation"
+	echo "e2e preflight: kiri-k8s inotify limit passed ($kiri_container fs.inotify.max_user_instances=${value} >= 256)"
+}
+
 case "${1:-}" in
+	-h|--help) usage_text; exit 0 ;;
 	host-capacity) shift; host_capacity "$@" ;;
+	kiri-inotify) shift; kiri_inotify "$@" ;;
 	kind-inotify) shift; kind_inotify "$@" ;;
 	*) usage ;;
 esac

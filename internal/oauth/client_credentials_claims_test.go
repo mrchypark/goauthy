@@ -166,7 +166,7 @@ func clientCredentialsClaimsServer(t *testing.T, policy string, atRoot bool) (*S
 	return server, db
 }
 
-func assertClientCredentialsTokenRows(t *testing.T, db *rhiza.DB, want int64) {
+func assertClientCredentialsTokenRows(t *testing.T, db storage.Database, want int64) {
 	t.Helper()
 	result, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: `SELECT COUNT(*) FROM oauth_access_tokens`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 1 || result.Rows[0][0] != want {

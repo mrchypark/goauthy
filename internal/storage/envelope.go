@@ -10,11 +10,16 @@ import (
 
 const envelopeWriterRejectedPredicate = `((master_key_retirement_barrier.state IN ('fenced','ready') AND master_key_retirement_barrier.replacement_key_id<>?) OR EXISTS (SELECT 1 FROM master_key_retirement_generations WHERE old_key_id=? AND ready_at_unix_ms IS NOT NULL))`
 
+type envelopeDatabase interface {
+	Executor
+	Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error)
+}
+
 // CheckEnvelopeWriterAllowed performs a fresh linearizable admission check for
 // a writer that is about to return newly sealed ciphertext. Unlike the cached
 // retention registration, this result is permission for this issuance only.
-func CheckEnvelopeWriterAllowed(ctx context.Context, db *rhiza.DB, writerKeyID string) error {
-	if db == nil || ctx == nil || ctx.Err() != nil || !validRetirementKeyID(writerKeyID) {
+func CheckEnvelopeWriterAllowed(ctx context.Context, db envelopeDatabase, writerKeyID string) error {
+	if IsNilDatabase(db) || ctx == nil || ctx.Err() != nil || !validRetirementKeyID(writerKeyID) {
 		return errors.New("invalid envelope writer admission check")
 	}
 	result, err := db.Query(ctx, rhiza.QueryRequest{
@@ -43,8 +48,8 @@ func CheckEnvelopeWriterAllowed(ctx context.Context, db *rhiza.DB, writerKeyID s
 // generation is rejected for good, so it cannot acquire new ciphertext
 // references after a later rotation rewrites the barrier row (GA66-RETIRE-001).
 // All preceding statements roll back with the rejection.
-func ExecuteEnvelope(ctx context.Context, db *rhiza.DB, writerKeyID string, request rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
-	if db == nil {
+func ExecuteEnvelope(ctx context.Context, db envelopeDatabase, writerKeyID string, request rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
+	if IsNilDatabase(db) {
 		return rhiza.ExecuteResponse{}, errors.New("envelope database is required")
 	}
 	if !validRetirementKeyID(writerKeyID) {

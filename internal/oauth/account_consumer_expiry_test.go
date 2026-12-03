@@ -276,7 +276,7 @@ func setConsumerExpiryClock(server *Server) {
 	server.store.now = func() time.Time { return consumerExpiryNow }
 }
 
-func shortenAccountExpiryAt(t *testing.T, db *rhiza.DB, subject string, at time.Time) {
+func shortenAccountExpiryAt(t *testing.T, db storage.Database, subject string, at time.Time) {
 	t.Helper()
 	if _, err := storage.Execute(context.Background(), db, rhiza.ExecuteRequest{RequestID: "shorten-account-consumer-" + subject, SQL: `UPDATE identity_users SET user_expires_at_unix_ms=? WHERE subject=?`, Args: []any{at.UnixMilli(), subject}}); err != nil {
 		t.Fatal(err)

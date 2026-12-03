@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -286,10 +287,15 @@ func (q Query) Validate() error {
 	return nil
 }
 
-type Store struct{ db *rhiza.DB }
+type database interface {
+	storage.Executor
+	Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error)
+}
 
-func NewStore(db *rhiza.DB) (*Store, error) {
-	if db == nil {
+type Store struct{ db database }
+
+func NewStore(db database) (*Store, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, errors.New("eventlog store requires database")
 	}
 	return &Store{db: db}, nil

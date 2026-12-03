@@ -10,8 +10,8 @@ import (
 	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/mrchypark/goauthy/internal/passkey"
 	"github.com/mrchypark/goauthy/internal/saas"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/goauthy/internal/upstreamprovider"
-	"github.com/mrchypark/rhiza"
 )
 
 // masterKeyStatusFamily is the sanitized, local evidence exposed to the
@@ -57,7 +57,7 @@ type masterKeyStatus struct {
 // inspectMasterKeyStatus combines the existing read-only OIDC and passkey
 // inspectors. Disabled passkeys are represented explicitly by zero-valued
 // passkey families and are not probed.
-func inspectMasterKeyStatus(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, now time.Time) (masterKeyStatus, error) {
+func inspectMasterKeyStatus(ctx context.Context, db storage.Database, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, now time.Time) (masterKeyStatus, error) {
 	store, err := kv.NewStore(db, keyring)
 	if err != nil {
 		return masterKeyStatus{ScanError: true}, err
@@ -65,9 +65,9 @@ func inspectMasterKeyStatus(ctx context.Context, db *rhiza.DB, keyring *oidc.Key
 	return inspectMasterKeyStatusWithKV(ctx, db, keyring, issuer, passkeyService, store, now)
 }
 
-func inspectMasterKeyStatusWithKV(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, kvStore *kv.Store, now time.Time) (masterKeyStatus, error) {
+func inspectMasterKeyStatusWithKV(ctx context.Context, db storage.Database, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, kvStore *kv.Store, now time.Time) (masterKeyStatus, error) {
 	status := masterKeyStatus{PasskeyEnabled: passkeyService != nil}
-	if ctx == nil || db == nil || keyring == nil || now.IsZero() {
+	if ctx == nil || storage.IsNilDatabase(db) || keyring == nil || now.IsZero() {
 		status.ScanError = true
 		return status, errors.New("master-key status is not configured")
 	}
@@ -113,7 +113,7 @@ func inspectMasterKeyStatusWithKV(ctx context.Context, db *rhiza.DB, keyring *oi
 
 // logMasterKeyStatus emits only sanitized local evidence during startup. It
 // intentionally omits inspector errors, key maps, envelopes, and plaintext.
-func logMasterKeyStatus(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, now time.Time) {
+func logMasterKeyStatus(ctx context.Context, db storage.Database, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, now time.Time) {
 	status, err := inspectMasterKeyStatus(ctx, db, keyring, issuer, passkeyService, now)
 	attrs := []any{
 		"active_master_key_id", status.ActiveMasterKeyID,

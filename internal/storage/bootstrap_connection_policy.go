@@ -8,7 +8,7 @@ import (
 
 // The pin is immutable. A different node configuration cannot overwrite cluster
 // authority or make old consent valid again. Scope policy keeps its existing CAS.
-func migrateBootstrapConnectionPolicy(ctx context.Context, db *rhiza.DB) error {
+func migrateBootstrapConnectionPolicy(ctx context.Context, db Database) error {
 	_, err := Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v113", Statements: []rhiza.SQLStatement{
 		{SQL: `CREATE TABLE IF NOT EXISTS bootstrap_connection_policy (
 		 singleton INTEGER PRIMARY KEY CHECK(singleton=1), id TEXT NOT NULL UNIQUE,

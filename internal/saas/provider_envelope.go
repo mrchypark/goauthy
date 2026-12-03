@@ -59,9 +59,9 @@ func oauthStyle(style string) oauth2.AuthStyle {
 	return oauth2.AuthStyleInHeader
 }
 
-func InspectProviderEnvelopeReferences(ctx context.Context, db *rhiza.DB, keys *oidc.Keyring) (oidc.MasterKeyReferenceFamily, error) {
+func InspectProviderEnvelopeReferences(ctx context.Context, db storage.Database, keys *oidc.Keyring) (oidc.MasterKeyReferenceFamily, error) {
 	f := oidc.MasterKeyReferenceFamily{ByKeyID: map[string]int64{}}
-	if ctx == nil || db == nil || keys == nil {
+	if ctx == nil || storage.IsNilDatabase(db) || keys == nil {
 		return f, errors.New("invalid SaaS provider reference scan")
 	}
 	q, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,generation,secret_envelope FROM saas_providers WHERE secret_envelope IS NOT NULL ORDER BY id`, Consistency: rhiza.ConsistencyLinearizable})
@@ -88,8 +88,8 @@ func InspectProviderEnvelopeReferences(ctx context.Context, db *rhiza.DB, keys *
 	return f, nil
 }
 
-func RewrapProviderEnvelopeBatch(ctx context.Context, db *rhiza.DB, keys *oidc.Keyring, cursor string) (oidc.SigningKeyRewrapBatchResult, error) {
-	if db == nil || keys == nil {
+func RewrapProviderEnvelopeBatch(ctx context.Context, db storage.Database, keys *oidc.Keyring, cursor string) (oidc.SigningKeyRewrapBatchResult, error) {
+	if storage.IsNilDatabase(db) || keys == nil {
 		return oidc.SigningKeyRewrapBatchResult{}, errors.New("invalid SaaS provider rewrap")
 	}
 	active, err := keys.ActiveMasterKeyID()

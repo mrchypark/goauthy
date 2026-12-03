@@ -2,6 +2,7 @@
 package dcr
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -22,6 +23,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/mrchypark/goauthy/internal/redirecturi"
 	"github.com/mrchypark/goauthy/internal/securefile"
+	"github.com/mrchypark/goauthy/internal/storage"
 )
 
 const registrationBodyLimit = 16 << 10
@@ -55,6 +57,7 @@ type Handler struct {
 	anonymousRateWindow time.Duration
 	statementPolicy     *softwareStatementPolicy
 	allowedResources    map[string]struct{}
+	membership          storage.MembershipProvider
 }
 
 // HandlerConfig controls registration methods that do not use a global bearer.
@@ -63,6 +66,7 @@ type HandlerConfig struct {
 	AnonymousRateLimitWindow time.Duration
 	SoftwareStatements       SoftwareStatementConfig
 	AllowedResources         []string
+	Membership               storage.MembershipProvider
 }
 
 // NewHandler returns a disabled (404) handler when neither globalBearer nor
@@ -99,7 +103,7 @@ func NewHandler(store *Store, issuer, globalBearer string, configs ...HandlerCon
 		}
 		allowedResources[resource] = struct{}{}
 	}
-	return &Handler{store: store, issuer: issuer, globalToken: globalBearer, allowAnonymous: config.Anonymous, anonymousRateWindow: config.AnonymousRateLimitWindow, statementPolicy: statementPolicy, allowedResources: allowedResources}, nil
+	return &Handler{store: store, issuer: issuer, globalToken: globalBearer, allowAnonymous: config.Anonymous, anonymousRateWindow: config.AnonymousRateLimitWindow, statementPolicy: statementPolicy, allowedResources: allowedResources, membership: config.Membership}, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -210,6 +214,9 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		}
 	} else if !sameBearer(r, h.globalToken) {
 		writeUnauthorized(w)
+		return
+	}
+	if !h.requireSteadyMembership(w, r.Context()) {
 		return
 	}
 	key, ok := idempotencyKey(r)
@@ -349,6 +356,9 @@ func (h *Handler) update(w http.ResponseWriter, r *http.Request, id string) {
 		writeUpdateError(w, authErr)
 		return
 	}
+	if !h.requireSteadyMembership(w, r.Context()) {
+		return
+	}
 	if request.softwareStatementPresent {
 		if request.SoftwareStatement == nil {
 			writeRegistrationError(w, "invalid_software_statement")
@@ -408,6 +418,15 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request, id string) {
 	if !ok || subtle.ConstantTimeCompare([]byte(token), []byte(h.globalToken)) == 1 {
 		writeUnauthorized(w)
 		return
+	}
+	if !storage.IsNilMembershipProvider(h.membership) {
+		if _, _, err := h.store.authenticateRegistration(r.Context(), id, token); err != nil {
+			writeUnauthorized(w)
+			return
+		}
+		if !h.requireSteadyMembership(w, r.Context()) {
+			return
+		}
 	}
 	if err := h.store.DeleteRegistration(r.Context(), id, token); err != nil {
 		if errors.Is(err, ErrUnauthorized) {
@@ -700,6 +719,21 @@ func registrationResponseBody(issuer string, registration Registration, includeC
 		return nil, err
 	}
 	return append(body, '\n'), nil
+}
+
+func (h *Handler) requireSteadyMembership(w http.ResponseWriter, ctx context.Context) bool {
+	if h == nil || storage.IsNilMembershipProvider(h.membership) {
+		return true
+	}
+	if _, err := storage.ResolveMembership(ctx, h.membership); err != nil {
+		writeUnavailable(w)
+		return false
+	}
+	return true
+}
+
+func writeUnavailable(w http.ResponseWriter) {
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"error": "temporarily_unavailable"})
 }
 
 func writeUnauthorized(w http.ResponseWriter) {

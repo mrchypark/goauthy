@@ -20,8 +20,8 @@ import (
 	"github.com/mrchypark/goauthy/internal/i18n"
 	"github.com/mrchypark/goauthy/internal/oauth"
 	"github.com/mrchypark/goauthy/internal/oidc"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/goauthy/internal/ui"
-	"github.com/mrchypark/rhiza"
 )
 
 const (
@@ -40,7 +40,7 @@ var errLogoutUnavailable = errors.New("logout state unavailable")
 // leave a stale verifier in process memory.
 type Handler struct {
 	issuer        string
-	db            *rhiza.DB
+	db            storage.Database
 	browser       *browser.Store
 	oauth         *oauth.Server
 	clients       []Client
@@ -77,7 +77,7 @@ func (h *Handler) resolveClientBrand(ctx context.Context, clientID string) brand
 // not remain authorized by a startup snapshot.
 type ClientResolver func(context.Context, string) (Client, bool, error)
 
-func NewHandler(issuer string, db *rhiza.DB, browserStore *browser.Store, oauthServer *oauth.Server, clients []Client, resolvers ...ClientResolver) (*Handler, error) {
+func NewHandler(issuer string, db storage.Database, browserStore *browser.Store, oauthServer *oauth.Server, clients []Client, resolvers ...ClientResolver) (*Handler, error) {
 	normalized, err := oidc.NormalizeIssuer(issuer)
 	if err != nil {
 		return nil, err
@@ -86,7 +86,7 @@ func NewHandler(issuer string, db *rhiza.DB, browserStore *browser.Store, oauthS
 	if _, err := browser.CookieName(issuer); err != nil {
 		return nil, err
 	}
-	if db == nil || browserStore == nil || oauthServer == nil {
+	if storage.IsNilDatabase(db) || browserStore == nil || oauthServer == nil {
 		return nil, errors.New("logout handler requires database, browser store, and OAuth server")
 	}
 	if _, err := validateClients(clients); err != nil {

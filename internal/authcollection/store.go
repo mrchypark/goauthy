@@ -49,7 +49,7 @@ const maxListPageBytes = 8 << 20
 // move the page boundary and hide a row inserted behind the cursor. Upgrade
 // path: pin every page to one read snapshot when the pinned Rhiza API exposes
 // one.
-func listRows[T any](ctx context.Context, db *rhiza.DB, columns, fromWhere string, args []any, decode func([]any) (T, error)) ([]T, error) {
+func listRows[T any](ctx context.Context, db database, columns, fromWhere string, args []any, decode func([]any) (T, error)) ([]T, error) {
 	sizes := make([]string, 0, 7)
 	for _, column := range strings.Split(columns, ",") {
 		sizes = append(sizes, "COALESCE(octet_length("+column+"),0)")
@@ -123,12 +123,22 @@ type Connection struct {
 	DefinitionRevision int64           `json:"definition_revision"`
 	Metadata           json.RawMessage `json:"metadata"`
 }
+type database interface {
+	storage.Executor
+	Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error)
+}
+
 type Store struct {
-	db  *rhiza.DB
+	db  database
 	now func() time.Time
 }
 
-func NewStore(db *rhiza.DB) *Store { return &Store{db: db, now: time.Now} }
+func NewStore(db database) *Store {
+	if embedded, ok := db.(*rhiza.DB); ok && embedded == nil {
+		db = nil
+	}
+	return &Store{db: db, now: time.Now}
+}
 func guard(fn func() (string, []any)) (string, []any) {
 	if fn == nil {
 		return "0", nil

@@ -19,12 +19,12 @@ import (
 )
 
 type ThemeStore struct {
-	db  *rhiza.DB
+	db  storage.Database
 	now func() time.Time
 }
 
-func NewThemeStore(db *rhiza.DB) (*ThemeStore, error) {
-	if db == nil {
+func NewThemeStore(db storage.Database) (*ThemeStore, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, errors.New("theme store requires database")
 	}
 	return &ThemeStore{db: db, now: time.Now}, nil

@@ -17,8 +17,8 @@ const GeneratedAPIKeyBootstrapEnvelopePurpose = "bootstrap/api-keys/v1"
 // RewrapGeneratedAPIKeyBootstrapEnvelope re-encrypts the singleton Generate
 // artifact under the active master key. The original-ciphertext CAS leaves an
 // expiry tombstone or a concurrent rewrap untouched.
-func RewrapGeneratedAPIKeyBootstrapEnvelope(ctx context.Context, db *rhiza.DB, keyring *Keyring) (SigningKeyRewrapBatchResult, error) {
-	if db == nil || keyring == nil {
+func RewrapGeneratedAPIKeyBootstrapEnvelope(ctx context.Context, db storage.Database, keyring *Keyring) (SigningKeyRewrapBatchResult, error) {
+	if storage.IsNilDatabase(db) || keyring == nil {
 		return SigningKeyRewrapBatchResult{}, errors.New("generated API-key bootstrap rewrap is not configured")
 	}
 	active, err := keyring.ActiveMasterKeyID()

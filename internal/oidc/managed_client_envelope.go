@@ -20,14 +20,14 @@ func ManagedClientSecretPurpose(id, generation string) string {
 
 // RewrapManagedClientSecretBatch re-encrypts at most 32 managed-client
 // envelopes and CASes each original ciphertext to avoid clobbering writers.
-func RewrapManagedClientSecretBatch(ctx context.Context, db *rhiza.DB, keyring *Keyring, cursor string) (SigningKeyRewrapBatchResult, error) {
+func RewrapManagedClientSecretBatch(ctx context.Context, db storage.Database, keyring *Keyring, cursor string) (SigningKeyRewrapBatchResult, error) {
 	return rewrapEnvelopeBatch(
 		ctx,
 		db,
 		keyring,
 		cursor,
 		"managed-client rewrap is not configured",
-		func(ctx context.Context, db *rhiza.DB, cursor string) ([]envelopeRow, bool, error) {
+		func(ctx context.Context, db storage.Database, cursor string) ([]envelopeRow, bool, error) {
 			result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,generation,secret_envelope FROM managed_oauth_clients WHERE secret_envelope IS NOT NULL AND id > ? ORDER BY id LIMIT 32`, Args: []any{cursor}, Consistency: rhiza.ConsistencyLinearizable})
 			if err != nil {
 				return nil, false, err
@@ -61,16 +61,16 @@ type envelopeRow struct {
 
 func rewrapEnvelopeBatch(
 	ctx context.Context,
-	db *rhiza.DB,
+	db storage.Database,
 	keyring *Keyring,
 	cursor string,
 	notConfiguredMsg string,
-	queryFn func(ctx context.Context, db *rhiza.DB, cursor string) ([]envelopeRow, bool, error),
+	queryFn func(ctx context.Context, db storage.Database, cursor string) ([]envelopeRow, bool, error),
 	purposeFn func(id, generation string) string,
 	reqPrefix string,
 	updateSQL string,
 ) (SigningKeyRewrapBatchResult, error) {
-	if db == nil || keyring == nil {
+	if storage.IsNilDatabase(db) || keyring == nil {
 		return SigningKeyRewrapBatchResult{}, errors.New(notConfiguredMsg)
 	}
 	active, err := keyring.ActiveMasterKeyID()

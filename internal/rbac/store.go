@@ -66,7 +66,7 @@ type BootstrapClientLoginRestriction struct {
 }
 
 type Store struct {
-	db                            *rhiza.DB
+	db                            storage.Database
 	now                           func() time.Time
 	random                        func([]byte) (int, error)
 	beforeMembershipExecute       func()
@@ -75,7 +75,10 @@ type Store struct {
 	apiKeys                       *apikey.Store
 }
 
-func NewStore(db *rhiza.DB) *Store {
+func NewStore(db storage.Database) *Store {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
 	return &Store{db: db, now: time.Now, random: rand.Read}
 }
 

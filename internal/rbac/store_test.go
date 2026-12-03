@@ -1048,7 +1048,7 @@ func rbacTestStore(t *testing.T) (context.Context, *Store, *rhiza.DB) {
 	}
 	return ctx, store, db
 }
-func insertActive(t *testing.T, db *rhiza.DB, subject string) {
+func insertActive(t *testing.T, db storage.Database, subject string) {
 	t.Helper()
 	if _, err := storage.Execute(context.Background(), db, rhiza.ExecuteRequest{RequestID: "rbac-active-" + subject, SQL: `INSERT INTO identity_users (subject,username,password_phc) VALUES (?, ?, 'phc')`, Args: []any{subject, subject}}); err != nil {
 		t.Fatal(err)
@@ -1060,14 +1060,14 @@ func seedPrincipalVersion(t *testing.T, db *rhiza.DB, subject string) {
 		t.Fatal(err)
 	}
 }
-func count(t *testing.T, db *rhiza.DB, sql string, arg any, want int64) {
+func count(t *testing.T, db storage.Database, sql string, arg any, want int64) {
 	t.Helper()
 	result, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: sql, Args: []any{arg}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 1 || len(result.Rows[0]) != 1 || result.Rows[0][0] != want {
 		t.Fatalf("count rows=%#v err=%v want=%d", result.Rows, err, want)
 	}
 }
-func roleByName(t *testing.T, db *rhiza.DB, name string) string {
+func roleByName(t *testing.T, db storage.Database, name string) string {
 	t.Helper()
 	result, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: `SELECT id FROM rbac_roles WHERE name=?`, Args: []any{name}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 1 {

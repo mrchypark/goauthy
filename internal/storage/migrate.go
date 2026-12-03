@@ -17,7 +17,7 @@ const schemaVersion = 116
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
 // state without cached RequestID receipts from v98-v102.
-func migrateThroughV97(ctx context.Context, db *rhiza.DB) error {
+func migrateThroughV97(ctx context.Context, db Database) error {
 	if _, err := Execute(ctx, db, rhiza.ExecuteRequest{
 		RequestID: "goauthy-schema-v1",
 		Statements: []rhiza.SQLStatement{
@@ -381,7 +381,10 @@ func migrateThroughV97(ctx context.Context, db *rhiza.DB) error {
 // Migrate applies deterministic, idempotent schema changes through Rhiza's
 // replicated transaction API. A migration's request ID must never be reused
 // for different statements.
-func Migrate(ctx context.Context, db *rhiza.DB) error {
+func Migrate(ctx context.Context, db Database) error {
+	if IsNilDatabase(db) {
+		return errors.New("migration database is required")
+	}
 	if err := migrateThroughV97(ctx, db); err != nil {
 		return err
 	}
@@ -448,7 +451,7 @@ func Migrate(ctx context.Context, db *rhiza.DB) error {
 // migrateSchemaV85 stores the cluster-wide Generate API-key artifact. A NULL
 // envelope is an irreversible expiry tombstone: its immutable metadata keeps
 // a later starter from minting a different bootstrap secret.
-func migrateSchemaV85(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV85(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=85)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -482,7 +485,7 @@ func migrateSchemaV85(ctx context.Context, db *rhiza.DB) error {
 
 // migrateSchemaV84 records a verified upstream logout token's replay receipt.
 // It stores only bounded claims and the token digest, never the bearer token.
-func migrateSchemaV84(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV84(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=84)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -515,7 +518,7 @@ func migrateSchemaV84(ctx context.Context, db *rhiza.DB) error {
 // migrateSchemaV83 adds the verified upstream OIDC identity that created an
 // external browser session. Rhiza does not enforce SQLite foreign keys; the
 // browser store removes bindings when it deletes expired sessions.
-func migrateSchemaV83(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV83(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=83)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -542,7 +545,7 @@ func migrateSchemaV83(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV82(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV82(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=82)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -561,7 +564,7 @@ func migrateSchemaV82(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV81(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV81(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=81)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -579,7 +582,7 @@ func migrateSchemaV81(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV80(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV80(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=80)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -597,7 +600,7 @@ func migrateSchemaV80(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV78(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV78(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=78)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -640,7 +643,7 @@ func migrateSchemaV78(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV79(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV79(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=79)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -688,7 +691,7 @@ func migrateSchemaV79(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV77(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV77(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=77)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -707,7 +710,7 @@ func migrateSchemaV77(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV76(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV76(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=76)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -743,7 +746,7 @@ func migrateSchemaV76(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV75(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV75(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=75)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -758,7 +761,7 @@ func migrateSchemaV75(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV74(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV74(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=74)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -773,7 +776,7 @@ func migrateSchemaV74(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV73(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV73(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=73)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -791,7 +794,7 @@ func migrateSchemaV73(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV72(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV72(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=72)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -810,7 +813,7 @@ func migrateSchemaV72(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV71(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV71(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=71)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -844,7 +847,7 @@ func migrateSchemaV71(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV70(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV70(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=70)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -863,7 +866,7 @@ func migrateSchemaV70(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV69(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV69(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=69)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -897,7 +900,7 @@ func migrateSchemaV69(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV68(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV68(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=68)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -916,7 +919,7 @@ func migrateSchemaV68(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV67(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV67(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=67)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -945,7 +948,7 @@ func migrateSchemaV67(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV66(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV66(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=66)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -965,7 +968,7 @@ func migrateSchemaV66(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV65(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV65(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=65)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -983,7 +986,7 @@ func migrateSchemaV65(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV64(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV64(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=64)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -1004,7 +1007,7 @@ func migrateSchemaV64(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV63(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV63(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=63)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -1029,7 +1032,7 @@ func migrateSchemaV63(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV62(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV62(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=62)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -1050,7 +1053,7 @@ func migrateSchemaV62(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV61(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV61(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='oidc_backchannel_deliveries'),
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='oidc_user_clients'),
@@ -1164,7 +1167,7 @@ func migrateSchemaV61(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV60(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV60(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='event_log'),
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='event_log_order'),
@@ -1201,7 +1204,7 @@ func migrateSchemaV60(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV59(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV59(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='event_log'),
 		EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=59)`, Consistency: rhiza.ConsistencyLinearizable})
@@ -1233,7 +1236,7 @@ func migrateSchemaV59(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV58(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV58(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_users'),
 		EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=58),
@@ -1271,7 +1274,7 @@ func migrateSchemaV58(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV57(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV57(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_users'),
 		EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=57),
@@ -1312,7 +1315,7 @@ func migrateSchemaV57(ctx context.Context, db *rhiza.DB) error {
 // migrateSchemaV56 adds the identity timestamps used by user management.
 // A zero created_at value is deliberately retained for legacy rows: it means
 // that the creation time is unknown, rather than being inferred here.
-func migrateSchemaV56(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV56(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{
 		SQL: `SELECT
 			EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'identity_users'),
@@ -1364,7 +1367,7 @@ func migrateSchemaV56(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV55(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV55(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(55)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1380,7 +1383,7 @@ func migrateSchemaV55(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV54(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV54(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(54)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1396,7 +1399,7 @@ func migrateSchemaV54(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV53(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV53(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version = 53),
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'dynamic_oauth_clients'),
@@ -1436,7 +1439,7 @@ func migrateSchemaV53(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV52(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV52(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(52)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1460,7 +1463,7 @@ func migrateSchemaV52(ctx context.Context, db *rhiza.DB) error {
 	return executeSchemaV52Safely(ctx, db, schemaV52Request("goauthy-schema-v52"))
 }
 
-func executeSchemaV52Safely(ctx context.Context, db *rhiza.DB, request rhiza.ExecuteRequest) error {
+func executeSchemaV52Safely(ctx context.Context, db Database, request rhiza.ExecuteRequest) error {
 	response, err := db.Execute(ctx, request)
 	if err == nil {
 		_, err = validateReceipt(request.RequestID, response)
@@ -1469,7 +1472,7 @@ func executeSchemaV52Safely(ctx context.Context, db *rhiza.DB, request rhiza.Exe
 	if !errors.Is(err, rhiza.ErrCommitUnknown) {
 		return err
 	}
-	status, statusErr := db.RequestStatus(ctx, rhiza.RequestStatusRequest{Kind: "sql", RequestID: request.RequestID})
+	status, statusErr := migrationRequestStatus(ctx, db, request.RequestID)
 	if statusErr != nil {
 		return errors.Join(err, statusErr)
 	}
@@ -1491,7 +1494,7 @@ func executeSchemaV52Safely(ctx context.Context, db *rhiza.DB, request rhiza.Exe
 	return errors.Join(err, fmt.Errorf("schema v52 commit unknown: marker=%t current_schema=%t", marker, current))
 }
 
-func schemaV52State(ctx context.Context, db *rhiza.DB) (marker, current bool, err error) {
+func schemaV52State(ctx context.Context, db Database) (marker, current bool, err error) {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS (SELECT 1 FROM goauthy_schema_migrations WHERE version = 52),
 		EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'audit_events' AND sql LIKE '%master_key_retirement.prepared%')`, Consistency: rhiza.ConsistencyLinearizable})
@@ -1565,7 +1568,7 @@ func schemaV52Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV51(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV51(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(51)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1614,7 +1617,7 @@ func schemaV51Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV50(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV50(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version = 50),
 		EXISTS(SELECT 1 FROM pragma_table_info('master_key_retirement_members') WHERE name = 'attestation_sequence')`, Consistency: rhiza.ConsistencyLinearizable})
@@ -1647,7 +1650,7 @@ func migrateSchemaV50(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV49(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV49(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(49)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1655,7 +1658,7 @@ func migrateSchemaV49(ctx context.Context, db *rhiza.DB) error {
 	return executeSchemaV49Safely(ctx, db, schemaV49Request("goauthy-schema-v49"))
 }
 
-func executeSchemaV49Safely(ctx context.Context, db *rhiza.DB, request rhiza.ExecuteRequest) error {
+func executeSchemaV49Safely(ctx context.Context, db Database, request rhiza.ExecuteRequest) error {
 	response, err := db.Execute(ctx, request)
 	if err == nil {
 		_, err = validateReceipt(request.RequestID, response)
@@ -1664,7 +1667,7 @@ func executeSchemaV49Safely(ctx context.Context, db *rhiza.DB, request rhiza.Exe
 	if !errors.Is(err, rhiza.ErrCommitUnknown) {
 		return err
 	}
-	status, statusErr := db.RequestStatus(ctx, rhiza.RequestStatusRequest{Kind: "sql", RequestID: request.RequestID})
+	status, statusErr := migrationRequestStatus(ctx, db, request.RequestID)
 	if statusErr != nil {
 		return errors.Join(err, statusErr)
 	}
@@ -1689,7 +1692,7 @@ func executeSchemaV49Safely(ctx context.Context, db *rhiza.DB, request rhiza.Exe
 	return errors.Join(err, fmt.Errorf("schema v49 commit unknown: marker=%t current_schema=%t", marker, current))
 }
 
-func schemaV49State(ctx context.Context, db *rhiza.DB) (marker, current bool, err error) {
+func schemaV49State(ctx context.Context, db Database) (marker, current bool, err error) {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS (SELECT 1 FROM goauthy_schema_migrations WHERE version = 49),
 		EXISTS (SELECT 1 FROM pragma_table_info('audit_events') WHERE name = 'sequence')`, Consistency: rhiza.ConsistencyLinearizable})
@@ -1737,7 +1740,7 @@ func schemaV49Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV48(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV48(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(48)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1792,7 +1795,7 @@ func schemaV48Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV47(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV47(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(47)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1810,7 +1813,7 @@ func schemaV47Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV46(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV46(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(46)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1826,7 +1829,7 @@ func schemaV46Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV45(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV45(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(45)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1854,7 +1857,7 @@ func schemaV45Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV44(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV44(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(44)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1870,7 +1873,7 @@ func schemaV44Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV43(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV43(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(43)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1891,7 +1894,7 @@ func schemaV43Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV42(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV42(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(42)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1907,7 +1910,7 @@ func schemaV42Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV41(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV41(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(41)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1931,7 +1934,7 @@ func schemaV41Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV40(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV40(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(40)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1949,7 +1952,7 @@ func schemaV40Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV39(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV39(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(39)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1973,7 +1976,7 @@ func schemaV39Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV38(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV38(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(38)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -1997,7 +2000,7 @@ func schemaV38Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV37(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV37(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(37)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2041,7 +2044,7 @@ func schemaV37Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV36(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV36(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(36)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -2074,7 +2077,7 @@ func schemaV36Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV35(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV35(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(35)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -2122,7 +2125,7 @@ func schemaV35Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV34(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV34(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(34)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -2148,7 +2151,7 @@ func schemaV34Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV30(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV30(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(30)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -2168,7 +2171,7 @@ func schemaV30Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV31(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV31(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(31)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -2184,7 +2187,7 @@ func schemaV31Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV32(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV32(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(32)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -2206,7 +2209,7 @@ func schemaV32Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV33(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV33(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(33)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -2234,7 +2237,7 @@ func schemaV33Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV29(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV29(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(29)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -2256,7 +2259,7 @@ func schemaV29Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV28(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV28(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(28)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 0 {
 		return err
@@ -2276,7 +2279,7 @@ func schemaV28Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV27(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV27(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(27)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2295,7 +2298,7 @@ func schemaV27Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV26(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV26(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(26)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2349,7 +2352,7 @@ func schemaV26Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV25(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV25(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(25)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2375,7 +2378,7 @@ func schemaV25Request(requestID string) rhiza.ExecuteRequest {
 
 // migrateSchemaV24 adds locally-enforced RBAC state. Rhiza does not enforce
 // SQLite foreign keys, so stores must validate referenced IDs transactionally.
-func migrateSchemaV24(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV24(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(24)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2430,7 +2433,7 @@ func schemaV24Request(requestID string) rhiza.ExecuteRequest {
 
 // migrateSchemaV23 separates initial-password links from reset links and
 // retains the open-registration profile until the first password is chosen.
-func migrateSchemaV23(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV23(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(23)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2461,7 +2464,7 @@ func schemaV23Request(requestID string) rhiza.ExecuteRequest {
 
 // migrateSchemaV22 records an authenticated browser session's authentication
 // method. Existing authenticated sessions are revoked rather than guessed.
-func migrateSchemaV22(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV22(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(22)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2484,7 +2487,7 @@ func schemaV22Request(requestID string) rhiza.ExecuteRequest {
 
 // migrateSchemaV21 gives service WebAuthn ceremonies and proofs an explicit
 // purpose. Legacy v20 rows intentionally remain unmarked and fail closed.
-func migrateSchemaV21(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV21(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(21)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2513,7 +2516,7 @@ func schemaV21Request(requestID string) rhiza.ExecuteRequest {
 // migrateSchemaV20 separates a WebAuthn step-up ceremony from the short-lived
 // proof it produces. Keeping both purpose-specific avoids overloading login
 // ceremonies or making a pre-assertion challenge redeemable as MFA proof.
-func migrateSchemaV20(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV20(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(20)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2568,7 +2571,7 @@ func schemaV20Request(requestID string) rhiza.ExecuteRequest {
 // migrateSchemaV19 records the credential admission mode separately from the
 // password hash. The hash remains non-null in the legacy identity table, while
 // every password entry point must admit it only when mode is password.
-func migrateSchemaV19(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV19(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(19)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2596,7 +2599,7 @@ func schemaV19Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV18(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV18(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(18)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2664,7 +2667,7 @@ func schemaV18Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV17(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV17(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(17)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2691,7 +2694,7 @@ func schemaV17Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV16(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV16(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(16)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2714,7 +2717,7 @@ func schemaV16Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV15(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV15(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(15)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2747,7 +2750,7 @@ func schemaV15Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV14(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV14(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(14)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2774,7 +2777,7 @@ func schemaV14Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV13(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV13(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(13)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2802,7 +2805,7 @@ func schemaV13Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV12(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV12(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(12)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2831,7 +2834,7 @@ func schemaV12Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV11(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV11(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(11)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2865,7 +2868,7 @@ func schemaV11Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV10(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV10(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(10)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2907,7 +2910,7 @@ func schemaV10Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV9(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV9(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(9)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2943,7 +2946,7 @@ func schemaV9Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV8(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV8(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(8)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -2991,7 +2994,7 @@ func schemaV8Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV7(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV7(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(7)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3044,7 +3047,7 @@ func schemaV6Request(requestID string) rhiza.ExecuteRequest {
 	}}
 }
 
-func migrateSchemaV5(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV5(ctx context.Context, db Database) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM goauthy_schema_migrations WHERE version = ?`, Args: []any{int64(5)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3101,7 +3104,16 @@ func schemaV2Request(requestID string) rhiza.ExecuteRequest {
 
 // Execute accepts a Rhiza SQL mutation only when it committed. Rhiza reports
 // deterministic SQL rejection in the receipt rather than as a Go error.
-func Execute(ctx context.Context, db *rhiza.DB, request rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
+func Execute(ctx context.Context, db Executor, request rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
+	return execute(ctx, db, request)
+}
+
+type Executor interface {
+	Execute(context.Context, rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error)
+	ResolveExecute(context.Context, rhiza.ExecuteRequest) (rhiza.ResolveExecuteResult, error)
+}
+
+func execute(ctx context.Context, executor Executor, request rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
 	// Bounded timing only: the span carries the stage name and nothing else, so
 	// no SQL text, request ID, or error detail can leak into telemetry.
 	started := time.Now()
@@ -3109,53 +3121,31 @@ func Execute(ctx context.Context, db *rhiza.DB, request rhiza.ExecuteRequest) (r
 	if err := rhiza.ValidateExecuteRequest(request); err != nil {
 		return rhiza.ExecuteResponse{}, err
 	}
-	for attempt := 0; attempt < 2; attempt++ {
-		// Timing only, around the actual submit call. The enclosing storage_execute
-		// interval overlaps this one, so the two are never summed.
-		submitStarted := time.Now()
-		response, err := db.Execute(ctx, request)
-		tracing.ObserveAuthStage(ctx, "storage_submit", submitStarted)
-		if err == nil {
-			return validateReceipt(request.RequestID, response)
-		}
-		if !errors.Is(err, rhiza.ErrCommitUnknown) {
-			return response, err
-		}
-		callerErrAfterExecute := ctx.Err()
-		// Timing only, around the actual status call. Enclosing interval overlaps.
-		statusStarted := time.Now()
-		status, statusErr := db.RequestStatus(ctx, rhiza.RequestStatusRequest{Kind: "sql", RequestID: request.RequestID})
-		tracing.ObserveAuthStage(ctx, "storage_status", statusStarted)
-		if statusErr != nil {
-			logExecuteRecoveryFailure("request_status", err, statusErr, callerErrAfterExecute)
-			return response, errors.Join(err, statusErr)
-		}
-		switch status.State {
-		case "committed", "rejected":
-			if status.Receipt == nil {
-				return response, fmt.Errorf("rhiza mutation %q: %s status without receipt", request.RequestID, status.State)
-			}
-			response.MutationReceipt = *status.Receipt
-			// Status is an ID-only local lookup for either outcome. Replay the
-			// exact request to confirm its fingerprint and configured ACK durability.
-			// Timing only, around the actual replay call. Enclosing interval overlaps.
-			replayStarted := time.Now()
-			recovered, retryErr := db.Execute(ctx, request)
-			tracing.ObserveAuthStage(ctx, "storage_replay", replayStarted)
-			if retryErr != nil {
-				logExecuteRecoveryFailure("same_request_replay", err, retryErr, callerErrAfterExecute)
-				return response, errors.Join(err, retryErr)
-			}
-			return validateReceipt(request.RequestID, recovered)
-		case "unknown_or_expired":
-			if attempt == 1 {
-				return response, err
-			}
-		default:
-			return response, fmt.Errorf("rhiza mutation %q: unknown request state %q", request.RequestID, status.State)
-		}
+	submitStarted := time.Now()
+	response, err := executor.Execute(ctx, request)
+	tracing.ObserveAuthStage(ctx, "storage_submit", submitStarted)
+	if err == nil {
+		return validateReceipt(request.RequestID, response)
 	}
-	panic("unreachable")
+	if !errors.Is(err, rhiza.ErrCommitUnknown) {
+		return response, err
+	}
+	callerErrAfterExecute := ctx.Err()
+	statusStarted := time.Now()
+	resolved, resolveErr := executor.ResolveExecute(ctx, request)
+	tracing.ObserveAuthStage(ctx, "storage_status", statusStarted)
+	if resolveErr != nil {
+		logExecuteRecoveryFailure("resolve_execute", err, resolveErr, callerErrAfterExecute)
+		return response, errors.Join(err, resolveErr)
+	}
+	if resolved.State != rhiza.ResolveExecuteRetained || resolved.Receipt == nil ||
+		(resolved.Durability != rhiza.ResolveExecuteDurabilityConfirmed && resolved.Durability != rhiza.ResolveExecuteDurabilityNotConfigured) {
+		return response, err
+	}
+	if resolved.Receipt.Status != rhiza.MutationCommitted && resolved.Receipt.Status != rhiza.MutationRejected {
+		return response, err
+	}
+	return validateReceipt(request.RequestID, rhiza.ExecuteResponse{MutationReceipt: *resolved.Receipt, Statements: resolved.Statements})
 }
 
 func logExecuteRecoveryFailure(stage string, originalErr, reconciliationErr, callerErrAfterExecute error) {
@@ -3193,10 +3183,33 @@ func Ready(ctx context.Context, db *rhiza.DB) error {
 	if !db.Ready() {
 		return fmt.Errorf("rhiza recovery is not ready")
 	}
+	return CheckSchema(ctx, db)
+}
+
+// SchemaVersion returns the current GoAuthy SQL schema version.
+func SchemaVersion() int {
+	return schemaVersion
+}
+
+// CheckSchema verifies the active schema using a linearizable read.
+func CheckSchema(ctx context.Context, db Database) error {
+	return checkSchemaWithConsistency(ctx, db, rhiza.ConsistencyLinearizable)
+}
+
+// CheckSchemaLocal verifies the active schema using a local node read without
+// invoking linearizable admission barriers.
+func CheckSchemaLocal(ctx context.Context, db Database) error {
+	return checkSchemaWithConsistency(ctx, db, rhiza.ConsistencyLocal)
+}
+
+func checkSchemaWithConsistency(ctx context.Context, db Database, consistency string) error {
+	if IsNilDatabase(db) {
+		return errors.New("schema database is required")
+	}
 	result, err := db.Query(ctx, rhiza.QueryRequest{
 		SQL:         `SELECT 1 WHERE (SELECT MAX(version) FROM goauthy_schema_migrations) = ?`,
 		Args:        []any{schemaVersion},
-		Consistency: rhiza.ConsistencyLinearizable,
+		Consistency: consistency,
 	})
 	if err != nil {
 		return err
@@ -3209,7 +3222,7 @@ func Ready(ctx context.Context, db *rhiza.DB) error {
 
 // migrateSchemaV86 adds nullable authentication failure metadata without
 // rewriting existing users or credential generations.
-func migrateSchemaV86(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV86(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=86)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3229,7 +3242,7 @@ func migrateSchemaV86(ctx context.Context, db *rhiza.DB) error {
 }
 
 // migrateSchemaV87 adds backchannel_logout_uri to dynamic OAuth clients.
-func migrateSchemaV87(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV87(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=87)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3248,7 +3261,7 @@ func migrateSchemaV87(ctx context.Context, db *rhiza.DB) error {
 }
 
 // migrateSchemaV88 adds login location tracking for suspicious login detection.
-func migrateSchemaV88(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV88(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=88)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3278,7 +3291,7 @@ func migrateSchemaV88(ctx context.Context, db *rhiza.DB) error {
 // migrateSchemaV89 adds credential stuffing detection tables for distributed
 // login attack protection. It tracks per-account failed login attempts from
 // multiple IPs and supports automatic account lockout.
-func migrateSchemaV89(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV89(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=89)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3316,7 +3329,7 @@ func migrateSchemaV89(ctx context.Context, db *rhiza.DB) error {
 }
 
 // migrateSchemaV90 stores one recoverable, shared login-revoke code per user.
-func migrateSchemaV90(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV90(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=90)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3343,7 +3356,7 @@ func migrateSchemaV90(ctx context.Context, db *rhiza.DB) error {
 }
 
 // migrateSchemaV91 preserves IP history while adding browser-aware location identity.
-func migrateSchemaV91(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV91(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=91)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3377,7 +3390,7 @@ func migrateSchemaV91(ctx context.Context, db *rhiza.DB) error {
 }
 
 // migrateSchemaV92 persists validated per-client theme documents.
-func migrateSchemaV92(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV92(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=92)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3401,7 +3414,7 @@ func migrateSchemaV92(ctx context.Context, db *rhiza.DB) error {
 }
 
 // migrateSchemaV93 stores independently replaceable logo resolutions.
-func migrateSchemaV93(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV93(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=93)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3432,7 +3445,7 @@ func migrateSchemaV93(ctx context.Context, db *rhiza.DB) error {
 // client_logos table. The legacy table is intentionally retained so older
 // rolling nodes can continue to write it until runtime dual-write/upgrade
 // coordination is in place.
-func migrateSchemaV94(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV94(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=94)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3492,7 +3505,7 @@ func migrateSchemaV94(ctx context.Context, db *rhiza.DB) error {
 // migrateSchemaV95 creates the final 21-column auth_providers persistence
 // shape. Provider logos remain independent until their explicit cleanup and
 // foreign-key lifecycle is wired by the provider store.
-func migrateSchemaV95(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV95(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=95)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3535,7 +3548,7 @@ func migrateSchemaV95(ctx context.Context, db *rhiza.DB) error {
 
 // migrateSchemaV96 creates the per-provider runtime version tracking table
 // and backfills existing providers with a deterministic marker.
-func migrateSchemaV96(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV96(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=96)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3562,7 +3575,7 @@ func migrateSchemaV96(ctx context.Context, db *rhiza.DB) error {
 // enforces the oauth_userinfo type mode immutability constraint. Changing
 // to or from oauth_userinfo requires a new provider; same-mode and legacy
 // type changes are unaffected.
-func migrateSchemaV97(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV97(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=97)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3584,7 +3597,7 @@ func migrateSchemaV97(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV98(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV98(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=98)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3611,7 +3624,7 @@ func migrateSchemaV98(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV99(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV99(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=99)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3630,7 +3643,7 @@ func migrateSchemaV99(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV100(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV100(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=100)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3656,7 +3669,7 @@ func migrateSchemaV100(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV101(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV101(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=101)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3687,7 +3700,7 @@ func migrateSchemaV101(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV102(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV102(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=102)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3709,7 +3722,7 @@ func migrateSchemaV102(ctx context.Context, db *rhiza.DB) error {
 // migrateSchemaV103 adds the recovery email outbox. The DDL mirrors
 // recovery.SchemaStatements, which storage cannot import, and every queued
 // body is sealed by the outbox before it reaches this table.
-func migrateSchemaV103(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV103(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=103)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3747,7 +3760,7 @@ func migrateSchemaV103(ctx context.Context, db *rhiza.DB) error {
 // would otherwise delay security notifications behind an ever-growing backlog
 // (GA-NOTIFY-001). Fresh databases get the same body from the earlier trigger
 // definition; this version exists for databases created before it.
-func migrateSchemaV104(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV104(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=104)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3778,7 +3791,7 @@ func migrateSchemaV104(ctx context.Context, db *rhiza.DB) error {
 // password-plus-OTP binding survives a restart and is visible to every replica
 // (GA-BR-16). The DDL mirrors recovery.SchemaStatements, which storage cannot
 // import.
-func migrateSchemaV106(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV106(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=106)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3805,7 +3818,7 @@ func migrateSchemaV106(ctx context.Context, db *rhiza.DB) error {
 // generation. Destination reconciliation claims that generation atomically, so a
 // pod restarting on a superseded configuration cannot re-enable a destination
 // the current generation retired (GA66-NOTIFY-003).
-func migrateSchemaV107(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV107(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=107)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3840,7 +3853,7 @@ func migrateSchemaV107(ctx context.Context, db *rhiza.DB) error {
 // column can carry its own CHECK - a defaulted empty digest would be rejected by
 // the ADD COLUMN rewrite, and a defaulted digest without the CHECK would leave
 // the store unable to write a conforming row.
-func migrateSchemaV108(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV108(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=108),
 		EXISTS(SELECT 1 FROM pragma_table_info('identity_email_otp_interactions') WHERE name='interaction_digest')`, Consistency: rhiza.ConsistencyLinearizable})
@@ -3879,7 +3892,7 @@ func migrateSchemaV108(ctx context.Context, db *rhiza.DB) error {
 // left behind at an older generation is rejected until its generation is
 // claimed, which fails closed for a destination table that no current
 // configuration owns.
-func migrateSchemaV109(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV109(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT
 		EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=109),
 		EXISTS(SELECT 1 FROM pragma_table_info('event_notification_targets') WHERE name='generation')`, Consistency: rhiza.ConsistencyLinearizable})
@@ -3905,7 +3918,7 @@ func migrateSchemaV109(ctx context.Context, db *rhiza.DB) error {
 	return err
 }
 
-func migrateSchemaV105(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV105(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=105)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3956,7 +3969,7 @@ func migrateSchemaV105(ctx context.Context, db *rhiza.DB) error {
 }
 
 // Legacy approvals contain no evidence of MFA and deliberately default to false.
-func migrateSchemaV110(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV110(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=110)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -3976,7 +3989,7 @@ func migrateSchemaV110(ctx context.Context, db *rhiza.DB) error {
 
 // migrateSchemaV111 scopes OTP digests to their subject while preserving
 // pending and consumed rows from the legacy globally keyed table.
-func migrateSchemaV111(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV111(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=111)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -4007,7 +4020,7 @@ func migrateSchemaV111(ctx context.Context, db *rhiza.DB) error {
 
 // migrateRefreshClaimLease adds refresh_claimed_at_unix_ms to saas_connection_credentials
 // so stale refreshing claims expire fail-closed after the 30s lease window.
-func migrateRefreshClaimLease(ctx context.Context, db *rhiza.DB) error {
+func migrateRefreshClaimLease(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=116)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err

@@ -55,6 +55,7 @@ type applicationConfig struct {
 	SelfDeleteEnabled          bool
 	WebIDEnabled               bool
 	Notifications              notificationsConfig
+	ManagedHA                  bool
 	Rhiza                      rhiza.Config
 	RhizaStartupTimeout        time.Duration
 }
@@ -115,8 +116,17 @@ func loadApplicationConfig(getenv func(string) string) (applicationConfig, error
 	if c.Notifications, err = notificationsFromEnv(getenv); err != nil {
 		return applicationConfig{}, fmt.Errorf("configure event notifications: %w", err)
 	}
-	if c.Rhiza, err = storage.RhizaConfigFromEnv(getenv); err != nil {
-		return applicationConfig{}, fmt.Errorf("configure rhiza: %w", err)
+	if c.ManagedHA, err = envBool(getenv, "GOAUTHY_MANAGED_HA"); err != nil {
+		return applicationConfig{}, err
+	}
+	if c.ManagedHA {
+		if err := validateManagedExecutionIdentity(getenv); err != nil {
+			return applicationConfig{}, err
+		}
+	} else {
+		if c.Rhiza, err = storage.RhizaConfigFromEnv(getenv); err != nil {
+			return applicationConfig{}, fmt.Errorf("configure rhiza: %w", err)
+		}
 	}
 	if c.RhizaStartupTimeout, err = rhizaStartupTimeoutFromEnv(getenv); err != nil {
 		return applicationConfig{}, err
@@ -482,6 +492,9 @@ func effectiveConfigFrom(c applicationConfig, getenv func(string) string) effect
 	out.OAuth.ForwardAuthHeaders = c.ForwardAuthHeaders
 	out.OAuth.WebID = c.WebIDEnabled
 	out.Storage.Profile = getenv("GOAUTHY_RHIZA_PROFILE")
+	if c.ManagedHA && out.Storage.Profile == "" {
+		out.Storage.Profile = "managed-ha"
+	}
 	out.Storage.ClusterID = c.Rhiza.ClusterID
 	out.Storage.NodeID = c.Rhiza.NodeID
 	out.Storage.DataDir = c.Rhiza.DataDir
@@ -497,4 +510,18 @@ func effectiveConfigFrom(c applicationConfig, getenv func(string) string) effect
 	out.Notifications.Count = len(c.Notifications.Targets)
 	out.Notifications.Generation = c.Notifications.Generation
 	return out
+}
+
+func validateManagedExecutionIdentity(getenv func(string) string) error {
+	if getenv == nil {
+		return errors.New("managed execution identity required")
+	}
+	if getenv("RHIZA_CLUSTER_NAME") == "" ||
+		getenv("POD_NAMESPACE") == "" ||
+		getenv("RHIZA_CLUSTER_UID") == "" ||
+		getenv("POD_NAME") == "" ||
+		getenv("POD_UID") == "" {
+		return errors.New("managed execution identity required")
+	}
+	return nil
 }

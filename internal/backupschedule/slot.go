@@ -18,7 +18,7 @@ var ErrCompletionRead = errors.New("backup completion read failed")
 // that slot or a later one. The durable watermark advances only after success.
 // Executed reports whether job was called, not whether remote writes succeeded.
 // A crash between job and watermark can produce a duplicate on retry.
-func RunSlot(ctx context.Context, db *rhiza.DB, scope string, due time.Time, ttl time.Duration, job func(context.Context) error) (executed bool, err error) {
+func RunSlot(ctx context.Context, db database, scope string, due time.Time, ttl time.Duration, job func(context.Context) error) (executed bool, err error) {
 	if job == nil || due.Unix() <= 0 || due.Nanosecond() != 0 || due.UTC().Year() > 2100 || due.After(time.Now()) {
 		return false, errors.New("invalid backup schedule slot")
 	}

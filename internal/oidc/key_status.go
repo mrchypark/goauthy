@@ -50,9 +50,9 @@ type MasterKeyReferenceStatus struct {
 // The scan is not a cluster-wide write barrier. Before removing a key,
 // operators must first ensure every pod reports the same active ID and wait
 // past DCR/upstream TTLs and signing-key retirement windows.
-func InspectMasterKeyReferences(ctx context.Context, db *rhiza.DB, keyring *Keyring, issuer string, now time.Time) (MasterKeyReferenceStatus, error) {
+func InspectMasterKeyReferences(ctx context.Context, db storage.Database, keyring *Keyring, issuer string, now time.Time) (MasterKeyReferenceStatus, error) {
 	status := MasterKeyReferenceStatus{SigningKeys: emptyReferenceFamily(), DCRIdempotency: emptyReferenceFamily(), Upstream: emptyReferenceFamily(), ManagedClients: emptyReferenceFamily(), LoginRevoke: emptyReferenceFamily(), GeneratedAPIKeyBootstrap: emptyReferenceFamily(), EmailOutbox: emptyReferenceFamily()}
-	if ctx == nil || db == nil || keyring == nil || now.IsZero() {
+	if ctx == nil || storage.IsNilDatabase(db) || keyring == nil || now.IsZero() {
 		return status, ErrUnsafeMasterKeyStatus
 	}
 	activeID, err := keyring.ActiveMasterKeyID()
@@ -91,7 +91,7 @@ func InspectMasterKeyReferences(ctx context.Context, db *rhiza.DB, keyring *Keyr
 	return status, nil
 }
 
-func scanLoginRevokeReferences(ctx context.Context, db *rhiza.DB, keyring *Keyring, family *MasterKeyReferenceFamily) error {
+func scanLoginRevokeReferences(ctx context.Context, db storage.Database, keyring *Keyring, family *MasterKeyReferenceFamily) error {
 	exists, err := loginRevokeTableExists(ctx, db)
 	if err != nil {
 		return err
@@ -128,7 +128,7 @@ func scanLoginRevokeReferences(ctx context.Context, db *rhiza.DB, keyring *Keyri
 	}
 }
 
-func scanGeneratedAPIKeyBootstrapReferences(ctx context.Context, db *rhiza.DB, keyring *Keyring, family *MasterKeyReferenceFamily) error {
+func scanGeneratedAPIKeyBootstrapReferences(ctx context.Context, db storage.Database, keyring *Keyring, family *MasterKeyReferenceFamily) error {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT payload_envelope FROM generated_api_key_bootstrap WHERE singleton=1 AND payload_envelope IS NOT NULL`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return err
@@ -170,7 +170,7 @@ func emailOutboxPayloadPurpose(id, field string) string {
 // rows still waiting out retention, so a key cannot be declared unused while a
 // queued body remains sealed under it. A body written before payload sealing
 // carries no envelope and references no key.
-func scanEmailOutboxReferences(ctx context.Context, db *rhiza.DB, keyring *Keyring, family *MasterKeyReferenceFamily) error {
+func scanEmailOutboxReferences(ctx context.Context, db storage.Database, keyring *Keyring, family *MasterKeyReferenceFamily) error {
 	cursor := ""
 	for {
 		result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,body_html,body_text FROM email_outbox WHERE id > ? ORDER BY id LIMIT ?`, Args: []any{cursor, int64(masterKeyStatusScanLimit)}, Consistency: rhiza.ConsistencyLinearizable})
@@ -225,8 +225,8 @@ const emailOutboxRewrapBatchSize = 32
 // enqueue or delivery is never clobbered. A body written before payload
 // sealing holds plaintext and is left alone; a malformed sealed body fails the
 // batch instead of being silently counted as rewrapped.
-func RewrapEmailOutboxBatch(ctx context.Context, db *rhiza.DB, keyring *Keyring, cursor string) (SigningKeyRewrapBatchResult, error) {
-	if db == nil || keyring == nil {
+func RewrapEmailOutboxBatch(ctx context.Context, db storage.Database, keyring *Keyring, cursor string) (SigningKeyRewrapBatchResult, error) {
+	if storage.IsNilDatabase(db) || keyring == nil {
 		return SigningKeyRewrapBatchResult{}, errors.New("email outbox rewrap is not configured")
 	}
 	active, err := keyring.ActiveMasterKeyID()
@@ -305,7 +305,7 @@ func rewrappedEmailOutboxBody(keyring *Keyring, active, id, field, body string) 
 	return emailOutboxSealedPrefix + base64.RawStdEncoding.EncodeToString(replacement), true, nil
 }
 
-func scanManagedClientReferences(ctx context.Context, db *rhiza.DB, keyring *Keyring, family *MasterKeyReferenceFamily) error {
+func scanManagedClientReferences(ctx context.Context, db storage.Database, keyring *Keyring, family *MasterKeyReferenceFamily) error {
 	cursor := ""
 	for {
 		result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,generation,secret_envelope FROM managed_oauth_clients WHERE secret_envelope IS NOT NULL AND id > ? ORDER BY id LIMIT ?`, Args: []any{cursor, int64(masterKeyStatusScanLimit)}, Consistency: rhiza.ConsistencyLinearizable})
@@ -361,7 +361,7 @@ func familyUsesOnly(family MasterKeyReferenceFamily, activeID string) bool {
 	return true
 }
 
-func scanSigningKeyReferences(ctx context.Context, db *rhiza.DB, keyring *Keyring, issuer string, family *MasterKeyReferenceFamily) error {
+func scanSigningKeyReferences(ctx context.Context, db storage.Database, keyring *Keyring, issuer string, family *MasterKeyReferenceFamily) error {
 	cursor := ""
 	for {
 		result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT kid,private_envelope FROM oidc_signing_keys WHERE kid > ? ORDER BY kid LIMIT ?`, Args: []any{cursor, int64(masterKeyStatusScanLimit)}, Consistency: rhiza.ConsistencyLinearizable})
@@ -394,7 +394,7 @@ func scanSigningKeyReferences(ctx context.Context, db *rhiza.DB, keyring *Keyrin
 	}
 }
 
-func scanDCRIdempotencyReferences(ctx context.Context, db *rhiza.DB, keyring *Keyring, now time.Time, family *MasterKeyReferenceFamily) error {
+func scanDCRIdempotencyReferences(ctx context.Context, db storage.Database, keyring *Keyring, now time.Time, family *MasterKeyReferenceFamily) error {
 	principalCursor, keyCursor := "", ""
 	for {
 		result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT principal_digest,key_digest,response_envelope FROM dcr_registration_idempotency WHERE expires_at_unix_ms > ? AND (principal_digest > ? OR (principal_digest = ? AND key_digest > ?)) ORDER BY principal_digest,key_digest LIMIT ?`, Args: []any{now.UnixMilli(), principalCursor, principalCursor, keyCursor, int64(masterKeyStatusScanLimit)}, Consistency: rhiza.ConsistencyLinearizable})
@@ -428,7 +428,7 @@ func scanDCRIdempotencyReferences(ctx context.Context, db *rhiza.DB, keyring *Ke
 	}
 }
 
-func scanUpstreamReferences(ctx context.Context, db *rhiza.DB, keyring *Keyring, now time.Time, family *MasterKeyReferenceFamily) error {
+func scanUpstreamReferences(ctx context.Context, db storage.Database, keyring *Keyring, now time.Time, family *MasterKeyReferenceFamily) error {
 	cursor := ""
 	for {
 		result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT state_digest,secret_envelope FROM upstream_provider_transactions WHERE expires_at_unix_ms > ? AND state_digest > ? ORDER BY state_digest LIMIT ?`, Args: []any{now.UnixMilli(), cursor, int64(masterKeyStatusScanLimit)}, Consistency: rhiza.ConsistencyLinearizable})

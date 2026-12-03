@@ -3148,7 +3148,7 @@ func TestMigrationV111ScopesOTPAndPreservesExistingRows(t *testing.T) {
 	if err := migrateThroughV97(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	for _, migrate := range []func(context.Context, *rhiza.DB) error{
+	for _, migrate := range []func(context.Context, Database) error{
 		migrateSchemaV98, migrateSchemaV99, migrateSchemaV100, migrateSchemaV101,
 		migrateSchemaV102, migrateSchemaV103, migrateSchemaV104, migrateSchemaV105,
 		migrateSchemaV106, migrateSchemaV107, migrateSchemaV108, migrateSchemaV109, migrateSchemaV110,

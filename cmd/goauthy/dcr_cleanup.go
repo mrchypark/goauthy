@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/dcr"
-	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/goauthy/internal/storage"
 )
 
 const dcrAnonymousCleanupInterval = time.Hour
@@ -31,8 +31,8 @@ func dcrAnonymousCleanupConfigFromEnv(getenv func(string) string) (dcr.Anonymous
 
 // runDCRAnonymousCleanup performs an immediate pass and then repeats it until
 // cancellation. main starts it only for the anonymous DCR profile.
-func runDCRAnonymousCleanup(ctx context.Context, db *rhiza.DB, config dcr.AnonymousCleanupConfig, interval time.Duration, now func() time.Time, onError func(error)) error {
-	if ctx == nil || db == nil || interval <= 0 || now == nil {
+func runDCRAnonymousCleanup(ctx context.Context, db storage.Database, config dcr.AnonymousCleanupConfig, interval time.Duration, now func() time.Time, onError func(error)) error {
+	if ctx == nil || storage.IsNilDatabase(db) || interval <= 0 || now == nil {
 		return errors.New("DCR anonymous cleanup scheduler is not configured")
 	}
 	step := func() {

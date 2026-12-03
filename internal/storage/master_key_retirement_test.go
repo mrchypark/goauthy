@@ -533,3 +533,383 @@ func retirementTestDB(t *testing.T) *rhiza.DB {
 	}
 	return db
 }
+
+func TestMasterKeyRetirementManagedDynamicMembershipLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := retirementTestDB(t)
+	now := time.UnixMilli(1_800_000_000_000).UTC()
+
+	n0 := testManagedNodeID("pod-0")
+	n1 := testManagedNodeID("pod-1")
+	n2 := testManagedNodeID("pod-2")
+	n3 := testManagedNodeID("pod-3")
+	n4 := testManagedNodeID("pod-4")
+
+	members4 := []string{n3, n1, n0, n2}
+	snap4 := MembershipSnapshot{Managed: true, LocalNodeID: n0, MemberIDs: members4}
+
+	// Mismatched request MemberIDs fails with conflict.
+	if _, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 1, OldKeyID: "key-a", ReplacementKeyID: "key-b", MemberIDs: []string{n0, n1, n2}, PreparedAt: now,
+	}, snap4); !errors.Is(err, ErrMasterKeyRetirementConflict) {
+		t.Fatalf("mismatched prepare err=%v", err)
+	}
+
+	prepared, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 1, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now,
+	}, snap4)
+	if err != nil || prepared.State != MasterKeyRetirementPrepared || len(prepared.Membership) != 4 {
+		t.Fatalf("prepare=%#v err=%v", prepared, err)
+	}
+	fenced, err := FenceMasterKeyRetirementWithMembership(ctx, db, 1, now.Add(time.Second), snap4)
+	if err != nil || fenced.State != MasterKeyRetirementFenced {
+		t.Fatalf("fence=%#v err=%v", fenced, err)
+	}
+	for _, id := range members4 {
+		nodeSnap := MembershipSnapshot{Managed: true, LocalNodeID: id, MemberIDs: members4}
+		if _, err := AttestMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementAttestationRequest{
+			Epoch: 1, NodeID: id, BootID: id + "-boot", ActiveKeyID: "key-b", AttestationSequence: 1, AttestedAt: now.Add(2 * time.Second),
+		}, nodeSnap); err != nil {
+			t.Fatalf("attest %s: %v", id, err)
+		}
+	}
+	ready, err := ReadyMasterKeyRetirementWithMembership(ctx, db, 1, now.Add(3*time.Second), snap4)
+	if err != nil || ready.State != MasterKeyRetirementReady || len(ready.Attestations) != 4 {
+		t.Fatalf("ready=%#v err=%v", ready, err)
+	}
+
+	// Chain epoch 2 on 5-node scaled membership.
+	members5 := []string{n4, n2, n0, n3, n1}
+	snap5 := MembershipSnapshot{Managed: true, LocalNodeID: n4, MemberIDs: members5}
+	prepared2, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 2, OldKeyID: "key-b", ReplacementKeyID: "key-c", MemberIDs: members5, PreparedAt: now.Add(4 * time.Second),
+	}, snap5)
+	if err != nil || len(prepared2.Membership) != 5 {
+		t.Fatalf("prepare epoch 2=%#v err=%v", prepared2, err)
+	}
+	if _, err := FenceMasterKeyRetirementWithMembership(ctx, db, 2, now.Add(5*time.Second), snap5); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range members5 {
+		nodeSnap := MembershipSnapshot{Managed: true, LocalNodeID: id, MemberIDs: members5}
+		if _, err := AttestMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementAttestationRequest{
+			Epoch: 2, NodeID: id, BootID: id + "-boot2", ActiveKeyID: "key-c", AttestationSequence: 1, AttestedAt: now.Add(6 * time.Second),
+		}, nodeSnap); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ready2, err := ReadyMasterKeyRetirementWithMembership(ctx, db, 2, now.Add(7*time.Second), snap5)
+	if err != nil || ready2.State != MasterKeyRetirementReady || len(ready2.Attestations) != 5 {
+		t.Fatalf("ready epoch 2=%#v err=%v", ready2, err)
+	}
+}
+
+func TestMasterKeyRetirementWithMembershipRejectsTransitionActiveAndInvalidMembership(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := retirementTestDB(t)
+	now := time.UnixMilli(1_800_000_000_000).UTC()
+
+	n0 := testManagedNodeID("pod-0")
+	n1 := testManagedNodeID("pod-1")
+	n2 := testManagedNodeID("pod-2")
+	outsider := testManagedNodeID("pod-out")
+
+	steady := MembershipSnapshot{Managed: true, LocalNodeID: n0, MemberIDs: []string{n0, n1, n2}}
+	transition := MembershipSnapshot{Managed: true, LocalNodeID: n0, MemberIDs: []string{n0, n1, n2}, TransitionActive: true}
+	tooFew := MembershipSnapshot{Managed: true, LocalNodeID: n0, MemberIDs: []string{n0, n1}}
+	nonMember := MembershipSnapshot{Managed: true, LocalNodeID: outsider, MemberIDs: []string{n0, n1, n2}}
+
+	if _, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 1, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now,
+	}, transition); !errors.Is(err, ErrMasterKeyRetirementTransitionActive) {
+		t.Fatalf("prepare transition active err=%v", err)
+	}
+	for _, invalid := range []MembershipSnapshot{tooFew, nonMember} {
+		if _, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+			Epoch: 1, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now,
+		}, invalid); !errors.Is(err, ErrManagedMembershipInvalid) {
+			t.Fatalf("prepare invalid %#v err=%v", invalid, err)
+		}
+	}
+
+	if _, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 1, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now,
+	}, steady); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FenceMasterKeyRetirementWithMembership(ctx, db, 1, now.Add(time.Second), transition); !errors.Is(err, ErrMasterKeyRetirementTransitionActive) {
+		t.Fatalf("fence transition active err=%v", err)
+	}
+	if _, err := AbortMasterKeyRetirementWithMembership(ctx, db, 1, now.Add(time.Second), transition); !errors.Is(err, ErrMasterKeyRetirementTransitionActive) {
+		t.Fatalf("abort transition active err=%v", err)
+	}
+	if _, err := FenceMasterKeyRetirementWithMembership(ctx, db, 1, now.Add(time.Second), steady); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AttestMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementAttestationRequest{
+		Epoch: 1, NodeID: n0, BootID: "boot-0", ActiveKeyID: "key-b", AttestationSequence: 1, AttestedAt: now.Add(2 * time.Second),
+	}, transition); !errors.Is(err, ErrMasterKeyRetirementTransitionActive) {
+		t.Fatalf("attest transition active err=%v", err)
+	}
+	if _, err := AttestMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementAttestationRequest{
+		Epoch: 1, NodeID: outsider, BootID: "boot-out", ActiveKeyID: "key-b", AttestationSequence: 1, AttestedAt: now.Add(2 * time.Second),
+	}, steady); err == nil {
+		t.Fatal("attest with mismatched LocalNodeID succeeded")
+	}
+	if _, err := ReadyMasterKeyRetirementWithMembership(ctx, db, 1, now.Add(3*time.Second), transition); !errors.Is(err, ErrMasterKeyRetirementTransitionActive) {
+		t.Fatalf("ready transition active err=%v", err)
+	}
+}
+
+func TestMasterKeyRetirementWithMembershipDriftFencesProgressAndAllowsAbortRecovery(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := retirementTestDB(t)
+	now := time.UnixMilli(1_800_000_000_000).UTC()
+
+	n0 := testManagedNodeID("pod-0")
+	n0b := testManagedNodeID("pod-0b")
+	n1 := testManagedNodeID("pod-1")
+	n2 := testManagedNodeID("pod-2")
+
+	initial := MembershipSnapshot{Managed: true, LocalNodeID: n0, MemberIDs: []string{n0, n1, n2}}
+	drifted := MembershipSnapshot{Managed: true, LocalNodeID: n1, MemberIDs: []string{n0b, n1, n2}}
+	driftedNewNode := MembershipSnapshot{Managed: true, LocalNodeID: n0b, MemberIDs: []string{n0b, n1, n2}}
+
+	// Drift while prepared: fence fails with conflict, abort succeeds.
+	if _, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 1, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now,
+	}, initial); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FenceMasterKeyRetirementWithMembership(ctx, db, 1, now.Add(time.Second), drifted); !errors.Is(err, ErrMasterKeyRetirementConflict) {
+		t.Fatalf("fence on drifted prepared err=%v", err)
+	}
+	if _, err := AbortMasterKeyRetirementWithMembership(ctx, db, 1, now.Add(2*time.Second), drifted); err != nil {
+		t.Fatalf("abort on drifted prepared: %v", err)
+	}
+
+	// Drift while fenced with partial attestation: fence replay, attest, and ready fail; abort retains evidence; new epoch recovers.
+	if _, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 2, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now.Add(3 * time.Second),
+	}, initial); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FenceMasterKeyRetirementWithMembership(ctx, db, 2, now.Add(4*time.Second), initial); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AttestMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementAttestationRequest{
+		Epoch: 2, NodeID: n0, BootID: "boot-0", ActiveKeyID: "key-b", AttestationSequence: 1, AttestedAt: now.Add(5 * time.Second),
+	}, initial); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FenceMasterKeyRetirementWithMembership(ctx, db, 2, now.Add(5*time.Second), drifted); !errors.Is(err, ErrMasterKeyRetirementConflict) {
+		t.Fatalf("fence replay on drifted fenced err=%v", err)
+	}
+	if _, err := AttestMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementAttestationRequest{
+		Epoch: 2, NodeID: n1, BootID: "boot-1", ActiveKeyID: "key-b", AttestationSequence: 1, AttestedAt: now.Add(6 * time.Second),
+	}, drifted); !errors.Is(err, ErrMasterKeyRetirementConflict) {
+		t.Fatalf("attest existing member on drifted fenced err=%v", err)
+	}
+	if _, err := AttestMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementAttestationRequest{
+		Epoch: 2, NodeID: n0b, BootID: "boot-0b", ActiveKeyID: "key-b", AttestationSequence: 1, AttestedAt: now.Add(6 * time.Second),
+	}, driftedNewNode); !errors.Is(err, ErrMasterKeyRetirementConflict) {
+		t.Fatalf("attest outside member on drifted fenced err=%v", err)
+	}
+	if _, err := ReadyMasterKeyRetirementWithMembership(ctx, db, 2, now.Add(7*time.Second), drifted); !errors.Is(err, ErrMasterKeyRetirementConflict) {
+		t.Fatalf("ready on drifted fenced err=%v", err)
+	}
+	aborted, err := AbortMasterKeyRetirementWithMembership(ctx, db, 2, now.Add(8*time.Second), drifted)
+	if err != nil || aborted.State != MasterKeyRetirementAborted || len(aborted.Attestations) != 1 {
+		t.Fatalf("abort on drifted fenced=%#v err=%v", aborted, err)
+	}
+	// Epoch 3 prepares cleanly with drifted membership.
+	prepared3, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 3, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now.Add(9 * time.Second),
+	}, drifted)
+	if err != nil || prepared3.Epoch != 3 || prepared3.State != MasterKeyRetirementPrepared {
+		t.Fatalf("recover epoch 3=%#v err=%v", prepared3, err)
+	}
+}
+
+func TestLoadMasterKeyRetirementBarrierStatus(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := retirementTestDB(t)
+	now := time.UnixMilli(1_800_000_000_000).UTC()
+
+	status, err := LoadMasterKeyRetirementBarrierStatus(ctx, db)
+	if err != nil || status.Present || status.Active() {
+		t.Fatalf("absent status=%#v err=%v", status, err)
+	}
+	if _, err := PrepareMasterKeyRetirement(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 1, OldKeyID: "key-a", ReplacementKeyID: "key-b", MemberIDs: []string{"node-0"}, PreparedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status, err = LoadMasterKeyRetirementBarrierStatus(ctx, db)
+	if err != nil || !status.Present || !status.Active() || status.State != MasterKeyRetirementPrepared {
+		t.Fatalf("prepared status=%#v err=%v", status, err)
+	}
+	if _, err := FenceMasterKeyRetirement(ctx, db, 1, now.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	status, err = LoadMasterKeyRetirementBarrierStatus(ctx, db)
+	if err != nil || !status.Present || !status.Active() || status.State != MasterKeyRetirementFenced {
+		t.Fatalf("fenced status=%#v err=%v", status, err)
+	}
+	if _, err := AttestMasterKeyRetirement(ctx, db, MasterKeyRetirementAttestationRequest{
+		Epoch: 1, NodeID: "node-0", BootID: "boot-0", ActiveKeyID: "key-b", AttestationSequence: 1, AttestedAt: now.Add(2 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadyMasterKeyRetirement(ctx, db, 1, now.Add(3*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	status, err = LoadMasterKeyRetirementBarrierStatus(ctx, db)
+	if err != nil || !status.Present || status.Active() || status.State != MasterKeyRetirementReady {
+		t.Fatalf("ready status=%#v err=%v", status, err)
+	}
+	if _, err := PrepareMasterKeyRetirement(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 2, OldKeyID: "key-b", ReplacementKeyID: "key-c", MemberIDs: []string{"node-0"}, PreparedAt: now.Add(4 * time.Second),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AbortMasterKeyRetirement(ctx, db, 2, now.Add(5*time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	status, err = LoadMasterKeyRetirementBarrierStatus(ctx, db)
+	if err != nil || !status.Present || status.Active() || status.State != MasterKeyRetirementAborted {
+		t.Fatalf("aborted status=%#v err=%v", status, err)
+	}
+}
+
+func TestMasterKeyRetirementManaged64MembersGuardedLifecycle(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := retirementTestDB(t)
+	now := time.UnixMilli(1_800_000_000_000).UTC()
+
+	digestBytes := sha256.Sum256([]byte("retirement-64-member-key"))
+	digest := base64.RawURLEncoding.EncodeToString(digestBytes[:])
+	if _, err := Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "retirement-64-member-key", Statements: []rhiza.SQLStatement{
+		{SQL: `INSERT INTO api_keys(name,secret_digest,created_at_unix_ms) VALUES(?,?,?)`, Args: []any{"ops", digest, now.UnixMilli()}},
+		{SQL: `INSERT INTO api_key_access(key_name,group_name,right_name) VALUES(?,?,?),(?,?,?),(?,?,?)`, Args: []any{"ops", "Secrets", "create", "ops", "Secrets", "update", "ops", "Secrets", "delete"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	auth := func(right string, at time.Time) MasterKeyRetirementAuthorization {
+		return MasterKeyRetirementAuthorization{KeyName: "ops", KeyDigest: digest, Group: "Secrets", Right: right, AuthorizedAt: at}
+	}
+
+	members := make([]string, maxManagedMembershipMembers)
+	for i := range members {
+		members[i] = testManagedNodeID("pod-64-" + string(rune('a'+i/26)) + string(rune('a'+i%26)))
+	}
+	snap := MembershipSnapshot{Managed: true, LocalNodeID: members[0], MemberIDs: members}
+
+	// Verify 63-member guarded prepare also succeeds under MaxSQLStatements=64.
+	snap63 := MembershipSnapshot{Managed: true, LocalNodeID: members[0], MemberIDs: members[:63]}
+	prep63, err := PrepareMasterKeyRetirementGuardedWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 1, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now,
+	}, snap63, auth("create", now))
+	if err != nil || len(prep63.Membership) != 63 {
+		t.Fatalf("prepare 63=%#v err=%v", prep63, err)
+	}
+	if _, err := AbortMasterKeyRetirementGuardedWithMembership(ctx, db, 1, now.Add(time.Second), snap63, auth("delete", now.Add(time.Second))); err != nil {
+		t.Fatalf("abort 63 err=%v", err)
+	}
+
+	// Full 64-member guarded lifecycle: Prepare -> Fence -> Attest(x64) -> Ready.
+	prepared, err := PrepareMasterKeyRetirementGuardedWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 2, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now.Add(2 * time.Second),
+	}, snap, auth("create", now.Add(2*time.Second)))
+	if err != nil || prepared.State != MasterKeyRetirementPrepared || len(prepared.Membership) != 64 {
+		t.Fatalf("prepare 64=%#v err=%v", prepared, err)
+	}
+	// Conflicting 64-member prepare must fail with conflict.
+	if _, err := PrepareMasterKeyRetirementGuardedWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 3, OldKeyID: "key-a", ReplacementKeyID: "key-c", PreparedAt: now.Add(3 * time.Second),
+	}, snap, auth("create", now.Add(3*time.Second))); !errors.Is(err, ErrMasterKeyRetirementConflict) {
+		t.Fatalf("conflicting 64-member prepare err=%v", err)
+	}
+
+	fenced, err := FenceMasterKeyRetirementGuardedWithMembership(ctx, db, 2, now.Add(3*time.Second), snap, auth("update", now.Add(3*time.Second)))
+	if err != nil || fenced.State != MasterKeyRetirementFenced || len(fenced.Membership) != 64 {
+		t.Fatalf("fence 64=%#v err=%v", fenced, err)
+	}
+	for _, id := range members {
+		nodeSnap := MembershipSnapshot{Managed: true, LocalNodeID: id, MemberIDs: members}
+		at := now.Add(4 * time.Second)
+		if _, err := AttestMasterKeyRetirementGuardedWithMembership(ctx, db, MasterKeyRetirementAttestationRequest{
+			Epoch: 2, NodeID: id, BootID: id + "-boot", ActiveKeyID: "key-b", AttestationSequence: 1, AttestedAt: at,
+		}, nodeSnap, auth("update", at)); err != nil {
+			t.Fatalf("attest %s: %v", id, err)
+		}
+	}
+	ready, err := ReadyMasterKeyRetirementGuardedWithMembership(ctx, db, 2, now.Add(5*time.Second), snap, auth("update", now.Add(5*time.Second)))
+	if err != nil || ready.State != MasterKeyRetirementReady || len(ready.Attestations) != 64 {
+		t.Fatalf("ready 64=%#v err=%v", ready, err)
+	}
+}
+
+func TestMasterKeyRetirementAttestRejectsConcurrentDuplicateBootIDAtSQL(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := retirementTestDB(t)
+	now := time.UnixMilli(1_800_000_000_000).UTC()
+
+	n0 := testManagedNodeID("dup-boot-0")
+	n1 := testManagedNodeID("dup-boot-1")
+	n2 := testManagedNodeID("dup-boot-2")
+	members := []string{n0, n1, n2}
+	snap0 := MembershipSnapshot{Managed: true, LocalNodeID: n0, MemberIDs: members}
+	if _, err := PrepareMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementPrepareRequest{
+		Epoch: 1, OldKeyID: "key-a", ReplacementKeyID: "key-b", PreparedAt: now,
+	}, snap0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := FenceMasterKeyRetirementWithMembership(ctx, db, 1, now.Add(time.Second), snap0); err != nil {
+		t.Fatal(err)
+	}
+
+	// Race two distinct nodes concurrently attempting to attest with the exact same BootID.
+	const sharedBootID = "shared-boot-id"
+	type outcome struct {
+		node string
+		err  error
+	}
+	results := make(chan outcome, 2)
+	start := make(chan struct{})
+	for _, node := range []string{n0, n1} {
+		go func(id string) {
+			<-start
+			nodeSnap := MembershipSnapshot{Managed: true, LocalNodeID: id, MemberIDs: members}
+			_, err := AttestMasterKeyRetirementWithMembership(ctx, db, MasterKeyRetirementAttestationRequest{
+				Epoch: 1, NodeID: id, BootID: sharedBootID, ActiveKeyID: "key-b", AttestationSequence: 1, AttestedAt: now.Add(2 * time.Second),
+			}, nodeSnap)
+			results <- outcome{node: id, err: err}
+		}(node)
+	}
+	close(start)
+	first := <-results
+	second := <-results
+	succeeded := 0
+	for _, res := range []outcome{first, second} {
+		if res.err == nil {
+			succeeded++
+		}
+	}
+	if succeeded != 1 {
+		t.Fatalf("concurrent duplicate boot_id outcomes=%v,%v want exactly 1 success", first, second)
+	}
+	loaded, err := LoadMasterKeyRetirement(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(loaded.Attestations) != 1 || loaded.Attestations[0].BootID != sharedBootID {
+		t.Fatalf("attestations=%#v, want single attestation with %q", loaded.Attestations, sharedBootID)
+	}
+}

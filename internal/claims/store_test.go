@@ -15,7 +15,7 @@ import (
 
 func TestAPIKeyScopeAndUserAttributeMutationsAreGuarded(t *testing.T) {
 	ctx, store := claimsTestStore(t)
-	keys, err := apikey.NewStore(store.db)
+	keys, err := apikey.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestPutUserValuesStatementBudgetAt64ValueBoundary(t *testing.T) {
 		values[fmt.Sprintf("a-%02d", i)] = json.RawMessage(`"value"`)
 	}
 
-	keys, err := apikey.NewStore(store.db)
+	keys, err := apikey.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestBootstrapClientCredentialsClaimsCASAndAPIKeyGuard(t *testing.T) {
 		t.Fatalf("large claim err=%v", err)
 	}
 
-	keys, err := apikey.NewStore(store.db)
+	keys, err := apikey.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -412,7 +412,7 @@ func TestStoreReadErrorsAndJSONDuplicates(t *testing.T) {
 	if got, err := store.BootstrapClientScopes(ctx, "bootstrap-client"); err != nil || got.ClientID != "bootstrap-client" || got.Revision != 0 {
 		t.Fatalf("missing bootstrap scopes=%+v err=%v", got, err)
 	}
-	if err := store.db.Close(); err != nil {
+	if err := testClaimsDB(t, store).Close(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.BootstrapClientScopes(ctx, "bootstrap-client"); err == nil || errors.Is(err, ErrNotFound) {
@@ -561,4 +561,13 @@ func TestCatalogMutationLoserLeavesTablesUnchanged(t *testing.T) {
 	if err != nil || rev != 3 {
 		t.Fatalf("after revoke revision=%d err=%v", rev, err)
 	}
+}
+
+func testClaimsDB(t *testing.T, store *Store) *rhiza.DB {
+	t.Helper()
+	db, ok := store.db.(*rhiza.DB)
+	if !ok {
+		t.Fatal("claims fixture does not use a Rhiza database")
+	}
+	return db
 }

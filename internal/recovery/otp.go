@@ -79,20 +79,20 @@ func otpSchemaStatements() []rhiza.SQLStatement {
 }
 
 type OTPService struct {
-	db           *rhiza.DB
+	db           storage.Database
 	now          func() time.Time
 	generateCode func() (string, error)
 }
 
-func NewOTPService(db *rhiza.DB) (*OTPService, error) {
-	if db == nil {
+func NewOTPService(db storage.Database) (*OTPService, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, errors.New("OTP service requires database")
 	}
 	return &OTPService{db: db, now: time.Now, generateCode: generateOTPCode}, nil
 }
 
 func (s *OTPService) GenerateOTP(ctx context.Context, subject string) (string, error) {
-	if s == nil || s.db == nil {
+	if s == nil || storage.IsNilDatabase(s.db) {
 		return "", errors.New("OTP service unavailable")
 	}
 	if subject == "" || len(subject) > 512 {
@@ -151,7 +151,7 @@ func (s *OTPService) GenerateOTP(ctx context.Context, subject string) (string, e
 }
 
 func (s *OTPService) VerifyOTP(ctx context.Context, subject, code string) (bool, error) {
-	if s == nil || s.db == nil {
+	if s == nil || storage.IsNilDatabase(s.db) {
 		return false, errors.New("OTP service unavailable")
 	}
 	normalized, err := normalizeOTPCode(subject, code)
@@ -190,7 +190,7 @@ func (s *OTPService) VerifyOTP(ctx context.Context, subject, code string) (bool,
 // only dropped by the consume it authorized, so a rejected code leaves both the
 // code and the binding available for one bounded retry (GA66-OTP-001/002).
 func (s *OTPService) VerifyOTPAndConsumeInteraction(ctx context.Context, sessionDigest, subject, interactionDigest, code string) (bool, error) {
-	if s == nil || s.db == nil {
+	if s == nil || storage.IsNilDatabase(s.db) {
 		return false, errors.New("OTP service unavailable")
 	}
 	if sessionDigest == "" || interactionDigest == "" {
@@ -347,7 +347,7 @@ func generateOTPCode() (string, error) {
 // replicated database as the OTP service, so a binding created by one replica or
 // process is readable by every other replica and after a restart.
 type OTPInteractionStore struct {
-	db  *rhiza.DB
+	db  storage.Database
 	now func() time.Time
 }
 
@@ -355,8 +355,8 @@ type OTPInteractionStore struct {
 // identity_email_otp_interactions. The optional argument preserves the original
 // zero-argument call shape; a store without a database refuses every binding
 // rather than falling back to process-local state.
-func NewOTPInteractionStore(databases ...*rhiza.DB) *OTPInteractionStore {
-	var db *rhiza.DB
+func NewOTPInteractionStore(databases ...storage.Database) *OTPInteractionStore {
+	var db storage.Database
 	if len(databases) == 1 {
 		db = databases[0]
 	}
@@ -460,8 +460,8 @@ func (s *OTPInteractionStore) Consume(sessionDigest string) (string, string, err
 	return subject, interaction, nil
 }
 
-func (s *OTPInteractionStore) database() (*rhiza.DB, error) {
-	if s == nil || s.db == nil {
+func (s *OTPInteractionStore) database() (storage.Database, error) {
+	if s == nil || storage.IsNilDatabase(s.db) {
 		return nil, errors.New("OTP interaction store requires database")
 	}
 	return s.db, nil

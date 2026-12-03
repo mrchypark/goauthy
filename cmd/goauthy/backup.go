@@ -247,7 +247,10 @@ func (r *scheduledBackupRuntime) ensureReady(ctx context.Context) error {
 	return nil
 }
 
-func (r *scheduledBackupRuntime) Run(ctx context.Context, db *rhiza.DB) error {
+func (r *scheduledBackupRuntime) Run(ctx context.Context, db interface {
+	KVGet(context.Context, rhiza.KVGetRequest) (rhiza.KVGetResponse, error)
+	KVCAS(context.Context, rhiza.KVMutationRequest) (rhiza.KVMutationResponse, error)
+}) error {
 	c := r.config
 	if ctx.Err() != nil {
 		return nil

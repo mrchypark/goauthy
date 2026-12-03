@@ -56,7 +56,7 @@ func openAuthorizationVerifier(keys *oidc.Keyring, stateDigest string, envelope 
 }
 
 func (s *CredentialStore) loadAuthorizationVerifier(ctx context.Context, stateDigest, sessionDigest, providerDigest string, authority func() (string, []any)) (credentialBinding, string, error) {
-	if ctx == nil || s == nil || s.db == nil || !validAuthorizationDigest(stateDigest) || !validAuthorizationDigest(sessionDigest) || !validAuthorizationDigest(providerDigest) {
+	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) || !validAuthorizationDigest(stateDigest) || !validAuthorizationDigest(sessionDigest) || !validAuthorizationDigest(providerDigest) {
 		return credentialBinding{}, "", errAuthorization
 	}
 	g, ga, err := authorityGuard(authority)
@@ -105,9 +105,9 @@ func (s *CredentialStore) loadAuthorizationVerifier(ctx context.Context, stateDi
 	return b, payload.Verifier, nil
 }
 
-func InspectAuthorizationEnvelopeReferences(ctx context.Context, db *rhiza.DB, keys *oidc.Keyring) (oidc.MasterKeyReferenceFamily, error) {
+func InspectAuthorizationEnvelopeReferences(ctx context.Context, db storage.Database, keys *oidc.Keyring) (oidc.MasterKeyReferenceFamily, error) {
 	family := oidc.MasterKeyReferenceFamily{ByKeyID: map[string]int64{}}
-	if ctx == nil || db == nil || keys == nil {
+	if ctx == nil || storage.IsNilDatabase(db) || keys == nil {
 		return family, errors.New("invalid SaaS authorization reference scan")
 	}
 	cursor := ""
@@ -139,8 +139,8 @@ func InspectAuthorizationEnvelopeReferences(ctx context.Context, db *rhiza.DB, k
 	}
 }
 
-func RewrapAuthorizationEnvelopeBatch(ctx context.Context, db *rhiza.DB, keys *oidc.Keyring, cursor string) (oidc.SigningKeyRewrapBatchResult, error) {
-	if ctx == nil || db == nil || keys == nil {
+func RewrapAuthorizationEnvelopeBatch(ctx context.Context, db storage.Database, keys *oidc.Keyring, cursor string) (oidc.SigningKeyRewrapBatchResult, error) {
+	if ctx == nil || storage.IsNilDatabase(db) || keys == nil {
 		return oidc.SigningKeyRewrapBatchResult{}, errors.New("invalid SaaS authorization rewrap")
 	}
 	if cursor != "" && !validAuthorizationDigest(cursor) {

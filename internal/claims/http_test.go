@@ -15,7 +15,7 @@ import (
 
 func TestClaimsAPIKeyRightAndNoBrowserFallback(t *testing.T) {
 	ctx, store := claimsTestStore(t)
-	keys, err := apikey.NewStore(store.db)
+	keys, err := apikey.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,11 +24,11 @@ func TestClaimsAPIKeyRightAndNoBrowserFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.BindAPIKeys(keys)
-	sessions, err := browser.NewStore(store.db)
+	sessions, err := browser.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities, err := identity.NewStore(store.db)
+	identities, err := identity.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,11 +74,11 @@ func TestClaimsAPIKeyRightAndNoBrowserFallback(t *testing.T) {
 
 func TestClaimsAdminForceMFARejectsPasswordSession(t *testing.T) {
 	ctx, store := claimsTestStore(t)
-	sessions, err := browser.NewStore(store.db)
+	sessions, err := browser.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities, err := identity.NewStore(store.db)
+	identities, err := identity.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestClientScopesResponseUsesEmptyArrays(t *testing.T) {
 
 func TestBootstrapClientCredentialsClaimsHTTPStrictCASAndAuth(t *testing.T) {
 	ctx, store := claimsTestStore(t)
-	keys, err := apikey.NewStore(store.db)
+	keys, err := apikey.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,11 +147,11 @@ func TestBootstrapClientCredentialsClaimsHTTPStrictCASAndAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.BindAPIKeys(keys)
-	sessions, err := browser.NewStore(store.db)
+	sessions, err := browser.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities, err := identity.NewStore(store.db)
+	identities, err := identity.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,11 +245,11 @@ func TestDecodeScopeStrictlyAcceptsClaimMapping(t *testing.T) {
 
 func TestCreatePermissionOnlyScopeHTTP(t *testing.T) {
 	ctx, store := claimsTestStore(t)
-	sessions, err := browser.NewStore(store.db)
+	sessions, err := browser.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities, err := identity.NewStore(store.db)
+	identities, err := identity.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -368,11 +368,11 @@ func TestEditableUserAttributesRequiresExactBrowserSubjectAndSelfPutFilters(t *t
 	if _, err := store.CreateAttribute(ctx, "admin", 1, Attribute{Name: "department"}); err != nil {
 		t.Fatal(err)
 	}
-	sessions, err := browser.NewStore(store.db)
+	sessions, err := browser.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}
-	identities, err := identity.NewStore(store.db)
+	identities, err := identity.NewStore(testClaimsDB(t, store))
 	if err != nil {
 		t.Fatal(err)
 	}

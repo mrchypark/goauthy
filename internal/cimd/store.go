@@ -31,10 +31,10 @@ var (
 
 // Store is the shared, fail-closed CIMD metadata cache. It deliberately has
 // no process-local fallback: metadata controls OAuth redirect and scope trust.
-type Store struct{ db *rhiza.DB }
+type Store struct{ db storage.Database }
 
-func NewStore(db *rhiza.DB) (*Store, error) {
-	if db == nil {
+func NewStore(db storage.Database) (*Store, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, fmt.Errorf("CIMD store requires Rhiza DB")
 	}
 	return &Store{db: db}, nil

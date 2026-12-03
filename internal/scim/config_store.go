@@ -27,16 +27,19 @@ type EnvelopeKeyring interface {
 }
 
 type ConfigStore struct {
-	DB      *rhiza.DB
+	DB      storage.Database
 	Keyring EnvelopeKeyring
 }
 
-func NewConfigStore(db *rhiza.DB, keyring EnvelopeKeyring) *ConfigStore {
+func NewConfigStore(db storage.Database, keyring EnvelopeKeyring) *ConfigStore {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
 	return &ConfigStore{DB: db, Keyring: keyring}
 }
 
 func (s *ConfigStore) GetClientConfig(ctx context.Context, clientID string) (ClientConfig, bool, error) {
-	if s == nil || s.DB == nil || ctx == nil || clientID == "" {
+	if s == nil || storage.IsNilDatabase(s.DB) || ctx == nil || clientID == "" {
 		return ClientConfig{}, false, errors.New("scim config store is not configured")
 	}
 	result, err := s.DB.Query(ctx, rhiza.QueryRequest{
@@ -93,7 +96,7 @@ func (s *ConfigStore) GetClientConfig(ctx context.Context, clientID string) (Cli
 }
 
 func (s *ConfigStore) PutClientConfig(ctx context.Context, clientID string, config ClientConfig) error {
-	if s == nil || s.DB == nil || ctx == nil || clientID == "" {
+	if s == nil || storage.IsNilDatabase(s.DB) || ctx == nil || clientID == "" {
 		return errors.New("scim config store is not configured")
 	}
 	if config.Endpoint == "" || config.BearerToken == "" {

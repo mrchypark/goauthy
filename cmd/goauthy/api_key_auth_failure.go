@@ -32,7 +32,7 @@ type apiKeyAuthFailureRecorder struct {
 	suppressed uint64
 }
 
-func newAPIKeyAuthFailureHandler(ctx context.Context, db *rhiza.DB, now func() time.Time, logger *slog.Logger, registry *metrics.Registry) func(context.Context, string) {
+func newAPIKeyAuthFailureHandler(ctx context.Context, db storage.Database, now func() time.Time, logger *slog.Logger, registry *metrics.Registry) func(context.Context, string) {
 	if now == nil {
 		now = time.Now
 	}

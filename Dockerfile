@@ -13,6 +13,8 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/mrchypark/goauthy/internal/apidocs.buildVersion=${GOAUTHY_VERSION}" -o /goauthy ./cmd/goauthy
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-rhiza-init ./cmd/goauthy-rhiza-init
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o /goauthy-managed-bootstrap ./cmd/goauthy-managed-bootstrap
+RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o /usr/local/bin/rhiza-ha-init github.com/mrchypark/rhiza/cmd/rhiza-ha-init
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-bootstrap-secrets ./cmd/goauthy-bootstrap-secrets
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-backup ./cmd/goauthy-backup
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-backchannel-sink ./cmd/goauthy-backchannel-sink
@@ -98,6 +100,8 @@ FROM scratch
 
 COPY --from=build /goauthy /goauthy
 COPY --from=build /goauthy-rhiza-init /goauthy-rhiza-init
+COPY --from=build /goauthy-managed-bootstrap /goauthy-managed-bootstrap
+COPY --from=build /usr/local/bin/rhiza-ha-init /usr/local/bin/rhiza-ha-init
 COPY --from=build /goauthy-backup /goauthy-backup
 COPY --from=build /goauthy-bootstrap-secrets /goauthy-bootstrap-secrets
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

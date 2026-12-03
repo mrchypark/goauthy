@@ -399,7 +399,7 @@ func TestSaaSPoolProviderReadErrorFailsClosed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := store.db.Close(); err != nil {
+	if err := store.db.(*rhiza.DB).Close(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := o.Refresh(context.Background(), "refresh"); err == nil {

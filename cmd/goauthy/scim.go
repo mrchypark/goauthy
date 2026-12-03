@@ -77,15 +77,15 @@ type scimRuntime struct {
 
 // scimRuntimeFromEnv is optional: an absent providers file disables outbound
 // SCIM without changing the rest of server startup.
-func scimRuntimeFromEnv(getenv func(string) string, db *rhiza.DB, identities *identity.Store, keyring scim.EnvelopeKeyring) (*scimRuntime, error) {
+func scimRuntimeFromEnv(getenv func(string) string, db storage.Database, identities *identity.Store, keyring scim.EnvelopeKeyring) (*scimRuntime, error) {
 	if getenv == nil {
 		return nil, errors.New("SCIM environment loader is not configured")
 	}
 	path := getenv("GOAUTHY_SCIM_PROVIDERS_FILE")
-	if path == "" && db == nil {
+	if path == "" && storage.IsNilDatabase(db) {
 		return nil, nil
 	}
-	if db == nil || identities == nil {
+	if storage.IsNilDatabase(db) || identities == nil {
 		return nil, errors.New("SCIM requires identity and Rhiza stores")
 	}
 

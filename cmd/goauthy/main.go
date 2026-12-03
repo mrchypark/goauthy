@@ -48,6 +48,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/login"
 	"github.com/mrchypark/goauthy/internal/loginpolicy"
 	"github.com/mrchypark/goauthy/internal/logout"
+	"github.com/mrchypark/goauthy/internal/managedha"
 	"github.com/mrchypark/goauthy/internal/masterkeyretirement"
 	"github.com/mrchypark/goauthy/internal/metrics"
 	"github.com/mrchypark/goauthy/internal/oauth"
@@ -178,6 +179,7 @@ func run() (err error) {
 		return err
 	}
 
+	managedHA := appConfig.ManagedHA
 	rhizaConfig := appConfig.Rhiza
 	if err := configureGCSMutationGate(os.Getenv, rhizaConfig); err != nil {
 		return err
@@ -186,12 +188,40 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	db, err := rhiza.Open(ctx, rhizaConfig)
+	backend, err := openAppStorage(ctx, rhizaConfig, managedHA)
 	if err != nil {
 		return fmt.Errorf("open rhiza: %w", err)
 	}
+	db := backend.db
 	dbCloseAllowed := true
-	defer func() { err = closeRhizaAfterStartupComplete(db, dbCloseAllowed, err) }()
+	defer func() { err = closeAppStorage(backend, dbCloseAllowed, err) }()
+	var trustLoopArmed atomic.Bool
+	var softwareStatementDigest string
+	if backend.managed != nil {
+		replacementCtx, cancelReplacement := context.WithCancel(ctx)
+		var replacementWG sync.WaitGroup
+		defer func() {
+			if !cancelAndWait(cancelReplacement, &replacementWG, workerShutdownTimeout) {
+				slog.Error("managed voter replacement worker exceeded shutdown budget")
+			}
+		}()
+		replacementWG.Add(1)
+		go func() {
+			defer replacementWG.Done()
+			opts := managedha.ReplacementOptions{
+				OnError: func(err error) {
+					slog.Error("managed voter replacement failed", "error", err)
+				},
+				TrustReady: trustLoopArmed.Load,
+				ReconcileTrust: func(stepCtx context.Context) error {
+					return storage.EnsureDCRSoftwareStatementTrustForMembership(stepCtx, db, softwareStatementDigest, backend.membership)
+				},
+			}
+			if err := backend.managed.RunReplacementLoop(replacementCtx, opts); err != nil && replacementCtx.Err() == nil {
+				slog.Error("managed voter replacement loop stopped", "error", err)
+			}
+		}()
+	}
 	// Probes must reach liveness while schema and application state initialize.
 	// Opening storage retains the existing startup-probe bound. Until activation,
 	// readiness and every application route stay closed.
@@ -224,10 +254,14 @@ func run() (err error) {
 		}
 		errCh <- server.Serve(listener)
 	}()
-	if err := waitForRhizaReady(ctx, appConfig.RhizaStartupTimeout, db.Ready); err != nil {
+	if err := backend.waitReady(ctx, appConfig.RhizaStartupTimeout); err != nil {
 		return err
 	}
-	if err := storage.Migrate(ctx, db); err != nil {
+	if managedHA {
+		if err := migrateManagedStartup(ctx, db, backend.nodeID); err != nil {
+			return err
+		}
+	} else if err := storage.Migrate(ctx, db); err != nil {
 		return err
 	}
 	if err := admitMasterKeyRuntime(ctx, db, keyring); err != nil {
@@ -286,20 +320,32 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	softwareStatementDigest, err := softwareStatementConfig.CanonicalDigest()
+	softwareStatementDigest, err = softwareStatementConfig.CanonicalDigest()
 	if err != nil {
 		return fmt.Errorf("canonicalize DCR software-statement trust: %w", err)
 	}
-	retirementMembers := rhizaMemberIDs(rhizaConfig)
-	if err := storage.EnsureDCRSoftwareStatementTrust(ctx, db, softwareStatementDigest, retirementMembers); err != nil {
-		return fmt.Errorf("fence DCR software-statement trust: %w", err)
+	var retirementMembers []string
+	if managedHA {
+		if err := storage.EnsureDCRSoftwareStatementTrustForMembership(ctx, db, softwareStatementDigest, backend.membership); err != nil {
+			return fmt.Errorf("fence DCR software-statement trust: %w", err)
+		}
+		trustLoopArmed.Store(true)
+	} else {
+		retirementMembers = rhizaMemberIDs(rhizaConfig)
+		if err := storage.EnsureDCRSoftwareStatementTrust(ctx, db, softwareStatementDigest, retirementMembers); err != nil {
+			return fmt.Errorf("fence DCR software-statement trust: %w", err)
+		}
 	}
 	clientID := env("GOAUTHY_BOOTSTRAP_CLIENT_ID", "goauthy-dev")
 	var registrationHandler http.Handler
 	var dynamicClientStore *dcr.Store
 	if registrationToken != "" || dcrAnonymous {
 		dynamicClientStore = dcr.NewStore(db, dcr.Config{AllowRFC8252LoopbackRedirects: loopbackRedirects, ScopePolicy: dynamicClientScopePolicy, ReservedClientIDs: []string{clientID, branding.GlobalBrandID}, Keyring: keyring})
-		registrationHandler, err = dcr.NewHandler(dynamicClientStore, issuer, registrationToken, dcr.HandlerConfig{Anonymous: dcrAnonymous, AnonymousRateLimitWindow: dcrRateLimitWindow, SoftwareStatements: softwareStatementConfig, AllowedResources: allowedResources})
+		dcrConfig := dcr.HandlerConfig{Anonymous: dcrAnonymous, AnonymousRateLimitWindow: dcrRateLimitWindow, SoftwareStatements: softwareStatementConfig, AllowedResources: allowedResources}
+		if managedHA {
+			dcrConfig.Membership = backend.membership
+		}
+		registrationHandler, err = dcr.NewHandler(dynamicClientStore, issuer, registrationToken, dcrConfig)
 		if err != nil {
 			return fmt.Errorf("configure DCR handler: %w", err)
 		}
@@ -726,7 +772,7 @@ func run() (err error) {
 	// enqueued for any client with a registered logout URI, so an unset bootstrap
 	// logout URI does not mean an empty queue, and an empty queue is a no-op.
 	// backchannelURI above only seeds the bootstrap client.
-	if err := startBackchannelDelivery(workerCtx, &workers, os.Getenv, db, issuer, rhizaConfig.NodeID, backchannelRootCAReloader, func(ctx context.Context) (oidc.SigningKey, error) {
+	if err := startBackchannelDelivery(workerCtx, &workers, os.Getenv, db, issuer, backend.nodeID, backchannelRootCAReloader, func(ctx context.Context) (oidc.SigningKey, error) {
 		return oidc.LoadActiveSigningKey(ctx, db, keyring, issuer)
 	}); err != nil {
 		return err
@@ -742,7 +788,12 @@ func run() (err error) {
 	}
 	kvHandler := kv.NewHandler(kvStore, browserAdmin)
 	apiKeyHandler := apikey.NewHandler(apiKeyStore, apiKeyBrowserAdmin(browserAdmin))
-	retirementHandler := masterkeyretirement.NewHandler(db, apiKeyStore, retirementMembers)
+	var retirementHandler *masterkeyretirement.Handler
+	if managedHA {
+		retirementHandler = masterkeyretirement.NewDynamicHandler(db, apiKeyStore, backend.membership)
+	} else {
+		retirementHandler = masterkeyretirement.NewHandler(db, apiKeyStore, retirementMembers)
+	}
 	clientLogoStore, err := branding.NewClientLogoStore(db)
 	if err != nil {
 		return fmt.Errorf("configure client logo store: %w", err)
@@ -957,7 +1008,12 @@ func run() (err error) {
 	}
 	claimsHandler.ConfigureAdminForceMFA(bootstrapForceMFA)
 	rewrapWorker.attachPasskey(passkeyService)
-	retirementWorker, err := newMasterKeyRetirementWorker(db, keyring, issuer, rhizaConfig.NodeID, bootID, passkeyService)
+	var retirementWorker *masterKeyRetirementWorker
+	if managedHA {
+		retirementWorker, err = newDynamicMasterKeyRetirementWorker(db, keyring, issuer, backend.membership, bootID, passkeyService)
+	} else {
+		retirementWorker, err = newMasterKeyRetirementWorker(db, keyring, issuer, rhizaConfig.NodeID, bootID, passkeyService)
+	}
 	if err != nil {
 		return fmt.Errorf("configure master-key retirement worker: %w", err)
 	}
@@ -1241,11 +1297,14 @@ func run() (err error) {
 			return fmt.Errorf("enable FedCM browser cookies: %w", err)
 		}
 	}
-	handler := newHandlerWithReadiness(db, func(ok bool) {
+	handler := newHandlerWithReadinessCheck(backend.ready, func(ok bool) {
 		if registry != nil {
 			registry.DBReadiness(ok)
 		}
 	}, func(ctx context.Context) error {
+		if managedHA {
+			return storage.CheckDCRSoftwareStatementTrustForMembership(ctx, db, softwareStatementDigest, backend.membership)
+		}
 		return storage.CheckDCRSoftwareStatementTrust(ctx, db, softwareStatementDigest, retirementMembers)
 	})
 	handler.Handle("GET /{$}", http.HandlerFunc(accountHandler.Home))
@@ -1544,7 +1603,7 @@ func run() (err error) {
 		identityStore.SetMetrics(registry)
 		appHandler = registry.Instrument(appHandler)
 
-		metricsMux := newMetricsMux(registry, metricsToken, db.Handler(), newArchiveStatsHandler())
+		metricsMux := newMetricsMux(registry, metricsToken, backend.metrics, newArchiveStatsHandler())
 		metricsServer = &http.Server{
 			Addr:              metricsAddr,
 			Handler:           metricsMux,
@@ -1580,6 +1639,12 @@ func run() (err error) {
 // The native handler is mounted only beneath the protected object-store path;
 // its other Rhiza API routes remain unreachable here.
 func newMetricsMux(registry *metrics.Registry, token string, objectStoreHandler, archiveStatsHandler http.Handler) *http.ServeMux {
+	if objectStoreHandler == nil {
+		objectStoreHandler = http.NotFoundHandler()
+	}
+	if archiveStatsHandler == nil {
+		archiveStatsHandler = http.NotFoundHandler()
+	}
 	mux := http.NewServeMux()
 	mux.Handle("GET /metrics", registry.Handler(token))
 	mux.Handle("GET /metrics/object-store", metrics.AuthenticatedHandler(objectStoreHandler, token))
@@ -2068,7 +2133,7 @@ func passwordRulesFromEnvWithRecovery(getenv func(string) string, enabled bool) 
 	return rules, nil
 }
 
-func newIdentityStore(db *rhiza.DB, hasher *credential.Hasher, rules credential.Rules, resetKey []byte) (*identity.Store, error) {
+func newIdentityStore(db storage.Database, hasher *credential.Hasher, rules credential.Rules, resetKey []byte) (*identity.Store, error) {
 	if len(resetKey) == 0 {
 		return identity.NewStoreWithPolicies(db, hasher, rules)
 	}
@@ -2366,7 +2431,7 @@ func argonEnvUint(getenv func(string) string, name string, bits int) (uint64, er
 	return value, nil
 }
 
-func configureCIMD(db *rhiza.DB, enabled bool, policy cimd.Policy) (*cimd.Resolver, error) {
+func configureCIMD(db storage.Database, enabled bool, policy cimd.Policy) (*cimd.Resolver, error) {
 	if !enabled {
 		return nil, nil
 	}
@@ -2467,7 +2532,7 @@ func clientCredentialsTokenLifetime(getenv func(string) string) (time.Duration, 
 // runs for every configuration and the worker ignores an empty queue: managed
 // clients register their logout URIs through the API and enqueue deliveries
 // independently of the bootstrap client's endpoint.
-func startBackchannelDelivery(ctx context.Context, workers *sync.WaitGroup, getenv func(string) string, db *rhiza.DB, issuer, workerID string, rootCAReloader *backchannel.RootCAReloader, loadSigningKey func(context.Context) (oidc.SigningKey, error)) error {
+func startBackchannelDelivery(ctx context.Context, workers *sync.WaitGroup, getenv func(string) string, db storage.Database, issuer, workerID string, rootCAReloader *backchannel.RootCAReloader, loadSigningKey func(context.Context) (oidc.SigningKey, error)) error {
 	_, allowPrivate, allowHTTP, retryBase, err := backchannelSettings(getenv)
 	if err != nil {
 		return err
@@ -2586,7 +2651,7 @@ func cleanupOpenRegistrationTick(ctx context.Context, store *identity.Store, now
 // failed authentication notification produces one durable audit event and, when
 // the outbox is configured, a retry entry. The audit write failure is logged
 // instead of being dropped, which is also why it never generates more mail.
-func newEmailDeliveryFailureHandler(ctx context.Context, db *rhiza.DB, outbox *recovery.EmailOutbox) func(recipient, mailType, subject, textBody, htmlBody string, err error) {
+func newEmailDeliveryFailureHandler(ctx context.Context, db storage.Database, outbox *recovery.EmailOutbox) func(recipient, mailType, subject, textBody, htmlBody string, err error) {
 	return func(recipient, mailType, subject, textBody, htmlBody string, err error) {
 		slog.Error("email delivery failed", "mail_type", mailType, "recipient", recipient, "error", err)
 		if writeErr := recordEmailSendFailure(ctx, db, mailType, recipient, time.Now()); writeErr != nil {
@@ -2603,8 +2668,8 @@ func newEmailDeliveryFailureHandler(ctx context.Context, db *rhiza.DB, outbox *r
 // recordEmailSendFailure writes one EmailSendError event. The operation ID is
 // also the mutation request ID, without which the replicated store rejects the
 // statement and the failure stays invisible to the audit trail.
-func recordEmailSendFailure(ctx context.Context, db *rhiza.DB, mailType, recipient string, at time.Time) error {
-	if db == nil {
+func recordEmailSendFailure(ctx context.Context, db storage.Database, mailType, recipient string, at time.Time) error {
+	if storage.IsNilDatabase(db) {
 		return errors.New("email failure event requires a database")
 	}
 	operation := "email-error/" + rand.Text()
@@ -2731,6 +2796,10 @@ func secureTransportHeaders(next http.Handler) http.Handler {
 }
 
 func newHandlerWithReadiness(db *rhiza.DB, readiness func(bool), validators ...func(context.Context) error) *http.ServeMux {
+	return newHandlerWithReadinessCheck(func(ctx context.Context) error { return storage.Ready(ctx, db) }, readiness, validators...)
+}
+
+func newHandlerWithReadinessCheck(check func(context.Context) error, readiness func(bool), validators ...func(context.Context) error) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
@@ -2738,7 +2807,7 @@ func newHandlerWithReadiness(db *rhiza.DB, readiness func(bool), validators ...f
 		// validators below Kubernetes' default one-second probe timeout.
 		ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
 		defer cancel()
-		if err := storage.Ready(ctx, db); err != nil || !readinessValidatorsOK(ctx, validators) {
+		if check == nil || check(ctx) != nil || !readinessValidatorsOK(ctx, validators) {
 			if readiness != nil {
 				readiness(false)
 			}

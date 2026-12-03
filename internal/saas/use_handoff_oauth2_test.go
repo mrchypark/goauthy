@@ -21,7 +21,7 @@ func oauth2HandoffFixture(t *testing.T) (context.Context, *CredentialStore, *rhi
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ctx, s, s.db, b, requester, consumer
+	return ctx, s, s.db.(*rhiza.DB), b, requester, consumer
 }
 
 func oauth2HandoffInput(s *CredentialStore, b credentialBinding, consumer clients.Client) UseHandoffInput {

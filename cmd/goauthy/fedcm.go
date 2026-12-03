@@ -18,7 +18,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/login"
 	"github.com/mrchypark/goauthy/internal/logout"
 	"github.com/mrchypark/goauthy/internal/oidc"
-	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/goauthy/internal/storage"
 )
 
 const (
@@ -78,7 +78,7 @@ func fedCMAwareLogin(landing http.Handler, legacy http.HandlerFunc) http.Handler
 	}
 }
 
-func fedcmRuntimeFromEnv(getenv func(string) string, db *rhiza.DB, keyring *oidc.Keyring, issuer string, browserStore *browser.Store, identities *identity.Store) (*fedcmRuntime, error) {
+func fedcmRuntimeFromEnv(getenv func(string) string, db storage.Database, keyring *oidc.Keyring, issuer string, browserStore *browser.Store, identities *identity.Store) (*fedcmRuntime, error) {
 	if getenv == nil {
 		return nil, errors.New("FedCM environment loader is not configured")
 	}
@@ -86,7 +86,7 @@ func fedcmRuntimeFromEnv(getenv func(string) string, db *rhiza.DB, keyring *oidc
 	if path == "" {
 		return nil, nil
 	}
-	if db == nil || keyring == nil || browserStore == nil || identities == nil {
+	if storage.IsNilDatabase(db) || keyring == nil || browserStore == nil || identities == nil {
 		return nil, errors.New("FedCM requires Rhiza, browser, identity, and signing-key stores")
 	}
 	issuer, err := oidc.NormalizeIssuer(issuer)

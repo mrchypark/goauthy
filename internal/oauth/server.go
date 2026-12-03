@@ -34,6 +34,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/mrchypark/goauthy/internal/redirecturi"
 	"github.com/mrchypark/goauthy/internal/securefile"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/goauthy/internal/tracing"
 	"github.com/mrchypark/rhiza"
 	"github.com/ory/fosite"
@@ -292,7 +293,7 @@ type OIDCConfig struct {
 }
 
 type Store struct {
-	db                        *rhiza.DB
+	db                        storage.Database
 	client                    fosite.Client
 	bootstrapForceMFA         bool
 	dynamicClients            *dcr.Store
@@ -334,13 +335,13 @@ func LoadClientSecret(path string) (string, error) {
 	return secret, nil
 }
 
-func NewServer(ctx context.Context, db *rhiza.DB, hmacSecret []byte, clientID, clientSecret, redirectURI string) (*Server, error) {
+func NewServer(ctx context.Context, db storage.Database, hmacSecret []byte, clientID, clientSecret, redirectURI string) (*Server, error) {
 	return NewServerWithResourceIndicators(ctx, db, hmacSecret, clientID, clientSecret, redirectURI, nil)
 }
 
 // NewServerWithResourceIndicators permits client-credentials resource
 // indicators only when they exactly match an allowed HTTPS resource URL.
-func NewServerWithResourceIndicators(ctx context.Context, db *rhiza.DB, hmacSecret []byte, clientID, clientSecret, redirectURI string, allowedResources []string) (*Server, error) {
+func NewServerWithResourceIndicators(ctx context.Context, db storage.Database, hmacSecret []byte, clientID, clientSecret, redirectURI string, allowedResources []string) (*Server, error) {
 	return newServer(ctx, db, hmacSecret, clientID, clientSecret, redirectURI, allowedResources, nil, nil)
 }
 
@@ -348,13 +349,13 @@ func NewServerWithResourceIndicators(ctx context.Context, db *rhiza.DB, hmacSecr
 // resource audience per client. A default is used only when a request omits
 // resource; explicit resources and restored refresh audiences remain authoritative.
 // The OIDC-enabled exchange handler uses the exchanging client policy.
-func NewServerWithResourceIndicatorsAndDefaultAudiences(ctx context.Context, db *rhiza.DB, hmacSecret []byte, clientID, clientSecret, redirectURI string, allowedResources []string, defaultAudiences map[string]string) (*Server, error) {
+func NewServerWithResourceIndicatorsAndDefaultAudiences(ctx context.Context, db storage.Database, hmacSecret []byte, clientID, clientSecret, redirectURI string, allowedResources []string, defaultAudiences map[string]string) (*Server, error) {
 	return newServer(ctx, db, hmacSecret, clientID, clientSecret, redirectURI, allowedResources, defaultAudiences, nil)
 }
 
 // NewServerWithOIDC enables ID tokens for authorization-code and refresh
 // grants while retaining the existing OAuth factories.
-func NewServerWithOIDC(ctx context.Context, db *rhiza.DB, hmacSecret []byte, clientID, clientSecret, redirectURI string, allowedResources []string, oidcConfig OIDCConfig) (*Server, error) {
+func NewServerWithOIDC(ctx context.Context, db storage.Database, hmacSecret []byte, clientID, clientSecret, redirectURI string, allowedResources []string, oidcConfig OIDCConfig) (*Server, error) {
 	if oidcConfig.Issuer == "" || oidcConfig.LoadSigningKey == nil {
 		return nil, fmt.Errorf("OIDC issuer and signing-key loader are required")
 	}
@@ -391,7 +392,10 @@ func (s *Server) RevokeOIDCSession(ctx context.Context, sid string) error {
 	return s.store.RevokeOIDCSession(ctx, sid)
 }
 
-func newServer(ctx context.Context, db *rhiza.DB, hmacSecret []byte, clientID, clientSecret, redirectURI string, allowedResources []string, defaultAudiences map[string]string, oidcConfig *OIDCConfig) (*Server, error) {
+func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clientID, clientSecret, redirectURI string, allowedResources []string, defaultAudiences map[string]string, oidcConfig *OIDCConfig) (*Server, error) {
+	if storage.IsNilDatabase(db) {
+		return nil, errors.New("oauth database is required")
+	}
 	if !validHMACSecret(hmacSecret) {
 		return nil, fmt.Errorf("OAuth HMAC secret must be 32 non-zero bytes")
 	}

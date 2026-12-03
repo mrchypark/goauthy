@@ -7,7 +7,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/goauthy/internal/storage"
 )
 
 var (
@@ -44,7 +44,7 @@ type Resolver struct {
 	policyDigest string
 }
 
-func NewResolver(db *rhiza.DB, fetcher *Fetcher) (*Resolver, error) {
+func NewResolver(db storage.Database, fetcher *Fetcher) (*Resolver, error) {
 	store, err := NewStore(db)
 	if err != nil {
 		return nil, err

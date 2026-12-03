@@ -134,7 +134,7 @@ func SchemaStatements() []rhiza.SQLStatement {
 }
 
 type Store struct {
-	db                       *rhiza.DB
+	db                       storage.Database
 	hasher                   *credential.Hasher
 	rules                    credential.Rules
 	now                      func() time.Time
@@ -215,7 +215,7 @@ type OpenRegistrationResult struct {
 // SetMetrics attaches a metrics registry for authentication stage timing.
 func (s *Store) SetMetrics(reg *metrics.Registry) { s.metrics = reg }
 
-func NewStore(db *rhiza.DB) (*Store, error) {
+func NewStore(db storage.Database) (*Store, error) {
 	hasher, err := credential.NewHasher(credential.DefaultPolicy())
 	if err != nil {
 		return nil, err
@@ -225,14 +225,14 @@ func NewStore(db *rhiza.DB) (*Store, error) {
 
 // NewStoreWithHasher creates an identity store with the supplied password
 // policy. The hasher is shared by authentication and best-effort upgrades.
-func NewStoreWithHasher(db *rhiza.DB, hasher *credential.Hasher) (*Store, error) {
+func NewStoreWithHasher(db storage.Database, hasher *credential.Hasher) (*Store, error) {
 	return NewStoreWithPolicies(db, hasher, credential.DefaultRules())
 }
 
 // NewStoreWithPolicies creates an identity store with independent hash and
 // plaintext-password rules.
-func NewStoreWithPolicies(db *rhiza.DB, hasher *credential.Hasher, rules credential.Rules) (*Store, error) {
-	if db == nil {
+func NewStoreWithPolicies(db storage.Database, hasher *credential.Hasher, rules credential.Rules) (*Store, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, errors.New("identity store requires Rhiza DB")
 	}
 	if hasher == nil {
@@ -246,7 +246,7 @@ func NewStoreWithPolicies(db *rhiza.DB, hasher *credential.Hasher, rules credent
 
 // NewStoreWithPasswordReset enables reset issuance using a dedicated 32-byte
 // HMAC key. Existing constructors intentionally leave issuance disabled.
-func NewStoreWithPasswordReset(db *rhiza.DB, hasher *credential.Hasher, rules credential.Rules, resetKey []byte) (*Store, error) {
+func NewStoreWithPasswordReset(db storage.Database, hasher *credential.Hasher, rules credential.Rules, resetKey []byte) (*Store, error) {
 	if len(resetKey) != sha256.Size {
 		return nil, ErrPasswordResetUnavailable
 	}

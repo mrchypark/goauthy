@@ -11,8 +11,8 @@ import (
 	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/mrchypark/goauthy/internal/passkey"
 	"github.com/mrchypark/goauthy/internal/saas"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/goauthy/internal/upstreamprovider"
-	"github.com/mrchypark/rhiza"
 )
 
 const (
@@ -55,8 +55,8 @@ type masterKeyRewrapWorker struct {
 	authProviderSecretCursor string
 }
 
-func newMasterKeyRewrapWorker(db *rhiza.DB, keyring *oidc.Keyring, issuer string) (*masterKeyRewrapWorker, error) {
-	if db == nil || keyring == nil {
+func newMasterKeyRewrapWorker(db storage.Database, keyring *oidc.Keyring, issuer string) (*masterKeyRewrapWorker, error) {
+	if storage.IsNilDatabase(db) || keyring == nil {
 		return nil, errors.New("master-key rewrap is not configured")
 	}
 	upstreamStore, err := upstreamprovider.NewRhizaStore(db, keyring)

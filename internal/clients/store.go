@@ -87,7 +87,7 @@ type Client struct {
 	ForceMFA             bool `json:"force_mfa"`
 }
 type Store struct {
-	db       *rhiza.DB
+	db       storage.Database
 	keyring  *oidc.Keyring
 	reserved map[string]bool
 }
@@ -119,7 +119,10 @@ func (s *Store) EnsureBootstrap(ctx context.Context, id string) error {
 	return nil
 }
 
-func NewStore(db *rhiza.DB, keyring *oidc.Keyring, reservedIDs ...string) *Store {
+func NewStore(db storage.Database, keyring *oidc.Keyring, reservedIDs ...string) *Store {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
 	r := map[string]bool{}
 	for _, id := range reservedIDs {
 		r[id] = true

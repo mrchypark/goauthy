@@ -4,6 +4,7 @@ package masterkeyretirement
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -14,7 +15,6 @@ import (
 	jsonv2 "github.com/go-json-experiment/json"
 	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/storage"
-	"github.com/mrchypark/rhiza"
 )
 
 const (
@@ -29,17 +29,31 @@ var validActions = map[string]struct{}{
 // Handler serves the operator API using API keys only. members is copied at
 // construction so requests cannot supply or alter barrier membership.
 type Handler struct {
-	db      *rhiza.DB
-	keys    *apikey.Store
-	members []string
-	now     func() time.Time
+	db       storage.Database
+	keys     *apikey.Store
+	members  []string
+	provider storage.MembershipProvider
+	dynamic  bool
+	now      func() time.Time
 }
 
 // NewHandler creates the retirement handler. A valid topology has exactly
 // one standalone member or exactly three cluster members.
-func NewHandler(db *rhiza.DB, keys *apikey.Store, members []string) *Handler {
+func NewHandler(db storage.Database, keys *apikey.Store, members []string) *Handler {
 	copyMembers := append([]string(nil), members...)
 	return &Handler{db: db, keys: keys, members: copyMembers, now: func() time.Time { return time.Now().UTC() }}
+}
+
+// NewDynamicHandler creates a retirement handler that resolves current
+// authoritative membership per request from provider.
+func NewDynamicHandler(db storage.Database, keys *apikey.Store, provider storage.MembershipProvider) *Handler {
+	return &Handler{
+		db:       db,
+		keys:     keys,
+		provider: provider,
+		dynamic:  true,
+		now:      func() time.Time { return time.Now().UTC() },
+	}
 }
 
 // ServeHTTP handles GET /auth/v1/master_key_retirement and POST action
@@ -113,7 +127,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	if !h.ready(w) {
+	if _, ok := h.resolveMembership(r.Context(), w, false); !ok {
 		return
 	}
 	now := h.now().UTC().Truncate(time.Millisecond)
@@ -161,7 +175,8 @@ func (h *Handler) mutate(w http.ResponseWriter, r *http.Request, action string) 
 	if !ok {
 		return
 	}
-	if !h.ready(w) {
+	snapshot, ok := h.resolveMembership(r.Context(), w, true)
+	if !ok {
 		return
 	}
 	var requestEpoch epochRequest
@@ -183,22 +198,42 @@ func (h *Handler) mutate(w http.ResponseWriter, r *http.Request, action string) 
 		err     error
 	)
 	auth := h.keys.AuthorizationSnapshotAt(principal, "Secrets", right, now)
+	dynamic := h.isDynamic()
 	switch action {
 	case "prepare":
 		if requestPrepare.Epoch <= 0 || requestPrepare.OldKeyID == "" || requestPrepare.ReplacementKeyID == "" {
 			writeStatus(w, http.StatusBadRequest)
 			return
 		}
-		barrier, err = storage.PrepareMasterKeyRetirementGuarded(r.Context(), h.db, storage.MasterKeyRetirementPrepareRequest{
-			Epoch: requestPrepare.Epoch, OldKeyID: requestPrepare.OldKeyID, ReplacementKeyID: requestPrepare.ReplacementKeyID,
-			MemberIDs: h.members, PreparedAt: now,
-		}, auth)
+		if dynamic {
+			barrier, err = storage.PrepareMasterKeyRetirementGuardedWithMembership(r.Context(), h.db, storage.MasterKeyRetirementPrepareRequest{
+				Epoch: requestPrepare.Epoch, OldKeyID: requestPrepare.OldKeyID, ReplacementKeyID: requestPrepare.ReplacementKeyID,
+				MemberIDs: snapshot.MemberIDs, PreparedAt: now,
+			}, snapshot, auth)
+		} else {
+			barrier, err = storage.PrepareMasterKeyRetirementGuarded(r.Context(), h.db, storage.MasterKeyRetirementPrepareRequest{
+				Epoch: requestPrepare.Epoch, OldKeyID: requestPrepare.OldKeyID, ReplacementKeyID: requestPrepare.ReplacementKeyID,
+				MemberIDs: h.members, PreparedAt: now,
+			}, auth)
+		}
 	case "fence":
-		barrier, err = storage.FenceMasterKeyRetirementGuarded(r.Context(), h.db, requestEpoch.Epoch, now, auth)
+		if dynamic {
+			barrier, err = storage.FenceMasterKeyRetirementGuardedWithMembership(r.Context(), h.db, requestEpoch.Epoch, now, snapshot, auth)
+		} else {
+			barrier, err = storage.FenceMasterKeyRetirementGuarded(r.Context(), h.db, requestEpoch.Epoch, now, auth)
+		}
 	case "ready":
-		barrier, err = storage.ReadyMasterKeyRetirementGuarded(r.Context(), h.db, requestEpoch.Epoch, now, auth)
+		if dynamic {
+			barrier, err = storage.ReadyMasterKeyRetirementGuardedWithMembership(r.Context(), h.db, requestEpoch.Epoch, now, snapshot, auth)
+		} else {
+			barrier, err = storage.ReadyMasterKeyRetirementGuarded(r.Context(), h.db, requestEpoch.Epoch, now, auth)
+		}
 	case "abort":
-		barrier, err = storage.AbortMasterKeyRetirementGuarded(r.Context(), h.db, requestEpoch.Epoch, now, auth)
+		if dynamic {
+			barrier, err = storage.AbortMasterKeyRetirementGuardedWithMembership(r.Context(), h.db, requestEpoch.Epoch, now, snapshot, auth)
+		} else {
+			barrier, err = storage.AbortMasterKeyRetirementGuarded(r.Context(), h.db, requestEpoch.Epoch, now, auth)
+		}
 	}
 	if err != nil {
 		h.mutationError(w, r, principal, right, err)
@@ -245,6 +280,10 @@ func (h *Handler) mutationError(w http.ResponseWriter, r *http.Request, principa
 		writeStatus(w, http.StatusServiceUnavailable)
 		return
 	}
+	if errors.Is(err, storage.ErrMasterKeyRetirementTransitionActive) || errors.Is(err, storage.ErrManagedMembershipTransitionActive) {
+		writeStatus(w, http.StatusServiceUnavailable)
+		return
+	}
 	if errors.Is(err, storage.ErrMasterKeyRetirementConflict) {
 		writeStatus(w, http.StatusConflict)
 		return
@@ -260,12 +299,45 @@ func (h *Handler) mutationError(w http.ResponseWriter, r *http.Request, principa
 	writeStatus(w, http.StatusServiceUnavailable)
 }
 
-func (h *Handler) ready(w http.ResponseWriter) bool {
-	if h == nil || h.db == nil || h.keys == nil || (len(h.members) != 1 && len(h.members) != 3) {
+func (h *Handler) isDynamic() bool {
+	return h != nil && (h.dynamic || !storage.IsNilMembershipProvider(h.provider))
+}
+
+func (h *Handler) resolveMembership(ctx context.Context, w http.ResponseWriter, mutating bool) (storage.MembershipSnapshot, bool) {
+	if h == nil || storage.IsNilDatabase(h.db) || h.keys == nil {
 		writeStatus(w, http.StatusServiceUnavailable)
-		return false
+		return storage.MembershipSnapshot{}, false
 	}
-	return true
+	if !h.isDynamic() {
+		if len(h.members) != 1 && len(h.members) != 3 {
+			writeStatus(w, http.StatusServiceUnavailable)
+			return storage.MembershipSnapshot{}, false
+		}
+		return storage.MembershipSnapshot{Managed: false, MemberIDs: append([]string(nil), h.members...)}, true
+	}
+	if storage.IsNilMembershipProvider(h.provider) || ctx == nil || ctx.Err() != nil {
+		writeStatus(w, http.StatusServiceUnavailable)
+		return storage.MembershipSnapshot{}, false
+	}
+	snapshot, err := h.provider.CurrentMembership(ctx)
+	if err != nil {
+		writeStatus(w, http.StatusServiceUnavailable)
+		return storage.MembershipSnapshot{}, false
+	}
+	if mutating {
+		normalized, err := snapshot.Normalize()
+		if err != nil {
+			writeStatus(w, http.StatusServiceUnavailable)
+			return storage.MembershipSnapshot{}, false
+		}
+		return normalized, true
+	}
+	structured, _, err := snapshot.ValidateStructure()
+	if err != nil {
+		writeStatus(w, http.StatusServiceUnavailable)
+		return storage.MembershipSnapshot{}, false
+	}
+	return structured, true
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, value any) bool {

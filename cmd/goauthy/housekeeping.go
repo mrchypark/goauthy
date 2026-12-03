@@ -12,7 +12,6 @@ import (
 	"github.com/mrchypark/goauthy/internal/passkey"
 	"github.com/mrchypark/goauthy/internal/recovery"
 	"github.com/mrchypark/goauthy/internal/storage"
-	"github.com/mrchypark/rhiza"
 )
 
 // buildHousekeepingJobs returns the maintenance tasks owned by the shared
@@ -22,7 +21,7 @@ import (
 // immediate-and-periodic loops (GA-RUNTIME-001). Every task therefore has
 // exactly one lifecycle owner.
 func buildHousekeepingJobs(
-	db *rhiza.DB,
+	db storage.Database,
 	recoveryService *recovery.Service,
 	loginpolicyStore *loginpolicy.Store,
 	keyring *oidc.Keyring,
@@ -125,8 +124,10 @@ func housekeepingErrorHandler(job string, err error) {
 
 const retiredKeyOverlapPeriod = 24 * time.Hour
 
-func keyRemovalStep(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyring, cookieTTL time.Duration) error {
-	return removeRetiredMasterKey(ctx, db, keyring, cookieTTL, time.Now, storage.AcknowledgeMasterKeyRetirementArchival)
+func keyRemovalStep(ctx context.Context, db storage.Database, keyring *oidc.Keyring, cookieTTL time.Duration) error {
+	return removeRetiredMasterKey(ctx, db, keyring, cookieTTL, time.Now, func(ctx context.Context, db storage.Database, epoch int64) error {
+		return storage.AcknowledgeMasterKeyRetirementArchival(ctx, db, epoch)
+	})
 }
 
 // removeRetiredMasterKey is the single owner of retired-key deletion. It walks
@@ -139,8 +140,8 @@ func keyRemovalStep(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyring, co
 // (GA66-RETIRE-002). The removal receipt is recorded but not used as a filter,
 // so a member that has not yet dropped its own copy of the key still sees the
 // generation and cleans up.
-func removeRetiredMasterKey(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyring, cookieTTL time.Duration, now func() time.Time, acknowledge func(context.Context, *rhiza.DB, int64) error) error {
-	if db == nil || keyring == nil || now == nil || acknowledge == nil {
+func removeRetiredMasterKey(ctx context.Context, db storage.Database, keyring *oidc.Keyring, cookieTTL time.Duration, now func() time.Time, acknowledge func(context.Context, storage.Database, int64) error) error {
+	if storage.IsNilDatabase(db) || keyring == nil || now == nil || acknowledge == nil {
 		return fmt.Errorf("key-removal: db, keyring, clock, or acknowledgment is nil")
 	}
 	if cookieTTL < 0 {

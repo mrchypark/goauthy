@@ -7,6 +7,7 @@ import (
 
 	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/clients"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -23,12 +24,12 @@ type StoredLogo struct {
 
 // ClientLogoStore persists independently replaceable logo resolutions.
 type ClientLogoStore struct {
-	db  *rhiza.DB
+	db  storage.Database
 	now func() time.Time
 }
 
-func NewClientLogoStore(db *rhiza.DB) (*ClientLogoStore, error) {
-	if db == nil {
+func NewClientLogoStore(db storage.Database) (*ClientLogoStore, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, errors.New("client logo store requires database")
 	}
 	return &ClientLogoStore{db: db, now: time.Now}, nil
@@ -41,7 +42,7 @@ func (s *ClientLogoStore) Find(ctx context.Context, clientID, resolution string)
 }
 
 func (s *ClientLogoStore) find(ctx context.Context, clientID, resolution string, inspectLegacy bool) (StoredLogo, error) {
-	if s == nil || s.db == nil || !validClientID(clientID) || !validLogoResolution(resolution) {
+	if s == nil || storage.IsNilDatabase(s.db) || !validClientID(clientID) || !validLogoResolution(resolution) {
 		return StoredLogo{}, ErrLogoNotFound
 	}
 	query := `SELECT res,content_type,data,updated FROM client_logos WHERE client_id=? AND res=?`
@@ -66,7 +67,7 @@ func (s *ClientLogoStore) find(ctx context.Context, clientID, resolution string,
 // GetFallback returns the public client logo: small for the requested client,
 // then small for the canonical global brand.
 func (s *ClientLogoStore) GetFallback(ctx context.Context, clientID string) (StoredLogo, error) {
-	if s == nil || s.db == nil || !validClientID(clientID) {
+	if s == nil || storage.IsNilDatabase(s.db) || !validClientID(clientID) {
 		return StoredLogo{}, ErrLogoNotFound
 	}
 	logo, err := s.Find(ctx, clientID, "small")
@@ -78,7 +79,7 @@ func (s *ClientLogoStore) GetFallback(ctx context.Context, clientID string) (Sto
 
 // GetGlobal reads the common logo without consulting client records.
 func (s *ClientLogoStore) GetGlobal(ctx context.Context) (StoredLogo, error) {
-	if s == nil || s.db == nil {
+	if s == nil || storage.IsNilDatabase(s.db) {
 		return StoredLogo{}, ErrLogoNotFound
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT res,content_type,data,updated FROM global_brand_logos WHERE client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`, Args: []any{GlobalBrandID}, Consistency: rhiza.ConsistencyLinearizable})
@@ -103,7 +104,7 @@ func (s *ClientLogoStore) ReplaceGlobalAuthorized(ctx context.Context, assets []
 }
 
 func (s *ClientLogoStore) replaceAuthorized(ctx context.Context, clientID string, assets []LogoAsset, keys *apikey.Store, principal *apikey.Principal, global bool) error {
-	if s == nil || s.db == nil || !validClientID(clientID) {
+	if s == nil || storage.IsNilDatabase(s.db) || !validClientID(clientID) {
 		return ErrInvalidLogo
 	}
 	if keys == nil {
@@ -165,7 +166,7 @@ func (s *ClientLogoStore) DeleteGlobalAuthorized(ctx context.Context, keys *apik
 }
 
 func (s *ClientLogoStore) deleteAuthorized(ctx context.Context, clientID string, keys *apikey.Store, principal *apikey.Principal, global bool) error {
-	if s == nil || s.db == nil || !validClientID(clientID) {
+	if s == nil || storage.IsNilDatabase(s.db) || !validClientID(clientID) {
 		return ErrLogoNotFound
 	}
 	if keys == nil {

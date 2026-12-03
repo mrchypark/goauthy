@@ -21,8 +21,8 @@ import (
 	"github.com/mrchypark/goauthy/internal/login"
 	"github.com/mrchypark/goauthy/internal/oauth"
 	"github.com/mrchypark/goauthy/internal/securefile"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/goauthy/internal/upstreamprovider"
-	"github.com/mrchypark/rhiza"
 )
 
 const maxUpstreamProvidersFileSize = 64 << 10
@@ -66,7 +66,7 @@ type upstreamRuntime struct {
 
 func (r *upstreamRuntime) providerIDs() []string { return append([]string(nil), r.providerIDs_...) }
 
-func upstreamHandlerFromEnv(getenv func(string) string, db *rhiza.DB, keyring upstreamprovider.EnvelopeKeyring, issuer string, loginHandler *login.Handler, accountHandler *account.Handler, identityStore *identity.Store) (*upstreamRuntime, error) {
+func upstreamHandlerFromEnv(getenv func(string) string, db storage.Database, keyring upstreamprovider.EnvelopeKeyring, issuer string, loginHandler *login.Handler, accountHandler *account.Handler, identityStore *identity.Store) (*upstreamRuntime, error) {
 	path := getenv("GOAUTHY_UPSTREAM_PROVIDERS_FILE")
 	if path == "" {
 		return nil, nil

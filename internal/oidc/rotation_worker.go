@@ -5,14 +5,14 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/goauthy/internal/storage"
 )
 
 // SigningKeyRotationWorker prepublishes a replacement key before rotating it.
 // Its fields are immutable after Run begins, so multiple embedded nodes can run
 // identical workers safely.
 type SigningKeyRotationWorker struct {
-	DB             *rhiza.DB
+	DB             storage.Database
 	Keyring        *Keyring
 	Issuer         string
 	TickInterval   time.Duration
@@ -85,7 +85,7 @@ func (w SigningKeyRotationWorker) Step(ctx context.Context, now time.Time) error
 }
 
 func (w SigningKeyRotationWorker) valid() error {
-	if w.DB == nil || w.Keyring == nil || w.Issuer == "" {
+	if storage.IsNilDatabase(w.DB) || w.Keyring == nil || w.Issuer == "" {
 		return fmt.Errorf("signing key rotation worker is not configured")
 	}
 	if w.TickInterval <= 0 || w.RotationPeriod < JWKSCacheMaxAge {

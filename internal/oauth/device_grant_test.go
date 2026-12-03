@@ -308,7 +308,7 @@ func TestDeviceTransactionDoesNotMintAfterGrantExpiry(t *testing.T) {
 	}
 }
 
-func seedDeviceUser(t *testing.T, db *rhiza.DB, subject string, expires any) {
+func seedDeviceUser(t *testing.T, db storage.Database, subject string, expires any) {
 	t.Helper()
 	_, err := storage.Execute(context.Background(), db, rhiza.ExecuteRequest{
 		RequestID: "seed-device-user-" + subject,

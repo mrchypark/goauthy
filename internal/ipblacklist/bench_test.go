@@ -44,7 +44,7 @@ func benchStore(b testing.TB, maxEntries int) *Store {
 
 // seedEntries inserts n entries in chunks: the three queried prefixes plus
 // filler /24s, none of which cover the other queries' addresses.
-func seedEntries(b *testing.B, db *rhiza.DB, n int) {
+func seedEntries(b *testing.B, db storage.Database, n int) {
 	b.Helper()
 	if n <= benchSpecialEntries {
 		b.Fatalf("seedEntries needs more than %d entries, got %d", benchSpecialEntries, n)

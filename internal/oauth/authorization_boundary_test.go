@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/mrchypark/goauthy/internal/dcr"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -132,7 +133,7 @@ func TestWriteLoginRequiredPreservesRedirectAndStateWithoutIssuingState(t *testi
 	assertNoAuthorizationState(t, db)
 }
 
-func assertNoAuthorizationState(t *testing.T, db *rhiza.DB) {
+func assertNoAuthorizationState(t *testing.T, db storage.Database) {
 	t.Helper()
 	result, err := db.Query(context.Background(), rhiza.QueryRequest{
 		SQL: `SELECT (SELECT COUNT(*) FROM oauth_authorize_codes), (SELECT COUNT(*) FROM oauth_pkce_requests)`, Consistency: rhiza.ConsistencyLinearizable,

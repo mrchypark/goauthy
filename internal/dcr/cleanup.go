@@ -34,8 +34,8 @@ func (c AnonymousCleanupConfig) valid() bool {
 
 // CleanupAnonymousClients atomically removes one deterministic batch of
 // anonymous dynamic clients and state directly keyed by their client IDs.
-func CleanupAnonymousClients(ctx context.Context, db *rhiza.DB, config AnonymousCleanupConfig, now time.Time) error {
-	if ctx == nil || db == nil || now.IsZero() || !config.valid() {
+func CleanupAnonymousClients(ctx context.Context, db storage.Database, config AnonymousCleanupConfig, now time.Time) error {
+	if ctx == nil || storage.IsNilDatabase(db) || now.IsZero() || !config.valid() {
 		return errors.New("invalid anonymous dynamic client cleanup configuration")
 	}
 	now = now.UTC().Truncate(time.Millisecond)

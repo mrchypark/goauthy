@@ -1,0 +1,101 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rhiza-managed-host
+  namespace: goauthy
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: rhiza-managed-host
+  namespace: goauthy
+rules:
+  - apiGroups: [rhiza.mrchypark.dev]
+    resources: [rhizaclusters]
+    resourceNames: [goauthy]
+    verbs: [get]
+  - apiGroups: [rhiza.mrchypark.dev]
+    resources: [rhizaclusters/status]
+    resourceNames: [goauthy]
+    verbs: [get, update]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [apps]
+    resources: [deployments, replicasets]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: rhiza-managed-host
+  namespace: goauthy
+subjects:
+  - kind: ServiceAccount
+    name: rhiza-managed-host
+    namespace: goauthy
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: rhiza-managed-host
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: goauthy-managed-bootstrap
+  namespace: goauthy
+automountServiceAccountToken: true
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: goauthy-managed-bootstrap
+  namespace: goauthy
+rules:
+  - apiGroups: [rhiza.mrchypark.dev]
+    resources: [rhizaclusters]
+    resourceNames: [goauthy]
+    verbs: [get]
+  - apiGroups: [rhiza.mrchypark.dev]
+    resources: [rhizaclusters/status]
+    resourceNames: [goauthy]
+    verbs: [get, update]
+  - apiGroups: [apps]
+    resources: [deployments]
+    verbs: [get, create]
+  - apiGroups: [apps]
+    resources: [replicasets]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [get, list]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [goauthy-secrets, goauthy-software-statement-trust]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    resourceNames: [rhiza-managed-host]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: goauthy-managed-bootstrap
+  namespace: goauthy
+subjects:
+  - kind: ServiceAccount
+    name: goauthy-managed-bootstrap
+    namespace: goauthy
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: goauthy-managed-bootstrap
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: goauthy
+  namespace: goauthy
+automountServiceAccountToken: false

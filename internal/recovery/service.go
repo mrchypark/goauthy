@@ -45,7 +45,7 @@ func SchemaStatements() []rhiza.SQLStatement {
 // Service holds recovery dependencies. OnError is only for delivery failures;
 // callers never receive sender details or reset bearer tokens.
 type Service struct {
-	db            *rhiza.DB
+	db            storage.Database
 	identity      *identity.Store
 	sender        Sender
 	issuer        string
@@ -112,8 +112,8 @@ func WithEmailOutbox(outbox *EmailOutbox) ServiceOption {
 	}
 }
 
-func NewService(db *rhiza.DB, identities *identity.Store, sender Sender, issuer string, rules credential.Rules, policy *loginpolicy.Store, pow *ProofOfWork, powDifficulty uint8, powTTL time.Duration, options ...ServiceOption) (*Service, error) {
-	if db == nil || identities == nil || sender == nil || policy == nil || pow == nil || powDifficulty < 10 || powDifficulty > 98 || powTTL < time.Second || powTTL > MaxProofTTL {
+func NewService(db storage.Database, identities *identity.Store, sender Sender, issuer string, rules credential.Rules, policy *loginpolicy.Store, pow *ProofOfWork, powDifficulty uint8, powTTL time.Duration, options ...ServiceOption) (*Service, error) {
+	if storage.IsNilDatabase(db) || identities == nil || sender == nil || policy == nil || pow == nil || powDifficulty < 10 || powDifficulty > 98 || powTTL < time.Second || powTTL > MaxProofTTL {
 		return nil, errors.New("recovery service requires database, identity, sender, policy, and proof of work")
 	}
 	issuer, err := oidc.NormalizeIssuer(issuer)
@@ -144,7 +144,7 @@ func (s *Service) SetCaptchaVerifier(v captcha.Verifier) {
 // INSERT OR IGNORE plus the following linearizable read resolves concurrent
 // ownership claims without accepting an ambiguous result.
 func (s *Service) BindEmail(ctx context.Context, subject, email string) error {
-	if s == nil || s.db == nil || s.identity == nil {
+	if s == nil || storage.IsNilDatabase(s.db) || s.identity == nil {
 		return errors.New("recovery service unavailable")
 	}
 	canonical, err := canonicalEmail(email)
@@ -203,7 +203,7 @@ func (s *Service) issue(ctx context.Context, email string) error {
 // expired-password login callback). Missing recovery registration remains a
 // no-op so this callback does not disclose account configuration.
 func (s *Service) IssueForSubject(ctx context.Context, subject string) error {
-	if s == nil || s.db == nil || s.identity == nil || s.sender == nil {
+	if s == nil || storage.IsNilDatabase(s.db) || s.identity == nil || s.sender == nil {
 		return errors.New("recovery service unavailable")
 	}
 	if err := s.identity.ValidateSubject(ctx, subject); err != nil {
