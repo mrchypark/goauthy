@@ -55,15 +55,15 @@ type ProviderInput struct {
 }
 
 type ProviderStore struct {
-	db   *rhiza.DB
+	db   storage.Database
 	keys *oidc.Keyring
 	http restrictedTransport
 	// OnPolicyChange is configured before serving to invalidate sibling owners.
 	OnPolicyChange func(string)
 }
 
-func NewProviderStore(db *rhiza.DB, keys *oidc.Keyring) (*ProviderStore, error) {
-	if db == nil || keys == nil {
+func NewProviderStore(db storage.Database, keys *oidc.Keyring) (*ProviderStore, error) {
+	if storage.IsNilDatabase(db) || keys == nil {
 		return nil, ErrProviderInvalid
 	}
 	if _, err := keys.ActiveMasterKeyID(); err != nil {
@@ -136,7 +136,7 @@ func (in ProviderInput) ClientSecretOrPlaceholder(required bool) string {
 }
 
 func (s *ProviderStore) Create(ctx context.Context, in ProviderInput, authority func() (string, []any)) (Provider, error) {
-	if ctx == nil || s == nil || s.db == nil || s.keys == nil {
+	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) || s.keys == nil {
 		return Provider{}, ErrProviderInvalid
 	}
 	scopes, err := validateProviderInput(in, true)
@@ -191,7 +191,7 @@ func (s *ProviderStore) Get(ctx context.Context, id string, authority func() (st
 // missing, deleted or authority-hidden rows return ErrProviderNotFound. Results
 // are ordered by ID; no partial result is returned.
 func (s *ProviderStore) GetMany(ctx context.Context, ids []string, authority func() (string, []any)) ([]Provider, error) {
-	if ctx == nil || s == nil || s.db == nil || len(ids) == 0 || len(ids) > 32 {
+	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) || len(ids) == 0 || len(ids) > 32 {
 		return nil, ErrProviderInvalid
 	}
 	seen := make(map[string]bool, len(ids))
@@ -227,7 +227,7 @@ func (s *ProviderStore) GetMany(ctx context.Context, ids []string, authority fun
 }
 
 func (s *ProviderStore) List(ctx context.Context, authority func() (string, []any)) ([]Provider, error) {
-	if ctx == nil || s == nil || s.db == nil {
+	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) {
 		return nil, ErrProviderInvalid
 	}
 	g, ga, err := providerGuard(authority)
@@ -274,7 +274,7 @@ func (s *ProviderStore) get(ctx context.Context, id string, authority func() (st
 }
 
 func (s *ProviderStore) Update(ctx context.Context, id string, revision int64, in ProviderInput, authority func() (string, []any)) (Provider, error) {
-	if ctx == nil || s == nil || s.db == nil || s.keys == nil || id != in.ID || revision < 1 {
+	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) || s.keys == nil || id != in.ID || revision < 1 {
 		return Provider{}, ErrProviderInvalid
 	}
 	old, err := s.get(ctx, id, authority)
@@ -335,7 +335,7 @@ func (s *ProviderStore) Update(ctx context.Context, id string, revision int64, i
 }
 
 func (s *ProviderStore) Delete(ctx context.Context, id string, revision int64, authority func() (string, []any)) error {
-	if ctx == nil || s == nil || s.db == nil || revision < 1 {
+	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) || revision < 1 {
 		return ErrProviderInvalid
 	}
 	g, ga, err := providerGuard(authority)

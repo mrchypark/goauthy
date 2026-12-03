@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/kv"
@@ -40,8 +41,8 @@ func newMasterKeyBootIDFrom(random io.Reader) (string, error) {
 
 // admitMasterKeyRuntime is the one linearizable startup check. It runs after
 // migration and before any bootstrap writer is called.
-func admitMasterKeyRuntime(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyring) error {
-	if ctx == nil || db == nil || keyring == nil {
+func admitMasterKeyRuntime(ctx context.Context, db storage.Database, keyring *oidc.Keyring) error {
+	if ctx == nil || storage.IsNilDatabase(db) || keyring == nil {
 		return errors.New("master-key runtime admission is not configured")
 	}
 	activeID, err := keyring.ActiveMasterKeyID()
@@ -71,32 +72,67 @@ func admitMasterKeyRuntime(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyr
 	return nil
 }
 
-type masterKeyRetirementWorker struct {
-	db       *rhiza.DB
-	keyring  *oidc.Keyring
-	issuer   string
-	passkey  *passkey.Service
-	nodeID   string
-	bootID   string
-	now      func() time.Time
-	onError  func(error)
-	load     func(context.Context, *rhiza.DB) (storage.MasterKeyRetirement, error)
-	inspect  func(context.Context, *rhiza.DB, *oidc.Keyring, string, *passkey.Service, string, time.Time) (storage.MasterKeyRetirementStatus, error)
-	attest   func(context.Context, *rhiza.DB, storage.MasterKeyRetirementAttestationRequest) (storage.MasterKeyRetirement, error)
-	sequence int64
+type workerEpochNode struct {
+	epoch  int64
+	nodeID string
 }
 
-func newMasterKeyRetirementWorker(db *rhiza.DB, keyring *oidc.Keyring, issuer, nodeID, bootID string, passkeyService *passkey.Service) (*masterKeyRetirementWorker, error) {
-	if db == nil || keyring == nil || issuer == "" || nodeID == "" || bootID == "" {
+type masterKeyRetirementWorker struct {
+	db                   storage.Database
+	keyring              *oidc.Keyring
+	issuer               string
+	passkey              *passkey.Service
+	nodeID               string
+	membership           storage.MembershipProvider
+	bootID               string
+	now                  func() time.Time
+	onError              func(error)
+	load                 func(context.Context, storage.Database) (storage.MasterKeyRetirement, error)
+	inspect              func(context.Context, storage.Database, *oidc.Keyring, string, *passkey.Service, string, time.Time) (storage.MasterKeyRetirementStatus, error)
+	attest               func(context.Context, storage.Database, storage.MasterKeyRetirementAttestationRequest) (storage.MasterKeyRetirement, error)
+	attestWithMembership func(context.Context, storage.Database, storage.MasterKeyRetirementAttestationRequest, storage.MembershipSnapshot) (storage.MasterKeyRetirement, error)
+	sequence             int64
+	sequenceByNode       map[string]int64
+	sequenceByEpochNode  map[workerEpochNode]int64
+	attemptedEpochs      map[workerEpochNode]bool
+	attemptedNodes       map[string]bool
+	supersededNodes      map[string]bool
+	superseded           bool
+}
+
+func newMasterKeyRetirementWorker(db storage.Database, keyring *oidc.Keyring, issuer, nodeID, bootID string, passkeyService *passkey.Service) (*masterKeyRetirementWorker, error) {
+	if storage.IsNilDatabase(db) || keyring == nil || issuer == "" || nodeID == "" || bootID == "" {
 		return nil, errors.New("master-key retirement worker is not configured")
 	}
 	return &masterKeyRetirementWorker{
 		db: db, keyring: keyring, issuer: issuer, nodeID: nodeID, bootID: bootID, passkey: passkeyService,
-		now:     time.Now,
-		load:    storage.LoadMasterKeyRetirement,
+		now: time.Now,
+		load: func(ctx context.Context, db storage.Database) (storage.MasterKeyRetirement, error) {
+			return storage.LoadMasterKeyRetirement(ctx, db)
+		},
 		inspect: inspectMasterKeyRetirement,
-		attest: func(ctx context.Context, db *rhiza.DB, req storage.MasterKeyRetirementAttestationRequest) (storage.MasterKeyRetirement, error) {
+		attest: func(ctx context.Context, db storage.Database, req storage.MasterKeyRetirementAttestationRequest) (storage.MasterKeyRetirement, error) {
 			return storage.AttestMasterKeyRetirement(ctx, db, req)
+		},
+	}, nil
+}
+
+func newDynamicMasterKeyRetirementWorker(db storage.Database, keyring *oidc.Keyring, issuer string, membership storage.MembershipProvider, bootID string, passkeyService *passkey.Service) (*masterKeyRetirementWorker, error) {
+	if storage.IsNilDatabase(db) || keyring == nil || issuer == "" || storage.IsNilMembershipProvider(membership) || bootID == "" {
+		return nil, errors.New("master-key retirement worker is not configured")
+	}
+	return &masterKeyRetirementWorker{
+		db: db, keyring: keyring, issuer: issuer, membership: membership, bootID: bootID, passkey: passkeyService,
+		now: time.Now,
+		load: func(ctx context.Context, db storage.Database) (storage.MasterKeyRetirement, error) {
+			return storage.LoadMasterKeyRetirement(ctx, db)
+		},
+		inspect: inspectMasterKeyRetirement,
+		attest: func(ctx context.Context, db storage.Database, req storage.MasterKeyRetirementAttestationRequest) (storage.MasterKeyRetirement, error) {
+			return storage.AttestMasterKeyRetirement(ctx, db, req)
+		},
+		attestWithMembership: func(ctx context.Context, db storage.Database, req storage.MasterKeyRetirementAttestationRequest, snapshot storage.MembershipSnapshot) (storage.MasterKeyRetirement, error) {
+			return storage.AttestMasterKeyRetirementWithMembership(ctx, db, req, snapshot)
 		},
 	}, nil
 }
@@ -105,11 +141,14 @@ func newMasterKeyRetirementWorker(db *rhiza.DB, keyring *oidc.Keyring, issuer, n
 // normal skip while rewrap is converging; malformed/tampered state is reported
 // and never attested.
 func (w *masterKeyRetirementWorker) Step(ctx context.Context) error {
-	if w == nil || w.db == nil || w.keyring == nil || w.nodeID == "" || w.bootID == "" || w.now == nil || w.load == nil || w.inspect == nil || w.attest == nil || ctx == nil {
+	if w == nil || storage.IsNilDatabase(w.db) || w.keyring == nil || (storage.IsNilMembershipProvider(w.membership) && w.nodeID == "") || w.bootID == "" || w.now == nil || w.load == nil || w.inspect == nil || (w.attest == nil && w.attestWithMembership == nil) || ctx == nil {
 		return errors.New("master-key retirement worker is not configured")
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	if w.superseded {
+		return errors.New("master-key retirement worker boot ID superseded")
 	}
 	barrier, err := w.load(ctx, w.db)
 	if errors.Is(err, storage.ErrMasterKeyRetirementNotPrepared) {
@@ -126,6 +165,48 @@ func (w *masterKeyRetirementWorker) Step(ctx context.Context) error {
 	}
 	if barrier.State != storage.MasterKeyRetirementFenced {
 		return nil
+	}
+	var (
+		nodeID   = w.nodeID
+		snapshot storage.MembershipSnapshot
+		dynamic  = !storage.IsNilMembershipProvider(w.membership)
+	)
+	if dynamic {
+		snapshot, err = storage.ResolveMembership(ctx, w.membership)
+		if err != nil {
+			return err
+		}
+		if snapshot.LocalNodeID == "" {
+			return fmt.Errorf("%w: dynamic worker requires local node ID", storage.ErrManagedMembershipInvalid)
+		}
+		if !slices.Contains(barrier.Membership, snapshot.LocalNodeID) {
+			return fmt.Errorf("master-key retirement worker node %q is not in barrier membership", snapshot.LocalNodeID)
+		}
+		liveDigest, err := snapshot.TopologyDigest()
+		if err != nil {
+			return err
+		}
+		if liveDigest != barrier.MembershipDigest {
+			return fmt.Errorf("%w: authoritative membership %s does not match barrier %s", storage.ErrMasterKeyRetirementConflict, liveDigest, barrier.MembershipDigest)
+		}
+		nodeID = snapshot.LocalNodeID
+	}
+	if w.supersededNodes[nodeID] {
+		w.superseded = true
+		return errors.New("master-key retirement worker boot ID superseded")
+	}
+	epochNode := workerEpochNode{epoch: barrier.Epoch, nodeID: nodeID}
+	if w.hasPriorActivity(barrier.Epoch, nodeID) {
+		for _, attestation := range barrier.Attestations {
+			if attestation.NodeID == nodeID && attestation.BootID != w.bootID {
+				w.superseded = true
+				if w.supersededNodes == nil {
+					w.supersededNodes = make(map[string]bool)
+				}
+				w.supersededNodes[nodeID] = true
+				return errors.New("master-key retirement worker boot ID superseded")
+			}
+		}
 	}
 	activeID, err := w.keyring.ActiveMasterKeyID()
 	if err != nil {
@@ -162,24 +243,76 @@ func (w *masterKeyRetirementWorker) Step(ctx context.Context) error {
 	if status.OldReferences != 0 || status.NonActiveReferences != 0 || status.LegacyReferences != 0 || status.TamperReferences != 0 || status.OIDCReferences != 0 || status.DCRReferences != 0 || status.UpstreamReferences != 0 || status.PasskeyReferences != 0 {
 		return nil
 	}
-	sequence := w.nextSequence(barrier)
+	sequence := w.nextSequenceFor(barrier, nodeID)
 	if sequence <= 0 {
 		return errors.New("master-key retirement attestation sequence exhausted")
 	}
-	_, err = w.attest(ctx, w.db, storage.MasterKeyRetirementAttestationRequest{
-		Epoch: barrier.Epoch, NodeID: w.nodeID, BootID: w.bootID, ActiveKeyID: activeID,
+	if w.attemptedEpochs == nil {
+		w.attemptedEpochs = make(map[workerEpochNode]bool)
+	}
+	w.attemptedEpochs[epochNode] = true
+	if w.attemptedNodes == nil {
+		w.attemptedNodes = make(map[string]bool)
+	}
+	w.attemptedNodes[nodeID] = true
+	req := storage.MasterKeyRetirementAttestationRequest{
+		Epoch: barrier.Epoch, NodeID: nodeID, BootID: w.bootID, ActiveKeyID: activeID,
 		AttestationSequence: sequence, AttestedAt: now, Status: status,
-	})
+	}
+	if dynamic && w.attestWithMembership != nil {
+		_, err = w.attestWithMembership(ctx, w.db, req, snapshot)
+	} else if w.attest != nil {
+		_, err = w.attest(ctx, w.db, req)
+	} else {
+		return errors.New("master-key retirement worker is not configured")
+	}
 	if err == nil {
 		w.sequence = sequence
+		if w.sequenceByNode == nil {
+			w.sequenceByNode = make(map[string]int64)
+		}
+		w.sequenceByNode[nodeID] = sequence
+		if w.sequenceByEpochNode == nil {
+			w.sequenceByEpochNode = make(map[workerEpochNode]int64)
+		}
+		w.sequenceByEpochNode[epochNode] = sequence
 	}
 	return err
 }
 
-func (w *masterKeyRetirementWorker) nextSequence(barrier storage.MasterKeyRetirement) int64 {
+func (w *masterKeyRetirementWorker) hasPriorActivity(epoch int64, nodeID string) bool {
+	if w.attemptedEpochs[workerEpochNode{epoch: epoch, nodeID: nodeID}] || w.attemptedNodes[nodeID] {
+		return true
+	}
+	if w.sequenceByEpochNode[workerEpochNode{epoch: epoch, nodeID: nodeID}] > 0 || w.sequenceByNode[nodeID] > 0 {
+		return true
+	}
+	return storage.IsNilMembershipProvider(w.membership) && w.nodeID == nodeID && w.sequence > 0
+}
+
+func (w *masterKeyRetirementWorker) sequenceFor(epoch int64, nodeID string) int64 {
+	if seq, ok := w.sequenceByEpochNode[workerEpochNode{epoch: epoch, nodeID: nodeID}]; ok {
+		return seq
+	}
+	if seq, ok := w.sequenceByNode[nodeID]; ok {
+		return seq
+	}
+	if storage.IsNilMembershipProvider(w.membership) && w.nodeID == nodeID {
+		return w.sequence
+	}
+	return 0
+}
+
+func (w *masterKeyRetirementWorker) nextSequenceFor(barrier storage.MasterKeyRetirement, nodeID string) int64 {
 	sequence := w.sequence
+	if nodeSeq := w.sequenceByNode[nodeID]; nodeSeq > sequence {
+		sequence = nodeSeq
+	}
+	if epochSeq := w.sequenceFor(barrier.Epoch, nodeID); epochSeq > sequence {
+		sequence = epochSeq
+	}
 	for _, attestation := range barrier.Attestations {
-		if attestation.NodeID == w.nodeID && attestation.AttestationSequence > sequence {
+		if attestation.NodeID == nodeID && attestation.AttestationSequence > sequence {
 			sequence = attestation.AttestationSequence
 		}
 	}
@@ -219,7 +352,7 @@ func (w *masterKeyRetirementWorker) run(ctx context.Context, ticks <-chan time.T
 	}
 }
 
-func inspectMasterKeyRetirement(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, oldID string, now time.Time) (storage.MasterKeyRetirementStatus, error) {
+func inspectMasterKeyRetirement(ctx context.Context, db storage.Database, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, oldID string, now time.Time) (storage.MasterKeyRetirementStatus, error) {
 	store, err := kv.NewStore(db, keyring)
 	if err != nil {
 		return storage.MasterKeyRetirementStatus{}, err
@@ -227,7 +360,7 @@ func inspectMasterKeyRetirement(ctx context.Context, db *rhiza.DB, keyring *oidc
 	return inspectMasterKeyRetirementWithKV(ctx, db, keyring, issuer, passkeyService, store, oldID, now)
 }
 
-func inspectMasterKeyRetirementWithKV(ctx context.Context, db *rhiza.DB, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, kvStore *kv.Store, oldID string, now time.Time) (storage.MasterKeyRetirementStatus, error) {
+func inspectMasterKeyRetirementWithKV(ctx context.Context, db storage.Database, keyring *oidc.Keyring, issuer string, passkeyService *passkey.Service, kvStore *kv.Store, oldID string, now time.Time) (storage.MasterKeyRetirementStatus, error) {
 	status := storage.MasterKeyRetirementStatus{PasskeyEnabled: passkeyService != nil}
 	if passkeyService == nil {
 		if err := requireEmptyDisabledPasskeyFamilies(ctx, db); err != nil {
@@ -308,7 +441,7 @@ func passkeyReferenceCount(family passkey.EnvelopeReferenceFamily, keyID string)
 // remove a key they still need. The three tables are the durable passkey
 // families whose envelope references and rewrap are owned by the optional
 // passkey service configuration.
-func requireEmptyDisabledPasskeyFamilies(ctx context.Context, db *rhiza.DB) error {
+func requireEmptyDisabledPasskeyFamilies(ctx context.Context, db storage.Database) error {
 	for _, table := range []string{"identity_webauthn_credentials", "identity_webauthn_ceremonies", "identity_webauthn_mfa_ceremonies"} {
 		result, err := db.Query(ctx, rhiza.QueryRequest{SQL: "SELECT COUNT(*) FROM " + table, Consistency: rhiza.ConsistencyLinearizable})
 		if err != nil {

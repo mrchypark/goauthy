@@ -12,12 +12,17 @@ import (
 
 // UserMappingStore is the provider-scoped durable link used when projecting
 // group membership. Links are immutable: a changed remote id fails closed.
-type UserMappingStore struct{ DB *rhiza.DB }
+type UserMappingStore struct{ DB storage.Database }
 
-func NewUserMappingStore(db *rhiza.DB) *UserMappingStore { return &UserMappingStore{DB: db} }
+func NewUserMappingStore(db storage.Database) *UserMappingStore {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
+	return &UserMappingStore{DB: db}
+}
 
 func (s *UserMappingStore) Put(ctx context.Context, clientID, localID, remoteID string, now time.Time) error {
-	if s == nil || s.DB == nil || ctx == nil || !validOutboxClientID(clientID) || !validIdentifier(localID) || validRemoteID(remoteID) != nil || now.IsZero() || now.UnixMilli() < 0 {
+	if s == nil || storage.IsNilDatabase(s.DB) || ctx == nil || !validOutboxClientID(clientID) || !validIdentifier(localID) || validRemoteID(remoteID) != nil || now.IsZero() || now.UnixMilli() < 0 {
 		return ErrOutboxInvalid
 	}
 	_, err := storage.Execute(ctx, s.DB, rhiza.ExecuteRequest{RequestID: fmt.Sprintf("scim-map/%s/%d", digestString(clientID+"\x00"+localID+"\x00"+remoteID), now.UnixMilli()), SQL: `INSERT INTO scim_user_mappings (client_id,local_external_id,remote_user_id,updated_at_unix_ms) VALUES (?,?,?,?) ON CONFLICT(client_id,local_external_id) DO NOTHING`, Args: []any{clientID, localID, remoteID, now.UnixMilli()}})
@@ -38,7 +43,7 @@ func (s *UserMappingStore) Put(ctx context.Context, clientID, localID, remoteID 
 }
 
 func (s *UserMappingStore) Lookup(ctx context.Context, clientID, localID string) (string, bool, error) {
-	if s == nil || s.DB == nil || ctx == nil || !validOutboxClientID(clientID) || !validIdentifier(localID) {
+	if s == nil || storage.IsNilDatabase(s.DB) || ctx == nil || !validOutboxClientID(clientID) || !validIdentifier(localID) {
 		return "", false, ErrOutboxInvalid
 	}
 	r, err := s.DB.Query(ctx, rhiza.QueryRequest{SQL: `SELECT remote_user_id FROM scim_user_mappings WHERE client_id=? AND local_external_id=?`, Args: []any{clientID, localID}, Consistency: rhiza.ConsistencyLinearizable})
@@ -62,7 +67,7 @@ func (s *UserMappingStore) Lookup(ctx context.Context, clientID, localID string)
 // completed the deletion. This prevents one provider's mapping from removing
 // another's, and makes an already-removed link harmless.
 func (s *UserMappingStore) Delete(ctx context.Context, clientID, localID, remoteID string, now time.Time) error {
-	if s == nil || s.DB == nil || ctx == nil || !validOutboxClientID(clientID) || !validIdentifier(localID) || validRemoteID(remoteID) != nil || now.IsZero() || now.UnixMilli() < 0 {
+	if s == nil || storage.IsNilDatabase(s.DB) || ctx == nil || !validOutboxClientID(clientID) || !validIdentifier(localID) || validRemoteID(remoteID) != nil || now.IsZero() || now.UnixMilli() < 0 {
 		return ErrOutboxInvalid
 	}
 	_, err := storage.Execute(ctx, s.DB, rhiza.ExecuteRequest{RequestID: fmt.Sprintf("scim-unmap/%s/%d", digestString(clientID+"\x00"+localID+"\x00"+remoteID), now.UnixMilli()), SQL: `DELETE FROM scim_user_mappings WHERE client_id=? AND local_external_id=? AND remote_user_id=?`, Args: []any{clientID, localID, remoteID}})
@@ -70,7 +75,7 @@ func (s *UserMappingStore) Delete(ctx context.Context, clientID, localID, remote
 }
 
 func (s *UserMappingStore) Members(ctx context.Context, clientID string, localIDs []string) (map[string]string, error) {
-	if s == nil || s.DB == nil || ctx == nil || !validOutboxClientID(clientID) {
+	if s == nil || storage.IsNilDatabase(s.DB) || ctx == nil || !validOutboxClientID(clientID) {
 		return nil, ErrOutboxInvalid
 	}
 	result := make(map[string]string, len(localIDs))

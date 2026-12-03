@@ -9,10 +9,10 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/goauthy/internal/storage"
 )
 
-func JWKSHandler(db *rhiza.DB, keyring *Keyring, issuer string) http.Handler {
+func JWKSHandler(db storage.Database, keyring *Keyring, issuer string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := LoadActiveSigningKey(r.Context(), db, keyring, issuer); err != nil {
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)

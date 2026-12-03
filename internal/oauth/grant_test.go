@@ -333,7 +333,7 @@ func issueCode(t testing.TB, server *Server, verifier string) string {
 	return location.Query().Get("code")
 }
 
-func seedOAuthUser(t testing.TB, db *rhiza.DB, subject string) {
+func seedOAuthUser(t testing.TB, db storage.Database, subject string) {
 	t.Helper()
 	if _, err := storage.Execute(context.Background(), db, rhiza.ExecuteRequest{
 		RequestID: "seed-oauth-user-" + subject,

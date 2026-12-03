@@ -4,11 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"strconv"
+	"time"
+
 	"github.com/mrchypark/goauthy/internal/identity"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
-	"strconv"
-	"time"
 
 	"github.com/mrchypark/goauthy/internal/eventlog"
 )
@@ -85,7 +86,7 @@ func tokenIssuedConfigFromEnv(getenv func(string) string) (bool, eventlog.Level,
 }
 
 // recordTokenIssued uses the existing event table and notification polling path.
-func recordTokenIssued(ctx context.Context, db *rhiza.DB, users *identity.Store, level eventlog.Level, flow, clientID, subject string) error {
+func recordTokenIssued(ctx context.Context, db storage.Database, users *identity.Store, level eventlog.Level, flow, clientID, subject string) error {
 	email := ""
 	if subject != "" {
 		profile, err := users.ProfileClaimsBySubject(ctx, subject)

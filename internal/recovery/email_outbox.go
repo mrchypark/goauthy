@@ -76,15 +76,15 @@ func WithWake(wake chan struct{}) EmailOutboxOption {
 }
 
 type EmailOutbox struct {
-	DB      *rhiza.DB
+	DB      storage.Database
 	Now     func() time.Time
 	sendFn  func(ctx context.Context, recipient, subject, textBody, htmlBody string) error
 	keyring OutboxKeyring
 	wake    chan struct{}
 }
 
-func NewEmailOutbox(db *rhiza.DB, sendFn func(ctx context.Context, recipient, subject, textBody, htmlBody string) error, options ...EmailOutboxOption) (*EmailOutbox, error) {
-	if db == nil {
+func NewEmailOutbox(db storage.Database, sendFn func(ctx context.Context, recipient, subject, textBody, htmlBody string) error, options ...EmailOutboxOption) (*EmailOutbox, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, errors.New("email outbox requires database")
 	}
 	if sendFn == nil {
@@ -108,7 +108,7 @@ func (o *EmailOutbox) SchemaStatements() []rhiza.SQLStatement {
 // through storage.ExecuteEnvelope for the sealing key, so a master-key
 // retirement fence rejects an enqueue that sealed under the retired key.
 func (o *EmailOutbox) Enqueue(ctx context.Context, recipient, mailType, subject, htmlBody, textBody string) error {
-	if o == nil || o.DB == nil {
+	if o == nil || storage.IsNilDatabase(o.DB) {
 		return errors.New("email outbox is not configured")
 	}
 	now := o.Now()
@@ -142,7 +142,7 @@ func (o *EmailOutbox) Enqueue(ctx context.Context, recipient, mailType, subject,
 }
 
 func (o *EmailOutbox) Step(ctx context.Context) error {
-	if o == nil || o.DB == nil {
+	if o == nil || storage.IsNilDatabase(o.DB) {
 		return errors.New("email outbox is not configured")
 	}
 	now := o.Now()
@@ -238,7 +238,7 @@ func (o *EmailOutbox) fail(ctx context.Context, id, lease string, now time.Time,
 // reports how many rows it removed. Callers loop until it returns zero, so
 // retention never holds the whole backlog in one replicated transaction.
 func (o *EmailOutbox) Cleanup(ctx context.Context, limit int) (int64, error) {
-	if o == nil || o.DB == nil {
+	if o == nil || storage.IsNilDatabase(o.DB) {
 		return 0, errors.New("email outbox is not configured")
 	}
 	if limit <= 0 || limit > outboxCleanupBatch {

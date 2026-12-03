@@ -1,0 +1,16 @@
+apiVersion: rhiza.mrchypark.dev/v1alpha2
+kind: RhizaCluster
+metadata:
+  name: goauthy
+  namespace: goauthy
+spec:
+  logicalID: goauthy-managed
+  applicationProtocol: rhiza-managed-request-append-only/v1
+  genesisIntent: Create
+  voterCount: 3
+  workload:
+    podTemplate:
+      spec:
+        containers:
+          - name: goauthy
+            image: goauthy:e2e

@@ -23,14 +23,14 @@ var (
 )
 
 type CredentialStore struct {
-	db   *rhiza.DB
+	db   storage.Database
 	keys *oidc.Keyring
 	now  func() int64
 	http restrictedTransport
 }
 
-func NewCredentialStore(db *rhiza.DB, keys *oidc.Keyring) (*CredentialStore, error) {
-	if db == nil || keys == nil {
+func NewCredentialStore(db storage.Database, keys *oidc.Keyring) (*CredentialStore, error) {
+	if storage.IsNilDatabase(db) || keys == nil {
 		return nil, errCredential
 	}
 	if _, err := keys.ActiveMasterKeyID(); err != nil {
@@ -143,7 +143,7 @@ func (s *CredentialStore) ClaimRefresh(ctx context.Context, b credentialBinding,
 }
 
 func (s *CredentialStore) CompleteRefresh(ctx context.Context, b credentialBinding, claim string, value credential, authority func() (string, []any)) error {
-	if ctx == nil || s == nil || s.db == nil || !validBinding(b) || claim == "" {
+	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) || !validBinding(b) || claim == "" {
 		return errCredential
 	}
 	g, ga, err := authorityGuard(authority)

@@ -46,15 +46,15 @@ type Value struct {
 	Value     json.RawMessage `json:"value"`
 }
 type Store struct {
-	db        *rhiza.DB
+	db        storage.Database
 	keyring   *oidc.Keyring
 	writerKey string
 	// Deterministic interposition seam; production leaves this nil.
 	beforeMutation func()
 }
 
-func NewStore(db *rhiza.DB, keyring *oidc.Keyring) (*Store, error) {
-	if db == nil {
+func NewStore(db storage.Database, keyring *oidc.Keyring) (*Store, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, ErrBadRequest
 	}
 	k, err := keyring.ActiveMasterKeyID()

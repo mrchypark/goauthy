@@ -21,9 +21,9 @@ const (
 // InspectAuthProviderSecretReferences reads every non-NULL auth_providers.secret
 // envelope and returns a cryptographically authenticated key-ID distribution.
 // Malformed, tampered, or unknown-key envelopes fail closed.
-func InspectAuthProviderSecretReferences(ctx context.Context, db *rhiza.DB, keys EnvelopeKeyring) (oidc.MasterKeyReferenceFamily, error) {
+func InspectAuthProviderSecretReferences(ctx context.Context, db storage.Database, keys EnvelopeKeyring) (oidc.MasterKeyReferenceFamily, error) {
 	f := oidc.MasterKeyReferenceFamily{ByKeyID: map[string]int64{}}
-	if ctx == nil || db == nil || keys == nil {
+	if ctx == nil || storage.IsNilDatabase(db) || keys == nil {
 		return f, errors.New("invalid auth-provider secret reference scan")
 	}
 	result, err := db.Query(ctx, rhiza.QueryRequest{
@@ -68,8 +68,8 @@ type providerSecretRewrapRow struct {
 // advances through id-order so old-key rows are never skipped. All rows are
 // preflighted before one atomic CAS update; a concurrent row change therefore
 // cannot produce a partial batch.
-func RewrapAuthProviderSecretBatch(ctx context.Context, db *rhiza.DB, keys EnvelopeKeyring, cursor string) (oidc.SigningKeyRewrapBatchResult, error) {
-	if db == nil || keys == nil {
+func RewrapAuthProviderSecretBatch(ctx context.Context, db storage.Database, keys EnvelopeKeyring, cursor string) (oidc.SigningKeyRewrapBatchResult, error) {
+	if storage.IsNilDatabase(db) || keys == nil {
 		return oidc.SigningKeyRewrapBatchResult{}, errors.New("invalid auth-provider secret rewrap")
 	}
 	activeKeyID, err := keys.ActiveMasterKeyID()

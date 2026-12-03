@@ -22,7 +22,7 @@ import (
 	"github.com/ory/fosite"
 )
 
-func loginLocationObserver(db *rhiza.DB, users *identity.Store, keyring *oidc.Keyring, sender *recovery.SMTPSender, issuer, subjectPrefix string, lookup func(netip.Addr) (*string, error)) func(context.Context, string, string, string, string) error {
+func loginLocationObserver(db storage.Database, users *identity.Store, keyring *oidc.Keyring, sender *recovery.SMTPSender, issuer, subjectPrefix string, lookup func(netip.Addr) (*string, error)) func(context.Context, string, string, string, string) error {
 	return func(ctx context.Context, subject, browserID, ip, userAgent string) error {
 		address, err := netip.ParseAddr(ip)
 		if err != nil || address.Zone() != "" {

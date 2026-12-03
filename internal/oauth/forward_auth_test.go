@@ -140,7 +140,7 @@ func assertForwardAuthUnauthorized(t *testing.T, server *Server, request *http.R
 	}
 }
 
-func bindForwardAuthTokenDPoP(t *testing.T, db *rhiza.DB, server *Server, token string) {
+func bindForwardAuthTokenDPoP(t *testing.T, db storage.Database, server *Server, token string) {
 	t.Helper()
 	signature := server.accessTokens.AccessTokenSignature(context.Background(), token)
 	result, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: `SELECT request_json FROM oauth_token_requests WHERE signature = ?`, Args: []any{signature}, Consistency: rhiza.ConsistencyLinearizable})

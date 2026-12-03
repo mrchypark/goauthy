@@ -7,7 +7,7 @@ import (
 )
 
 // migrateOTPVerificationLimits follows v114 so existing OTP rows remain intact.
-func migrateOTPVerificationLimits(ctx context.Context, db *rhiza.DB) error {
+func migrateOTPVerificationLimits(ctx context.Context, db Database) error {
 	_, err := Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v115", Statements: []rhiza.SQLStatement{
 		{SQL: `CREATE TABLE IF NOT EXISTS identity_email_otp_verification_limits (
 			subject_digest TEXT PRIMARY KEY NOT NULL CHECK (length(subject_digest) = 43),

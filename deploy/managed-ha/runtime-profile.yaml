@@ -1,0 +1,28 @@
+apiVersion: v1
+kind: Secret
+metadata:
+  name: runtime
+  namespace: goauthy
+type: Opaque
+stringData:
+  runtime.json: |
+    {
+      "ApplicationProtocol": "rhiza-managed-request-append-only/v1",
+      "EvidenceFormat": "rhiza-managed-request-append-only/v1",
+      "InitImage": "goauthy:e2e",
+      "PeerPort": 8444,
+      "ProfileSecretName": "runtime",
+      "Storage": {
+        "enable_reconfiguration": true,
+        "admin_token": "goauthy-e2e-admin-token",
+        "objstore_provider": "s3",
+        "objstore_endpoint": "versity.goauthy.svc.cluster.local:9000",
+        "objstore_insecure": true,
+        "objstore_bucket": "rhiza",
+        "objstore_prefix": "goauthy-managed",
+        "objstore_region": "us-east-1",
+        "objstore_access_key": "goauthy-e2e",
+        "objstore_secret_key": "goauthy-e2e-versity-password",
+        "objstore_durability": "before-ack"
+      }
+    }

@@ -198,7 +198,7 @@ func TestAccountExpiryDeviceSnapshotShorteningPreservesClaim(t *testing.T) {
 	}
 }
 
-func seedAccountExpiryForSubject(t *testing.T, db *rhiza.DB, subject string, expires time.Time) {
+func seedAccountExpiryForSubject(t *testing.T, db storage.Database, subject string, expires time.Time) {
 	t.Helper()
 	_, err := storage.Execute(context.Background(), db, rhiza.ExecuteRequest{RequestID: "seed-account-expiry-http-" + subject, SQL: `INSERT INTO identity_users (subject,username,password_phc,user_expires_at_unix_ms) VALUES (?, ?, ?, ?)`, Args: []any{subject, subject, "phc", expires.UnixMilli()}})
 	if err != nil {
@@ -206,7 +206,7 @@ func seedAccountExpiryForSubject(t *testing.T, db *rhiza.DB, subject string, exp
 	}
 }
 
-func seedAccountExpiry(t *testing.T, db *rhiza.DB, expires any) {
+func seedAccountExpiry(t *testing.T, db storage.Database, expires any) {
 	t.Helper()
 	if deadline, ok := expires.(time.Time); ok {
 		expires = deadline.UnixMilli()

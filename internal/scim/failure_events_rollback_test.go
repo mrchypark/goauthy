@@ -10,14 +10,14 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-func scimFailureRollbackSQL(t *testing.T, db *rhiza.DB, requestID, sql string) {
+func scimFailureRollbackSQL(t *testing.T, db storage.Database, requestID, sql string) {
 	t.Helper()
 	if _, err := storage.Execute(context.Background(), db, rhiza.ExecuteRequest{RequestID: requestID, SQL: sql}); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func scimFailureRollbackScalar(t *testing.T, db *rhiza.DB, sql string, args ...any) any {
+func scimFailureRollbackScalar(t *testing.T, db storage.Database, sql string, args ...any) any {
 	t.Helper()
 	r, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: sql, Args: args, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(r.Rows) != 1 || len(r.Rows[0]) != 1 {
@@ -26,7 +26,7 @@ func scimFailureRollbackScalar(t *testing.T, db *rhiza.DB, sql string, args ...a
 	return r.Rows[0][0]
 }
 
-func scimFailureRollbackState(t *testing.T, db *rhiza.DB, jobID string) []any {
+func scimFailureRollbackState(t *testing.T, db storage.Database, jobID string) []any {
 	t.Helper()
 	r, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: `SELECT status,attempts,lease_token,lease_until_unix_ms,last_error,completed_at_unix_ms,next_attempt_at_unix_ms,revision,request_digest FROM scim_user_outbox WHERE job_id=?`, Args: []any{jobID}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(r.Rows) != 1 {

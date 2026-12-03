@@ -26,12 +26,22 @@ var (
 	one                  int64 = 1
 )
 
+type database interface {
+	storage.Executor
+	Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error)
+}
+
 type Store struct {
-	db      *rhiza.DB
+	db      database
 	apiKeys *apikey.Store
 }
 
-func NewStore(db *rhiza.DB) *Store { return &Store{db: db} }
+func NewStore(db database) *Store {
+	if embedded, ok := db.(*rhiza.DB); ok && embedded == nil {
+		db = nil
+	}
+	return &Store{db: db}
+}
 
 // BindAPIKeys enables API-key authorization for the explicit administrator
 // methods below. It is called once during startup before serving requests.

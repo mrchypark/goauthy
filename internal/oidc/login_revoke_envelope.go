@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -17,14 +18,14 @@ func LoginRevokeCodePurpose(subject, generation string) string {
 
 // RewrapLoginRevokeCodeBatch re-encrypts at most 32 shared login-revoke codes
 // under the active master key, preserving each code and generation binding.
-func RewrapLoginRevokeCodeBatch(ctx context.Context, db *rhiza.DB, keyring *Keyring, cursor string) (SigningKeyRewrapBatchResult, error) {
+func RewrapLoginRevokeCodeBatch(ctx context.Context, db storage.Database, keyring *Keyring, cursor string) (SigningKeyRewrapBatchResult, error) {
 	return rewrapEnvelopeBatch(
 		ctx,
 		db,
 		keyring,
 		cursor,
 		"login-revoke rewrap is not configured",
-		func(ctx context.Context, db *rhiza.DB, cursor string) ([]envelopeRow, bool, error) {
+		func(ctx context.Context, db storage.Database, cursor string) ([]envelopeRow, bool, error) {
 			exists, err := loginRevokeTableExists(ctx, db)
 			if err != nil {
 				return nil, false, err
@@ -57,7 +58,7 @@ func RewrapLoginRevokeCodeBatch(ctx context.Context, db *rhiza.DB, keyring *Keyr
 	)
 }
 
-func loginRevokeTableExists(ctx context.Context, db *rhiza.DB) (bool, error) {
+func loginRevokeTableExists(ctx context.Context, db storage.Database) (bool, error) {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='identity_login_revoke')`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return false, err

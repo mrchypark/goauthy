@@ -4,13 +4,14 @@ import (
 	"context"
 	"net/http"
 
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
 // Provenance is separate from connector configuration/digest. A registered
 // adapter must recheck this revision even after its transport has been evicted.
 type providerHTTPBinding struct {
-	db       *rhiza.DB
+	db       storage.Database
 	id       string
 	kind     string
 	revision int64
@@ -20,7 +21,7 @@ func (b providerHTTPBinding) check(ctx context.Context) error {
 	if b.id == "" {
 		return nil
 	}
-	if b.db == nil || b.revision < 1 {
+	if storage.IsNilDatabase(b.db) || b.revision < 1 {
 		return errSaaSHTTP
 	}
 	r, err := b.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM saas_providers WHERE id=? AND revision=? AND kind=? AND enabled=1 AND deleted=0`, Args: []any{b.id, b.revision, b.kind}, Consistency: rhiza.ConsistencyLinearizable})
@@ -39,7 +40,7 @@ func (t *providerHTTPTransport) RoundTrip(req *http.Request) (*http.Response, er
 	return t.owner.roundTrip(req, t.binding)
 }
 
-func providerHTTPClient(owner *restrictedTransport, db *rhiza.DB, id, kind string, revision int64) *http.Client {
+func providerHTTPClient(owner *restrictedTransport, db storage.Database, id, kind string, revision int64) *http.Client {
 	client := newSaaSHTTPClient()
 	client.Transport = &providerHTTPTransport{owner: owner, binding: providerHTTPBinding{db: db, id: id, kind: kind, revision: revision}}
 	return client

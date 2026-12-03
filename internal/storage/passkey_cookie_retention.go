@@ -14,7 +14,7 @@ import (
 // migrateSchemaV112 records the longest passwordless-cookie lifetime issued
 // under each master key. Rows are independent of passkey configuration so
 // disabling passkeys cannot discard the decryption-retention obligation.
-func migrateSchemaV112(ctx context.Context, db *rhiza.DB) error {
+func migrateSchemaV112(ctx context.Context, db Database) error {
 	// Keep this exact request stable and idempotent. Retrying it through Execute
 	// confirms an unknown commit's durability before startup proceeds.
 	_, err := Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v112", Statements: []rhiza.SQLStatement{
@@ -30,8 +30,8 @@ func migrateSchemaV112(ctx context.Context, db *rhiza.DB) error {
 // RegisterPasswordlessCookieKeyTTL durably raises the lifetime watermark for
 // the exact master key that sealed a cookie. The upsert is monotonic so older
 // or concurrently running instances cannot shorten the retention obligation.
-func RegisterPasswordlessCookieKeyTTL(ctx context.Context, db *rhiza.DB, keyID string, ttl time.Duration) error {
-	if db == nil || ctx == nil || ctx.Err() != nil || !validRetirementKeyID(keyID) || ttl <= 0 {
+func RegisterPasswordlessCookieKeyTTL(ctx context.Context, db Database, keyID string, ttl time.Duration) error {
+	if IsNilDatabase(db) || ctx == nil || ctx.Err() != nil || !validRetirementKeyID(keyID) || ttl <= 0 {
 		return errors.New("invalid passwordless-cookie retention registration")
 	}
 	var nonce [16]byte
@@ -57,8 +57,8 @@ func RegisterPasswordlessCookieKeyTTL(ctx context.Context, db *rhiza.DB, keyID s
 // database; operators must retain its historical maximum before enabling
 // automatic pruning. Read errors must be handled fail-closed by retirement
 // and pruning paths.
-func PasswordlessCookieKeyTTL(ctx context.Context, db *rhiza.DB, keyID string) (time.Duration, error) {
-	if db == nil || ctx == nil || ctx.Err() != nil || !validRetirementKeyID(keyID) {
+func PasswordlessCookieKeyTTL(ctx context.Context, db Database, keyID string) (time.Duration, error) {
+	if IsNilDatabase(db) || ctx == nil || ctx.Err() != nil || !validRetirementKeyID(keyID) {
 		return 0, errors.New("invalid passwordless-cookie retention lookup")
 	}
 	result, err := db.Query(ctx, rhiza.QueryRequest{

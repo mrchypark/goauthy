@@ -13,9 +13,9 @@ import (
 
 const credentialEnvelopeBatchSize = 32
 
-func InspectCredentialEnvelopeReferences(ctx context.Context, db *rhiza.DB, keys *oidc.Keyring) (oidc.MasterKeyReferenceFamily, error) {
+func InspectCredentialEnvelopeReferences(ctx context.Context, db storage.Database, keys *oidc.Keyring) (oidc.MasterKeyReferenceFamily, error) {
 	family := oidc.MasterKeyReferenceFamily{ByKeyID: make(map[string]int64)}
-	if ctx == nil || db == nil || keys == nil {
+	if ctx == nil || storage.IsNilDatabase(db) || keys == nil {
 		return family, errors.New("invalid SaaS credential reference scan")
 	}
 	cursor := ""
@@ -47,8 +47,8 @@ func InspectCredentialEnvelopeReferences(ctx context.Context, db *rhiza.DB, keys
 	}
 }
 
-func RewrapCredentialEnvelopeBatch(ctx context.Context, db *rhiza.DB, keys *oidc.Keyring, cursor string) (oidc.SigningKeyRewrapBatchResult, error) {
-	if ctx == nil || db == nil || keys == nil {
+func RewrapCredentialEnvelopeBatch(ctx context.Context, db storage.Database, keys *oidc.Keyring, cursor string) (oidc.SigningKeyRewrapBatchResult, error) {
+	if ctx == nil || storage.IsNilDatabase(db) || keys == nil {
 		return oidc.SigningKeyRewrapBatchResult{}, errors.New("invalid SaaS credential rewrap")
 	}
 	if cursor != "" && !validText(cursor) {

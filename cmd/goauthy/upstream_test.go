@@ -324,7 +324,7 @@ func TestDecodeUpstreamProviderFileConfigProtocolFlags(t *testing.T) {
 		{"explicit false", `{"id":"test","issuer":"https://issuer.example.test","auth_endpoint":"https://issuer.example.test/authorize","token_endpoint":"https://issuer.example.test/token","jwks":"https://issuer.example.test/jwks","client_id":"c","client_secret_file":"f","callback_uri":"https://goauthy.example.test/upstream/test/callback","scopes":["openid","profile"],"use_pkce":false,"client_secret_basic":false,"client_secret_post":false}`, false, false, false, false},
 		{"explicit true", `{"id":"test","issuer":"https://issuer.example.test","auth_endpoint":"https://issuer.example.test/authorize","token_endpoint":"https://issuer.example.test/token","jwks":"https://issuer.example.test/jwks","client_id":"c","client_secret_file":"f","callback_uri":"https://goauthy.example.test/upstream/test/callback","scopes":["openid","profile"],"use_pkce":true,"client_secret_basic":true,"client_secret_post":true}`, false, true, true, true},
 		{"omitted", `{"id":"test","issuer":"https://issuer.example.test","auth_endpoint":"https://issuer.example.test/authorize","token_endpoint":"https://issuer.example.test/token","jwks":"https://issuer.example.test/jwks","client_id":"c","client_secret_file":"f","callback_uri":"https://goauthy.example.test/upstream/test/callback","scopes":["openid","profile"]}`, true, false, false, false},
-	}{
+	} {
 		fc, err := decodeUpstreamProviderFileConfig([]byte(tc.json))
 		if err != nil {
 			t.Fatalf("%s: decode: %v", tc.name, err)
@@ -364,7 +364,7 @@ func TestValidateUpstreamProviderProtocolRuntimeConfig(t *testing.T) {
 		{"post only", `{"id":"p","issuer":"https://issuer.example.test","auth_endpoint":"https://issuer.example.test/authorize","token_endpoint":"https://issuer.example.test/token","jwks":"https://issuer.example.test/jwks","client_id":"c","client_secret_file":"` + secret + `","callback_uri":"https://goauthy.example.test/upstream/p/callback","scopes":["openid","profile"],"client_secret_post":true}`, "0123456789abcdef"},
 		{"basic and post", `{"id":"bp","issuer":"https://issuer.example.test","auth_endpoint":"https://issuer.example.test/authorize","token_endpoint":"https://issuer.example.test/token","jwks":"https://issuer.example.test/jwks","client_id":"c","client_secret_file":"` + secret + `","callback_uri":"https://goauthy.example.test/upstream/bp/callback","scopes":["openid","profile"],"client_secret_basic":true,"client_secret_post":true}`, "0123456789abcdef"},
 		{"legacy omitted", `{"id":"leg","issuer":"https://issuer.example.test","auth_endpoint":"https://issuer.example.test/authorize","token_endpoint":"https://issuer.example.test/token","jwks":"https://issuer.example.test/jwks","client_id":"c","client_secret_file":"` + secret + `","callback_uri":"https://goauthy.example.test/upstream/leg/callback","scopes":["openid","profile"]}`, "0123456789abcdef"},
-	}{
+	} {
 		if err := os.WriteFile(path, []byte(tc.config), 0600); err != nil {
 			t.Fatal(err)
 		}

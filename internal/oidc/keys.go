@@ -202,7 +202,7 @@ func LoadKeyring(directory, activeID string) (*Keyring, error) {
 	return keyring, nil
 }
 
-func EnsureSigningKey(ctx context.Context, db *rhiza.DB, keyring *Keyring, issuer string, now time.Time) (SigningKey, error) {
+func EnsureSigningKey(ctx context.Context, db storage.Database, keyring *Keyring, issuer string, now time.Time) (SigningKey, error) {
 	key, err := LoadActiveSigningKey(ctx, db, keyring, issuer)
 	if err == nil {
 		return key, nil
@@ -234,11 +234,11 @@ func EnsureSigningKey(ctx context.Context, db *rhiza.DB, keyring *Keyring, issue
 	return SigningKey{}, errors.Join(insertErr, loadErr)
 }
 
-func LoadActiveSigningKey(ctx context.Context, db *rhiza.DB, keyring *Keyring, issuer string) (SigningKey, error) {
+func LoadActiveSigningKey(ctx context.Context, db storage.Database, keyring *Keyring, issuer string) (SigningKey, error) {
 	return loadSigningKey(ctx, db, keyring, issuer, "", "active")
 }
 
-func loadSigningKey(ctx context.Context, db *rhiza.DB, keyring *Keyring, issuer, kid, state string) (loaded SigningKey, loadErr error) {
+func loadSigningKey(ctx context.Context, db storage.Database, keyring *Keyring, issuer, kid, state string) (loaded SigningKey, loadErr error) {
 	var generation uint64
 	if state == "active" {
 		// Capture before the query: older row snapshots must not mutate newer cache state.

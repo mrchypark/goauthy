@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/device"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 	"github.com/ory/fosite"
 	"github.com/ory/fosite/handler/oauth2"
@@ -116,7 +117,7 @@ func TestPersistedRequestRowsDropTransientFormsAcrossGrantPaths(t *testing.T) {
 	assertSafeRequestRow(t, db, "oauth_token_requests", exchangeSignature)
 }
 
-func assertSafeRequestRow(t *testing.T, db *rhiza.DB, table, signature string) {
+func assertSafeRequestRow(t *testing.T, db storage.Database, table, signature string) {
 	t.Helper()
 	result, err := db.Query(context.Background(), rhiza.QueryRequest{
 		SQL: `SELECT request_json FROM ` + table + ` WHERE signature = ?`, Args: []any{signature}, Consistency: rhiza.ConsistencyLinearizable,

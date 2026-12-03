@@ -56,7 +56,7 @@ type blacklistSnapshot struct {
 }
 
 type Store struct {
-	db         *rhiza.DB
+	db         storage.Database
 	now        func() time.Time
 	maxEntries int
 	mu         sync.RWMutex
@@ -69,7 +69,10 @@ func (s *Store) invalidateCache() {
 	s.mu.Unlock()
 }
 
-func NewStore(db *rhiza.DB, maxEntries int) *Store {
+func NewStore(db storage.Database, maxEntries int) *Store {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
 	if maxEntries <= 0 {
 		maxEntries = DefaultMaxEntries
 	}

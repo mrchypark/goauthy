@@ -18,4 +18,3 @@ func mountProviderRegistryRoutes(mux *http.ServeMux, h *upstreamprovider.Registr
 	mux.HandleFunc("PUT /auth/v1/providers/{id}", h.UpdateProvider)
 	mux.HandleFunc("DELETE /auth/v1/providers/{id}", h.DeleteProvider)
 }
-

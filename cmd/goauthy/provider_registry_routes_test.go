@@ -321,4 +321,3 @@ func TestRegistryRouteWriteCoexistWithReadAndLogo(t *testing.T) {
 		t.Fatal("DELETE /providers/{id}/link did not reach link handler")
 	}
 }
-

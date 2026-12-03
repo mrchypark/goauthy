@@ -72,7 +72,7 @@ type EnvelopeKeyring interface {
 }
 
 type Service struct {
-	db                                *rhiza.DB
+	db                                storage.Database
 	wa                                *wa.WebAuthn
 	forceUV                           bool
 	ceremonyTTL, mfaCodeTTL, renewTTL time.Duration
@@ -111,8 +111,8 @@ func (a account) WebAuthnName() string                 { return a.username }
 func (a account) WebAuthnDisplayName() string          { return a.username }
 func (a account) WebAuthnCredentials() []wa.Credential { return a.credentials }
 
-func New(db *rhiza.DB, cfg Config) (*Service, error) {
-	if db == nil || cfg.RPID == "" || cfg.RPDisplayName == "" || len(cfg.Origins) == 0 || len(cfg.CookieKey) != 32 || cfg.Keyring == nil {
+func New(db storage.Database, cfg Config) (*Service, error) {
+	if storage.IsNilDatabase(db) || cfg.RPID == "" || cfg.RPDisplayName == "" || len(cfg.Origins) == 0 || len(cfg.CookieKey) != 32 || cfg.Keyring == nil {
 		return nil, ErrInvalid
 	}
 	if cfg.CeremonyTTL == 0 {
@@ -782,7 +782,7 @@ func (s *Service) ConsumeModificationToken(ctx context.Context, subject, session
 }
 
 func (s *Service) PasswordlessCookie(ctx context.Context, subject string) (string, error) {
-	if s == nil || ctx == nil || ctx.Err() != nil || s.db == nil || s.keyring == nil || s.renewTTL <= 0 || !validSubject(subject) {
+	if s == nil || ctx == nil || ctx.Err() != nil || storage.IsNilDatabase(s.db) || s.keyring == nil || s.renewTTL <= 0 || !validSubject(subject) {
 		return "", ErrInvalid
 	}
 	exp := s.now().UTC().Add(s.renewTTL).Unix()

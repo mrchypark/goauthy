@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/mrchypark/goauthy/internal/apikey"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -24,7 +25,7 @@ const authProvidersGroup = "AuthProviders"
 // keyring and the mutation routes through ExecuteEnvelope for the master-key
 // retirement fence. The provider ID is caller-assigned and must be unique.
 func (s *RegistryStore) CreateAuthorized(ctx context.Context, providerID, requestID string, req ProviderRequest, keys *apikey.Store, principal *apikey.Principal) (ProviderDocument, error) {
-	if s == nil || s.db == nil || keys == nil || providerID == "" || requestID == "" {
+	if s == nil || storage.IsNilDatabase(s.db) || keys == nil || providerID == "" || requestID == "" {
 		return ProviderDocument{}, ErrInvalidConfig
 	}
 	if err := req.Validate(); err != nil {
@@ -52,7 +53,6 @@ func (s *RegistryStore) CreateAuthorized(ctx context.Context, providerID, reques
 			return ProviderDocument{}, fmt.Errorf("authenticate sealed secret: %w", err)
 		}
 	}
-
 
 	doc, err := req.ToDocument(providerID, encryptedSecret)
 	if err != nil {
@@ -97,7 +97,7 @@ func (s *RegistryStore) CreateAuthorized(ctx context.Context, providerID, reques
 // when non-nil the plaintext is sealed through the keyring. The existence of
 // the provider row is verified inside the guarded SQL statement.
 func (s *RegistryStore) UpdateAuthorized(ctx context.Context, providerID, requestID string, req ProviderRequest, keys *apikey.Store, principal *apikey.Principal) (ProviderDocument, error) {
-	if s == nil || s.db == nil || keys == nil || providerID == "" || requestID == "" {
+	if s == nil || storage.IsNilDatabase(s.db) || keys == nil || providerID == "" || requestID == "" {
 		return ProviderDocument{}, ErrInvalidConfig
 	}
 	if err := req.Validate(); err != nil {
@@ -119,7 +119,6 @@ func (s *RegistryStore) UpdateAuthorized(ctx context.Context, providerID, reques
 			return ProviderDocument{}, fmt.Errorf("authenticate sealed secret: %w", err)
 		}
 	}
-
 
 	doc, err := req.ToDocument(providerID, encryptedSecret)
 	if err != nil {
@@ -226,7 +225,7 @@ func providerUpdateStatement(providerID string, req ProviderRequest, encryptedSe
 	}
 }
 
-func providerRowExists(ctx context.Context, db *rhiza.DB, id string) (bool, error) {
+func providerRowExists(ctx context.Context, db storage.Database, id string) (bool, error) {
 	result, err := db.Query(ctx, rhiza.QueryRequest{
 		SQL:         `SELECT 1 FROM auth_providers WHERE id=?`,
 		Args:        []any{id},

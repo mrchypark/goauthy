@@ -43,12 +43,22 @@ type PollResult struct {
 	Resource                                             string
 	Scopes                                               []string
 }
+type database interface {
+	storage.Executor
+	Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error)
+}
+
 type Store struct {
-	db  *rhiza.DB
+	db  database
 	now func() time.Time
 }
 
-func NewStore(db *rhiza.DB) *Store { return &Store{db: db, now: time.Now} }
+func NewStore(db database) *Store {
+	if embedded, ok := db.(*rhiza.DB); ok && embedded == nil {
+		db = nil
+	}
+	return &Store{db: db, now: time.Now}
+}
 
 // User codes use uppercase Crockford-like characters, grouped as XXXX-XXXX-XX.
 // Input normalization ignores ASCII spaces and hyphens and folds ASCII letters

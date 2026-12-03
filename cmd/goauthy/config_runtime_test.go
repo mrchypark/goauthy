@@ -479,3 +479,66 @@ func TestEmailOTPRuntimeConfigValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestManagedHAConfigCheckAcceptsWithoutEmbeddedProfile(t *testing.T) {
+	t.Parallel()
+	secretDir := t.TempDir()
+	values := map[string]string{
+		"GOAUTHY_MANAGED_HA":                   "true",
+		"RHIZA_CLUSTER_NAME":                   "goauthy-ha",
+		"RHIZA_CLUSTER_UID":                    "cr-uid-001",
+		"POD_NAMESPACE":                        "goauthy",
+		"POD_NAME":                             "goauthy-0",
+		"POD_UID":                              "pod-uid-001",
+		"GOAUTHY_OAUTH_HMAC_SECRET_FILE":       writeTestFile(t, secretDir, "oauth-hmac", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32))),
+		"GOAUTHY_BOOTSTRAP_CLIENT_SECRET_FILE": writeTestFile(t, secretDir, "bootstrap-client", strings.Repeat("c", 32)),
+	}
+	getenv := func(name string) string { return values[name] }
+
+	var out bytes.Buffer
+	if err := runConfigCommand([]string{"check"}, getenv, &out); err != nil {
+		t.Fatalf("managed config check failed: %v", err)
+	}
+	if out.String() != "configuration valid\n" {
+		t.Fatalf("output=%q", out.String())
+	}
+
+	out.Reset()
+	if err := runConfigCommand([]string{"dump-effective"}, getenv, &out); err != nil {
+		t.Fatalf("managed dump-effective failed: %v", err)
+	}
+	var decoded effectiveConfig
+	if err := json.Unmarshal(out.Bytes(), &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Storage.Profile != "managed-ha" {
+		t.Fatalf("effective storage profile=%q, want managed-ha", decoded.Storage.Profile)
+	}
+}
+
+func TestManagedHAConfigCheckRejectsMissingIdentity(t *testing.T) {
+	t.Parallel()
+	secretDir := t.TempDir()
+	hmacFile := writeTestFile(t, secretDir, "oauth-hmac", base64.RawURLEncoding.EncodeToString(bytes.Repeat([]byte{3}, 32)))
+	clientFile := writeTestFile(t, secretDir, "bootstrap-client", strings.Repeat("c", 32))
+	for _, missing := range []string{"RHIZA_CLUSTER_NAME", "POD_NAMESPACE", "RHIZA_CLUSTER_UID", "POD_NAME", "POD_UID"} {
+		t.Run(missing, func(t *testing.T) {
+			values := map[string]string{
+				"GOAUTHY_MANAGED_HA":                   "true",
+				"RHIZA_CLUSTER_NAME":                   "goauthy-ha",
+				"RHIZA_CLUSTER_UID":                    "cr-uid-001",
+				"POD_NAMESPACE":                        "goauthy",
+				"POD_NAME":                             "goauthy-0",
+				"POD_UID":                              "pod-uid-001",
+				"GOAUTHY_OAUTH_HMAC_SECRET_FILE":       hmacFile,
+				"GOAUTHY_BOOTSTRAP_CLIENT_SECRET_FILE": clientFile,
+			}
+			delete(values, missing)
+			var out bytes.Buffer
+			err := runConfigCommand([]string{"check"}, func(name string) string { return values[name] }, &out)
+			if err == nil || err.Error() != "managed execution identity required" {
+				t.Fatalf("missing %s: err=%v", missing, err)
+			}
+		})
+	}
+}

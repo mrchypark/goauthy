@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/browser"
+	"github.com/mrchypark/goauthy/internal/storage"
 )
 
 const testGlobalToken = "0123456789abcdef0123456789abcdef"
@@ -840,5 +841,103 @@ func TestBackchannelURIMetadataMatchesPinnedPattern(t *testing.T) {
 				t.Fatalf("validation=%v want valid=%v", err, tc.valid)
 			}
 		})
+	}
+}
+
+func TestDCRMutationTransitionGate(t *testing.T) {
+	t.Parallel()
+	var transitionActive bool
+	var providerErr error
+	provider := storage.MembershipProviderFunc(func(context.Context) (storage.MembershipSnapshot, error) {
+		if providerErr != nil {
+			return storage.MembershipSnapshot{}, providerErr
+		}
+		return storage.MembershipSnapshot{
+			Managed:          true,
+			LocalNodeID:      "node-0",
+			MemberIDs:        []string{"node-0", "node-1", "node-2"},
+			Generation:       1,
+			TopologyVersion:  "cfg:1/rv:1",
+			TransitionActive: transitionActive,
+		}, nil
+	})
+	h := testHandlerWithHandlerConfig(t, testGlobalToken, Config{}, HandlerConfig{Membership: provider})
+
+	createBody := `{"redirect_uris":["https://rp.example.test/callback"],"grant_types":["authorization_code"],"response_types":["code"],"token_endpoint_auth_method":"none","client_name":"Transition RP"}`
+	created := registerClientWithKey(t, h, createBody, "transition-seed")
+
+	transitionActive = true
+	// Unauthenticated requests must still receive 401 rather than 503.
+	unauthPost := httptest.NewRecorder()
+	h.ServeHTTP(unauthPost, requestWithKey(http.MethodPost, registrationPath, createBody, "wrong-token", "unauth-post"))
+	if unauthPost.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated POST status=%d, want 401", unauthPost.Code)
+	}
+	unauthPut := httptest.NewRecorder()
+	h.ServeHTTP(unauthPut, request(http.MethodPut, registrationPath+"/"+created.ClientID, `{"client_id":"`+created.ClientID+`","redirect_uris":["https://rp.example.test/callback"],"grant_types":["authorization_code"],"response_types":["code"],"token_endpoint_auth_method":"none","client_name":"Transition RP"}`, "wrong-token"))
+	if unauthPut.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated PUT status=%d, want 401", unauthPut.Code)
+	}
+	unauthDel := httptest.NewRecorder()
+	h.ServeHTTP(unauthDel, request(http.MethodDelete, registrationPath+"/"+created.ClientID, "", "wrong-token"))
+	if unauthDel.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated DELETE status=%d, want 401", unauthDel.Code)
+	}
+
+	// Authenticated mutations fail closed with 503 during TransitionActive == true.
+	for _, tc := range []struct {
+		name string
+		req  *http.Request
+	}{
+		{"POST", requestWithKey(http.MethodPost, registrationPath, createBody, testGlobalToken, "transition-create")},
+		{"PUT", request(http.MethodPut, registrationPath+"/"+created.ClientID, `{"client_id":"`+created.ClientID+`","redirect_uris":["https://rp.example.test/callback"],"grant_types":["authorization_code"],"response_types":["code"],"token_endpoint_auth_method":"none","client_name":"Transition RP Updated"}`, created.RegistrationAccessToken)},
+		{"DELETE", request(http.MethodDelete, registrationPath+"/"+created.ClientID, "", created.RegistrationAccessToken)},
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, tc.req)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("%s during TransitionActive status=%d body=%s, want 503", tc.name, rec.Code, rec.Body.String())
+		}
+		var errResp map[string]string
+		if err := json.Unmarshal(rec.Body.Bytes(), &errResp); err != nil || errResp["error"] != "temporarily_unavailable" {
+			t.Fatalf("%s during TransitionActive body=%s, want temporarily_unavailable", tc.name, rec.Body.String())
+		}
+	}
+
+	// Read-only GET remains allowed during TransitionActive == true.
+	getRec := httptest.NewRecorder()
+	h.ServeHTTP(getRec, request(http.MethodGet, registrationPath+"/"+created.ClientID, "", created.RegistrationAccessToken))
+	if getRec.Code != http.StatusOK {
+		t.Fatalf("GET during TransitionActive status=%d body=%s, want 200", getRec.Code, getRec.Body.String())
+	}
+
+	// Provider errors also fail closed with 503 on mutations.
+	transitionActive = false
+	providerErr = storage.ErrMembershipProviderUnavailable
+	errRec := httptest.NewRecorder()
+	h.ServeHTTP(errRec, requestWithKey(http.MethodPost, registrationPath, createBody, testGlobalToken, "provider-err-create"))
+	if errRec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("POST with provider error status=%d body=%s, want 503", errRec.Code, errRec.Body.String())
+	}
+
+	// Once steady state returns, POST/PUT/DELETE succeed normally.
+	providerErr = nil
+	postOK := registerClientWithKey(t, h, createBody, "steady-create")
+	if postOK.ClientID == "" {
+		t.Fatal("steady POST returned empty client ID")
+	}
+	putRec := httptest.NewRecorder()
+	h.ServeHTTP(putRec, request(http.MethodPut, registrationPath+"/"+created.ClientID, `{"client_id":"`+created.ClientID+`","redirect_uris":["https://rp.example.test/callback"],"grant_types":["authorization_code"],"response_types":["code"],"token_endpoint_auth_method":"none","client_name":"Transition RP Steady"}`, created.RegistrationAccessToken))
+	if putRec.Code != http.StatusOK {
+		t.Fatalf("steady PUT status=%d body=%s, want 200", putRec.Code, putRec.Body.String())
+	}
+	var updated registrationResponse
+	if err := json.Unmarshal(putRec.Body.Bytes(), &updated); err != nil {
+		t.Fatal(err)
+	}
+	delRec := httptest.NewRecorder()
+	h.ServeHTTP(delRec, request(http.MethodDelete, registrationPath+"/"+created.ClientID, "", updated.RegistrationAccessToken))
+	if delRec.Code != http.StatusNoContent {
+		t.Fatalf("steady DELETE status=%d body=%s, want 204", delRec.Code, delRec.Body.String())
 	}
 }

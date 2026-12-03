@@ -211,7 +211,7 @@ func insertPolicyBrowserSession(t *testing.T, server *Server, sid string) {
 	}
 }
 
-func authorizationStateCount(t *testing.T, db *rhiza.DB) (int64, int64) {
+func authorizationStateCount(t *testing.T, db storage.Database) (int64, int64) {
 	t.Helper()
 	result, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: `SELECT (SELECT COUNT(*) FROM oauth_authorize_codes), (SELECT COUNT(*) FROM oauth_pkce_requests)`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 1 || len(result.Rows[0]) != 2 {

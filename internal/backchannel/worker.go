@@ -31,7 +31,7 @@ const responseBodyLimit = 64 << 10
 // Worker delivers one durable logout notification at a time. Its values must
 // not be changed after Run begins.
 type Worker struct {
-	DB             *rhiza.DB
+	DB             storage.Database
 	Issuer         string
 	LoadSigningKey func(context.Context) (oidc.SigningKey, error)
 	WorkerID       string
@@ -207,7 +207,7 @@ func remainingLease(claimStarted time.Time, duration time.Duration) time.Duratio
 }
 
 func (w Worker) valid() error {
-	if w.DB == nil || w.Issuer == "" || w.LoadSigningKey == nil || w.WorkerID == "" {
+	if storage.IsNilDatabase(w.DB) || w.Issuer == "" || w.LoadSigningKey == nil || w.WorkerID == "" {
 		return errors.New("backchannel worker is not configured")
 	}
 	if w.TickInterval <= 0 || w.RetryBase <= 0 || w.LeaseDuration <= 0 || w.RequestTimeout <= 0 || w.RequestTimeout >= w.LeaseDuration || w.MaxAttempts <= 0 || w.TokenLifetime <= 0 {

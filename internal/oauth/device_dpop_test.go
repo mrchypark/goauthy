@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/device"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -100,7 +101,7 @@ func TestDPoPDeviceGrantBindsAccessAndRefresh(t *testing.T) {
 	}
 }
 
-func assertDeviceDPoPState(t *testing.T, db *rhiza.DB, deviceCode, wantState string, wantClaim bool) {
+func assertDeviceDPoPState(t *testing.T, db storage.Database, deviceCode, wantState string, wantClaim bool) {
 	t.Helper()
 	rows, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: `SELECT state, claim_token_digest IS NOT NULL FROM oauth_device_grants WHERE device_code_digest=?`, Args: []any{deviceDigestForTest(deviceCode)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(rows.Rows) != 1 || len(rows.Rows[0]) != 2 {

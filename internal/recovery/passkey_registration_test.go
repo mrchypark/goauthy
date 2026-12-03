@@ -15,6 +15,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/browser"
 	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/mrchypark/goauthy/internal/passkey"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -54,7 +55,7 @@ func TestRegisterPasskeyStartFailsClosedWithoutReservingIdentity(t *testing.T) {
 	}
 }
 
-func testPasskeyService(t *testing.T, db *rhiza.DB) *passkey.Service {
+func testPasskeyService(t *testing.T, db storage.Database) *passkey.Service {
 	t.Helper()
 	directory := t.TempDir()
 	key := bytes.Repeat([]byte{0x11}, 32)

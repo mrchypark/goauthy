@@ -41,18 +41,26 @@ const maxTrustedStaleAge = failureIdleTTL + time.Hour
 var ErrInvalid = errors.New("invalid login policy input")
 
 type Store struct {
-	db        *rhiza.DB
+	db        storage.Database
 	blacklist *ipblacklist.Store
 	// Deterministic interposition seam; production leaves this nil.
 	beforeFailureMutation func()
 }
 
-func NewStore(db *rhiza.DB) *Store { return &Store{db: db} }
+func NewStore(db storage.Database) *Store {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
+	return &Store{db: db}
+}
 
 // NewStoreWithBlacklist enables automatic failed-login IP blacklisting. The
 // blacklist mutation is appended to the failure counter mutation, preserving
 // one Rhiza transaction for both pieces of state.
-func NewStoreWithBlacklist(db *rhiza.DB, blacklist *ipblacklist.Store) *Store {
+func NewStoreWithBlacklist(db storage.Database, blacklist *ipblacklist.Store) *Store {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
 	return &Store{db: db, blacklist: blacklist}
 }
 

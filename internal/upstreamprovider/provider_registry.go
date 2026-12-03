@@ -1,18 +1,19 @@
 package upstreamprovider
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
-	"context"
 
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
 var (
-	ErrProviderNotFound = errors.New("upstream provider: not found")
+	ErrProviderNotFound   = errors.New("upstream provider: not found")
 	ErrInvalidProviderRow = errors.New("upstream provider: invalid registry row")
-	ErrVersionMissing    = errors.New("upstream provider: runtime version missing")
+	ErrVersionMissing     = errors.New("upstream provider: runtime version missing")
 )
 
 const providerSecretPurposePrefix = "upstream-provider-secret/v1/"
@@ -25,12 +26,12 @@ func ProviderSecretPurpose(id string) string { return providerSecretPurposePrefi
 // RegistryStore reads the persisted upstream-provider registry. It has no
 // mutation methods; callers receive the secret column as opaque ciphertext.
 type RegistryStore struct {
-	db      *rhiza.DB
+	db      storage.Database
 	keyring EnvelopeKeyring
 }
 
-func NewRegistryStore(db *rhiza.DB, keyring EnvelopeKeyring) (*RegistryStore, error) {
-	if db == nil || keyring == nil {
+func NewRegistryStore(db storage.Database, keyring EnvelopeKeyring) (*RegistryStore, error) {
+	if storage.IsNilDatabase(db) || keyring == nil {
 		return nil, ErrInvalidConfig
 	}
 	return &RegistryStore{db: db, keyring: keyring}, nil
@@ -39,11 +40,11 @@ func NewRegistryStore(db *rhiza.DB, keyring EnvelopeKeyring) (*RegistryStore, er
 const providerRegistryColumns = `id,enabled,name,typ,issuer,authorization_endpoint,token_endpoint,userinfo_endpoint,client_id,secret,scope,admin_claim_path,admin_claim_value,mfa_claim_path,mfa_claim_value,use_pkce,client_secret_basic,client_secret_post,jwks_endpoint,auto_onboarding,auto_link`
 
 func (s *RegistryStore) Get(ctx context.Context, id string) (ProviderDocument, error) {
-	if s == nil || s.db == nil || id == "" {
+	if s == nil || storage.IsNilDatabase(s.db) || id == "" {
 		return ProviderDocument{}, ErrInvalidConfig
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL: `SELECT ` + providerRegistryColumns + ` FROM auth_providers WHERE id=?`,
+		SQL:  `SELECT ` + providerRegistryColumns + ` FROM auth_providers WHERE id=?`,
 		Args: []any{id}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -59,11 +60,11 @@ func (s *RegistryStore) Get(ctx context.Context, id string) (ProviderDocument, e
 }
 
 func (s *RegistryStore) List(ctx context.Context) ([]ProviderDocument, error) {
-	if s == nil || s.db == nil {
+	if s == nil || storage.IsNilDatabase(s.db) {
 		return nil, ErrInvalidConfig
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL: `SELECT ` + providerRegistryColumns + ` FROM auth_providers ORDER BY name,id`,
+		SQL:         `SELECT ` + providerRegistryColumns + ` FROM auth_providers ORDER BY name,id`,
 		Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -106,7 +107,7 @@ func (s *RegistryStore) SecretCleartext(doc ProviderDocument) (*string, error) {
 // providers fail closed. Secret decryption is not performed; the caller
 // decides when cleartext is needed.
 func (s *RegistryStore) GetRuntime(ctx context.Context, id string) (ProviderDocument, string, error) {
-	if s == nil || s.db == nil || id == "" {
+	if s == nil || storage.IsNilDatabase(s.db) || id == "" {
 		return ProviderDocument{}, "", ErrInvalidConfig
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{

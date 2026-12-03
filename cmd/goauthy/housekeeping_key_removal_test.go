@@ -69,7 +69,7 @@ func TestHousekeepingKeyRemovalRetainsObligationsAcrossEpochs(t *testing.T) {
 		return ready
 	}
 	var acknowledged []int64
-	ack := func(_ context.Context, _ *rhiza.DB, epoch int64) error {
+	ack := func(_ context.Context, _ storage.Database, epoch int64) error {
 		acknowledged = append(acknowledged, epoch)
 		return nil
 	}
@@ -147,12 +147,12 @@ func TestKeyRemovalRequiresAcknowledgedArchivalAndOverlap(t *testing.T) {
 	}
 
 	var acknowledged []int64
-	ack := func(_ context.Context, _ *rhiza.DB, epoch int64) error {
+	ack := func(_ context.Context, _ storage.Database, epoch int64) error {
 		acknowledged = append(acknowledged, epoch)
 		return nil
 	}
 	unavailable := errors.New("object-store durability unavailable")
-	if err := removeRetiredMasterKey(ctx, db, keyring, 0, func() time.Time { return ready.Add(25 * time.Hour) }, func(context.Context, *rhiza.DB, int64) error { return unavailable }); !errors.Is(err, unavailable) {
+	if err := removeRetiredMasterKey(ctx, db, keyring, 0, func() time.Time { return ready.Add(25 * time.Hour) }, func(context.Context, storage.Database, int64) error { return unavailable }); !errors.Is(err, unavailable) {
 		t.Fatalf("removal without acknowledged archival err=%v", err)
 	}
 	if !keyring.HasKey("key-a") {
@@ -209,7 +209,7 @@ func TestKeyRemovalWaitsForPasswordlessCookieRetentionAfterPreexistingReady(t *t
 				t.Fatal(err)
 			}
 			var acknowledged []int64
-			ack := func(_ context.Context, _ *rhiza.DB, epoch int64) error {
+			ack := func(_ context.Context, _ storage.Database, epoch int64) error {
 				acknowledged = append(acknowledged, epoch)
 				return nil
 			}
@@ -251,7 +251,7 @@ func TestKeyRemovalRetainsDefaultCookieGraceWhenPasskeysAreDisabled(t *testing.T
 		t.Fatal(err)
 	}
 	var acknowledged []int64
-	ack := func(_ context.Context, _ *rhiza.DB, epoch int64) error {
+	ack := func(_ context.Context, _ storage.Database, epoch int64) error {
 		acknowledged = append(acknowledged, epoch)
 		return nil
 	}
@@ -322,7 +322,7 @@ func TestKeyRemovalRetainsHistoricalPasswordlessCookieTTLAfterReduction(t *testi
 		t.Fatal(err)
 	}
 	var acknowledged []int64
-	ack := func(_ context.Context, _ *rhiza.DB, epoch int64) error {
+	ack := func(_ context.Context, _ storage.Database, epoch int64) error {
 		acknowledged = append(acknowledged, epoch)
 		return nil
 	}
@@ -380,7 +380,7 @@ func TestKeyRemovalFailsClosedWhenCookieRetentionCannotBeRead(t *testing.T) {
 	var acknowledged []int64
 	err := removeRetiredMasterKey(ctx, db, keyring, 90*24*time.Hour, func() time.Time {
 		return fencedAt.Add(120 * 24 * time.Hour)
-	}, func(_ context.Context, _ *rhiza.DB, epoch int64) error {
+	}, func(_ context.Context, _ storage.Database, epoch int64) error {
 		acknowledged = append(acknowledged, epoch)
 		return nil
 	})

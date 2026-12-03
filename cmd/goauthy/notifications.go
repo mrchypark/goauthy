@@ -9,7 +9,7 @@ import (
 
 	"github.com/mrchypark/goauthy/internal/eventlog"
 	"github.com/mrchypark/goauthy/internal/notify"
-	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/goauthy/internal/storage"
 )
 
 // notificationsConfig contains transport configuration only; delivery state
@@ -105,8 +105,8 @@ func notificationGeneration(raw string) (int64, error) {
 	return generation, nil
 }
 
-func newNotificationRuntime(ctx context.Context, db *rhiza.DB, cfg notificationsConfig) (*notify.Runtime, error) {
-	if db == nil {
+func newNotificationRuntime(ctx context.Context, db storage.Database, cfg notificationsConfig) (*notify.Runtime, error) {
+	if storage.IsNilDatabase(db) {
 		return nil, nil
 	}
 	// Reconcile even when nothing is configured: retiring the last destination

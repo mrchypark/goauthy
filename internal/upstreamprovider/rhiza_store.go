@@ -32,13 +32,13 @@ const (
 
 // RhizaStore persists one-use upstream authorization transactions.
 type RhizaStore struct {
-	db      *rhiza.DB
+	db      storage.Database
 	keyring EnvelopeKeyring
 }
 
 // NewRhizaStore constructs a Store backed by the upstream transaction table.
-func NewRhizaStore(db *rhiza.DB, keyring EnvelopeKeyring) (*RhizaStore, error) {
-	if db == nil || keyring == nil {
+func NewRhizaStore(db storage.Database, keyring EnvelopeKeyring) (*RhizaStore, error) {
+	if storage.IsNilDatabase(db) || keyring == nil {
 		return nil, ErrInvalidConfig
 	}
 	return &RhizaStore{db: db, keyring: keyring}, nil
@@ -64,7 +64,7 @@ func (s *RhizaStore) Save(ctx context.Context, tx Transaction) error {
 		tx.Scopes = []string{}
 	}
 	tx.Purpose = normalizeTransactionPurpose(tx.Purpose)
-	if s == nil || s.db == nil || s.keyring == nil || !validTransaction(tx) {
+	if s == nil || storage.IsNilDatabase(s.db) || s.keyring == nil || !validTransaction(tx) {
 		return ErrInvalidConfig
 	}
 	tx.CreatedAt, tx.ExpiresAt = transactionTime(tx.CreatedAt), transactionTime(tx.ExpiresAt)
@@ -81,7 +81,7 @@ func (s *RhizaStore) Save(ctx context.Context, tx Transaction) error {
 		SessionDigest: tx.SessionDigest, InteractionDigest: tx.InteractionDigest,
 		LinkSubject: tx.LinkSubject, LinkSessionDigest: tx.LinkSessionDigest,
 		ProviderID: tx.ProviderID, Nonce: tx.Nonce, PKCEVerifier: tx.PKCEVerifier,
-			ProviderSource: tx.ProviderSource, RuntimeVersion: tx.RuntimeVersion,
+		ProviderSource: tx.ProviderSource, RuntimeVersion: tx.RuntimeVersion,
 	})
 	if err != nil {
 		return fmt.Errorf("encode transaction secret: %w", err)
@@ -108,7 +108,7 @@ func (s *RhizaStore) Save(ctx context.Context, tx Transaction) error {
 }
 
 func (s *RhizaStore) Consume(ctx context.Context, stateDigest, browserBindingDigest, providerID string, now time.Time) (Transaction, error) {
-	if s == nil || s.db == nil || s.keyring == nil || !validDigest(stateDigest) {
+	if s == nil || storage.IsNilDatabase(s.db) || s.keyring == nil || !validDigest(stateDigest) {
 		return Transaction{}, ErrTransactionNotFound
 	}
 	if !validDigest(browserBindingDigest) || providerID == "" {
@@ -243,7 +243,7 @@ type transactionRewrapRow struct {
 // the caller to make expiry handling deterministic and to match the CAS
 // predicate exactly.
 func (s *RhizaStore) RewrapTransactionBatch(ctx context.Context, now time.Time, afterStateDigest string) (nextStateDigest string, done bool, updated int64, err error) {
-	if s == nil || s.db == nil || s.keyring == nil {
+	if s == nil || storage.IsNilDatabase(s.db) || s.keyring == nil {
 		return "", true, 0, ErrInvalidConfig
 	}
 	now = transactionTime(now)

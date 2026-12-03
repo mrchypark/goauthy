@@ -167,7 +167,7 @@ func NewScopePolicy(allowed, defaults []string) (ScopePolicy, error) {
 }
 
 type Store struct {
-	db            *rhiza.DB
+	db            storage.Database
 	allowLoopback bool
 	scopePolicy   ScopePolicy
 	reservedIDs   map[string]struct{}
@@ -177,7 +177,10 @@ type Store struct {
 	afterRegistrationSnapshot func()
 }
 
-func NewStore(db *rhiza.DB, configs ...Config) *Store {
+func NewStore(db storage.Database, configs ...Config) *Store {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
 	config := Config{}
 	if len(configs) != 0 {
 		config = configs[0]

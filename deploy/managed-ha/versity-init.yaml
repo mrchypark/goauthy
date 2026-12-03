@@ -1,0 +1,62 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: versity-init
+  namespace: goauthy
+spec:
+  backoffLimit: 12
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: object-store-client
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: goauthy
+      automountServiceAccountToken: false
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: init
+          image: goauthy:e2e
+          imagePullPolicy: IfNotPresent
+          command: ["/goauthy-managed-bootstrap", "ensure-s3-bucket"]
+          env:
+            - name: RHIZA_S3_ENDPOINT
+              value: versity.goauthy.svc.cluster.local:9000
+            - name: RHIZA_S3_BUCKET
+              value: rhiza
+            - name: RHIZA_S3_REGION
+              value: us-east-1
+            - name: RHIZA_S3_INSECURE
+              value: "true"
+            - name: VERSITY_ROOT_USER
+              valueFrom:
+                secretKeyRef:
+                  name: goauthy-secrets
+                  key: versity-root-user
+            - name: VERSITY_ROOT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: goauthy-secrets
+                  key: versity-root-password
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi

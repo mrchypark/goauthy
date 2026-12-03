@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -16,12 +17,19 @@ var (
 	ErrLeaseAcquire = errors.New("backup lease acquisition failed")
 )
 
+type database interface {
+	KVCAS(context.Context, rhiza.KVMutationRequest) (rhiza.KVMutationResponse, error)
+	KVGet(context.Context, rhiza.KVGetRequest) (rhiza.KVGetResponse, error)
+}
+
+func invalidDatabase(db database) bool { return storage.IsNilDatabase(db) }
+
 // WithLease runs job only after a replicated TTL CAS is won. Renewals use the
 // exact random holder token; any failed/ambiguous renewal cancels job. Callers
 // must honor that context. This is cooperative ownership, not an external-write
 // fence: a paused old process can still publish an immutable duplicate backup.
-func WithLease(ctx context.Context, db *rhiza.DB, scope string, ttl time.Duration, job func(context.Context) error) (acquired bool, err error) {
-	if db == nil || scope == "" || len(scope) > 4096 || ttl < time.Second || ttl > time.Hour || job == nil {
+func WithLease(ctx context.Context, db database, scope string, ttl time.Duration, job func(context.Context) error) (acquired bool, err error) {
+	if invalidDatabase(db) || scope == "" || len(scope) > 4096 || ttl < time.Second || ttl > time.Hour || job == nil {
 		return false, errors.New("invalid backup lease configuration")
 	}
 	key := fmt.Sprintf("goauthy/backup-lease/%x", sha256.Sum256([]byte(scope)))

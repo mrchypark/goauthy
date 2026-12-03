@@ -46,8 +46,8 @@ type signingKeyRewrapCandidate struct {
 // RewrapSigningKeyEnvelopeBatch re-encrypts at most 32 signing-key rows under
 // the active master key. All rows are preflighted before one atomic CAS update;
 // a concurrent row change therefore cannot produce a partial batch.
-func RewrapSigningKeyEnvelopeBatch(ctx context.Context, db *rhiza.DB, keyring *Keyring, issuer, cursor string) (SigningKeyRewrapBatchResult, error) {
-	if db == nil || keyring == nil {
+func RewrapSigningKeyEnvelopeBatch(ctx context.Context, db storage.Database, keyring *Keyring, issuer, cursor string) (SigningKeyRewrapBatchResult, error) {
+	if storage.IsNilDatabase(db) || keyring == nil {
 		return SigningKeyRewrapBatchResult{}, errors.New("signing-key rewrap is not configured")
 	}
 	activeID, err := keyring.ActiveMasterKeyID()
@@ -181,7 +181,7 @@ func signingKeyRewrapMutation(lastKID, issuer string, candidates []signingKeyRew
 }
 
 // PrepareSigningKey publishes a new public key before it can sign tokens.
-func PrepareSigningKey(ctx context.Context, db *rhiza.DB, keyring *Keyring, issuer string, now time.Time) (KeyPreparationResult, error) {
+func PrepareSigningKey(ctx context.Context, db storage.Database, keyring *Keyring, issuer string, now time.Time) (KeyPreparationResult, error) {
 	if now.IsZero() {
 		return KeyPreparationResult{}, fmt.Errorf("signing key preparation time is required")
 	}
@@ -216,7 +216,7 @@ func PrepareSigningKey(ctx context.Context, db *rhiza.DB, keyring *Keyring, issu
 
 // ActivatePreparedSigningKey atomically retires expectedActiveKID and activates
 // pendingKID only after its public JWK has been published for JWKSCacheMaxAge.
-func ActivatePreparedSigningKey(ctx context.Context, db *rhiza.DB, keyring *Keyring, issuer, expectedActiveKID, pendingKID string, retireAfter, now time.Time) (RotationResult, error) {
+func ActivatePreparedSigningKey(ctx context.Context, db storage.Database, keyring *Keyring, issuer, expectedActiveKID, pendingKID string, retireAfter, now time.Time) (RotationResult, error) {
 	if !validKeyID(expectedActiveKID) || !validKeyID(pendingKID) || expectedActiveKID == pendingKID {
 		return RotationResult{}, fmt.Errorf("invalid signing key activation IDs")
 	}
@@ -303,7 +303,7 @@ func activationRequestID(expectedActiveKID, pendingKID string, retireAfter, now 
 }
 
 // LoadJWKSKeys returns active, prepublished pending, and still-valid retiring keys.
-func LoadJWKSKeys(ctx context.Context, db *rhiza.DB, now time.Time) ([]jose.JSONWebKey, error) {
+func LoadJWKSKeys(ctx context.Context, db storage.Database, now time.Time) ([]jose.JSONWebKey, error) {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT public_jwk FROM oidc_signing_keys
 		WHERE state IN ('active', 'pending') OR (state = 'retiring' AND retire_after_unix_ms >= ?)
 		ORDER BY CASE state WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at_unix_ms, kid`, Args: []any{now.UnixMilli()}, Consistency: rhiza.ConsistencyLinearizable})
@@ -334,7 +334,7 @@ func LoadJWKSKeys(ctx context.Context, db *rhiza.DB, now time.Time) ([]jose.JSON
 	return keys, nil
 }
 
-func CleanupRetiredSigningKeys(ctx context.Context, db *rhiza.DB, cutoff time.Time) error {
+func CleanupRetiredSigningKeys(ctx context.Context, db storage.Database, cutoff time.Time) error {
 	if cutoff.IsZero() {
 		return fmt.Errorf("retired signing key cutoff is required")
 	}
@@ -356,7 +356,7 @@ func CleanupRetiredSigningKeys(ctx context.Context, db *rhiza.DB, cutoff time.Ti
 	return err
 }
 
-func pendingSigningKey(ctx context.Context, db *rhiza.DB) (string, time.Time, bool, error) {
+func pendingSigningKey(ctx context.Context, db storage.Database) (string, time.Time, bool, error) {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT kid, activates_after_unix_ms FROM oidc_signing_keys WHERE state = 'pending' LIMIT 1`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return "", time.Time{}, false, err

@@ -43,6 +43,8 @@ func TestStartupErrorClass(t *testing.T) {
 		{"rhiza peer listener prefix", errors.New("open rhiza: listen peer QUIC: " + privateMarker), "peer_listener"},
 		{"rhiza voter state sentinel at open boundary", fmt.Errorf("open rhiza: %w: %s", rhiza.ErrVoterStateLost, privateMarker), "voter_state"},
 		{"rhiza voter enrollment sentinel at open boundary", fmt.Errorf("open rhiza: %w: %s", rhiza.ErrVoterEnrollmentRequired, privateMarker), "voter_state"},
+		{"managedha voter state sentinel at open boundary", fmt.Errorf("open rhiza: %w", errors.Join(fmt.Errorf("open managed host: %w", rhiza.ErrVoterStateLost), nil)), "voter_state"},
+		{"managedha voter enrollment sentinel at open boundary", fmt.Errorf("open rhiza: %w", errors.Join(fmt.Errorf("open managed host: %w", rhiza.ErrVoterEnrollmentRequired), nil)), "voter_state"},
 		{"existing deadline precedence at open boundary", fmt.Errorf("open rhiza: open object store: %w", context.DeadlineExceeded), "deadline"},
 		{"open object store missing wrapper boundary", errors.New("open rhiza: open object store:" + privateMarker), "unknown"},
 		{"near peer listener prefix", errors.New("open rhiza: listen peer QUICX: " + privateMarker), "unknown"},

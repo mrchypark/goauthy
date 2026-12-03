@@ -97,7 +97,7 @@ type Job struct {
 
 // Outbox persists and executes SCIM work.
 type Outbox struct {
-	DB             *rhiza.DB
+	DB             storage.Database
 	Resolve        ClientResolver
 	Mapping        *UserMappingStore
 	LeaseDuration  time.Duration
@@ -115,7 +115,10 @@ type Outbox struct {
 }
 
 // NewOutbox constructs a Rhiza-backed SCIM outbox.
-func NewOutbox(db *rhiza.DB, resolve ClientResolver, configs ...OutboxConfig) *Outbox {
+func NewOutbox(db storage.Database, resolve ClientResolver, configs ...OutboxConfig) *Outbox {
+	if storage.IsNilDatabase(db) {
+		db = nil
+	}
 	config := OutboxConfig{Resolve: resolve}
 	if len(configs) != 0 {
 		config = configs[0]
@@ -976,7 +979,7 @@ func (o *Outbox) valid() error {
 		return ErrOutboxInvalid
 	}
 	o.defaults()
-	if o.DB == nil || o.LeaseDuration <= 0 || o.LeaseDuration > maxOutboxLease || o.RequestTimeout <= 0 || o.RequestTimeout >= o.LeaseDuration || o.RequestTimeout > maxRequestTimeout || o.RetryBase <= 0 || o.RetryBase > maxRetryBase || o.MaxAttempts <= 0 || o.MaxAttempts > maxAttempts || o.Retention <= 0 || o.Retention > maxRetention {
+	if storage.IsNilDatabase(o.DB) || o.LeaseDuration <= 0 || o.LeaseDuration > maxOutboxLease || o.RequestTimeout <= 0 || o.RequestTimeout >= o.LeaseDuration || o.RequestTimeout > maxRequestTimeout || o.RetryBase <= 0 || o.RetryBase > maxRetryBase || o.MaxAttempts <= 0 || o.MaxAttempts > maxAttempts || o.Retention <= 0 || o.Retention > maxRetention {
 		return ErrOutboxInvalid
 	}
 	return nil

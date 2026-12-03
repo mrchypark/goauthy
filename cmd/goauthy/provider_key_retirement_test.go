@@ -101,7 +101,6 @@ func TestSaaSProviderEnvelopeBlocksRetirementUntilRewrapped(t *testing.T) {
 	}
 }
 
-
 func TestMasterKeyRewrapStepIncludesAuthProviderSecretFamily(t *testing.T) {
 	t.Parallel()
 	var cursors []string

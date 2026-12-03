@@ -25,9 +25,67 @@ const (
 )
 
 var (
-	ErrMasterKeyRetirementNotPrepared = errors.New("master-key retirement is not prepared")
-	ErrMasterKeyRetirementConflict    = errors.New("master-key retirement state conflict")
+	ErrMasterKeyRetirementNotPrepared      = errors.New("master-key retirement is not prepared")
+	ErrMasterKeyRetirementConflict         = errors.New("master-key retirement state conflict")
+	ErrMasterKeyRetirementTransitionActive = errors.New("master-key retirement blocked during membership transition")
 )
+
+// noActiveMasterKeyRetirementSQLPredicate atomically rejects DCR topology
+// mutations while a retirement epoch is active in prepared or fenced state.
+const noActiveMasterKeyRetirementSQLPredicate = `NOT EXISTS (SELECT 1 FROM master_key_retirement_barrier WHERE barrier_id=1 AND state IN ('prepared','fenced'))`
+
+// MasterKeyRetirementBarrierStatus summarizes the singleton retirement barrier
+// row for transition gating without loading member or attestation rows.
+type MasterKeyRetirementBarrierStatus struct {
+	Present          bool
+	Epoch            int64
+	State            string
+	OldKeyID         string
+	ReplacementKeyID string
+	MembershipDigest string
+}
+
+// Active reports whether an epoch currently holds an active retirement barrier
+// (`prepared` or `fenced`) pinning cluster membership.
+func (s MasterKeyRetirementBarrierStatus) Active() bool {
+	return s.Present && (s.State == MasterKeyRetirementPrepared || s.State == MasterKeyRetirementFenced)
+}
+
+// LoadMasterKeyRetirementBarrierStatus reads the singleton retirement barrier
+// row using linearizable consistency without requiring member rows.
+func LoadMasterKeyRetirementBarrierStatus(ctx context.Context, db Database) (MasterKeyRetirementBarrierStatus, error) {
+	if IsNilDatabase(db) {
+		return MasterKeyRetirementBarrierStatus{}, errors.New("master-key retirement database is required")
+	}
+	result, err := db.Query(ctx, rhiza.QueryRequest{
+		SQL:         `SELECT epoch, old_key_id, replacement_key_id, membership_digest, state, prepared_at_unix_ms, fenced_at_unix_ms, ready_at_unix_ms, aborted_at_unix_ms FROM master_key_retirement_barrier WHERE barrier_id=1`,
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return MasterKeyRetirementBarrierStatus{}, err
+	}
+	if len(result.Rows) == 0 {
+		return MasterKeyRetirementBarrierStatus{}, nil
+	}
+	if len(result.Rows) != 1 || len(result.Rows[0]) != 9 {
+		return MasterKeyRetirementBarrierStatus{}, errors.New("invalid master-key retirement barrier row")
+	}
+	barrier, err := decodeRetirementBarrier(result.Rows[0])
+	if err != nil {
+		return MasterKeyRetirementBarrierStatus{}, err
+	}
+	if barrier.Epoch <= 0 {
+		return MasterKeyRetirementBarrierStatus{}, errors.New("invalid master-key retirement epoch")
+	}
+	return MasterKeyRetirementBarrierStatus{
+		Present:          true,
+		Epoch:            barrier.Epoch,
+		State:            barrier.State,
+		OldKeyID:         barrier.OldKeyID,
+		ReplacementKeyID: barrier.ReplacementKeyID,
+		MembershipDigest: barrier.MembershipDigest,
+	}, nil
+}
 
 // retirementPrepareConflictClause binds a preparation to the exact prior
 // generation: a chained epoch must retire the key the completed epoch
@@ -132,18 +190,30 @@ type MasterKeyRetirement struct {
 // membership set. A new epoch is permitted after an earlier attempt was
 // aborted, or after a completed epoch whose replacement key becomes the new
 // old key, so rotations chain as A->B->C without state surgery.
-func PrepareMasterKeyRetirement(ctx context.Context, db *rhiza.DB, req MasterKeyRetirementPrepareRequest) (MasterKeyRetirement, error) {
+func PrepareMasterKeyRetirement(ctx context.Context, db Database, req MasterKeyRetirementPrepareRequest) (MasterKeyRetirement, error) {
 	return prepareMasterKeyRetirement(ctx, db, req, nil)
 }
 
 // PrepareMasterKeyRetirementGuarded revalidates API-key authority inside the
 // same Rhiza mutation as the preparation writes.
-func PrepareMasterKeyRetirementGuarded(ctx context.Context, db *rhiza.DB, req MasterKeyRetirementPrepareRequest, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+func PrepareMasterKeyRetirementGuarded(ctx context.Context, db Database, req MasterKeyRetirementPrepareRequest, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
 	return prepareMasterKeyRetirement(ctx, db, req, &authorization)
 }
 
-func prepareMasterKeyRetirement(ctx context.Context, db *rhiza.DB, req MasterKeyRetirementPrepareRequest, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
-	if db == nil {
+// PrepareMasterKeyRetirementWithMembership prepares a retirement epoch against
+// the verified MembershipSnapshot (supporting 3..64 managed voters).
+func PrepareMasterKeyRetirementWithMembership(ctx context.Context, db Database, req MasterKeyRetirementPrepareRequest, membership MembershipSnapshot) (MasterKeyRetirement, error) {
+	return prepareMasterKeyRetirementWithMembership(ctx, db, req, membership, nil)
+}
+
+// PrepareMasterKeyRetirementGuardedWithMembership prepares a retirement epoch
+// against the verified MembershipSnapshot and API-key authority predicate.
+func PrepareMasterKeyRetirementGuardedWithMembership(ctx context.Context, db Database, req MasterKeyRetirementPrepareRequest, membership MembershipSnapshot, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	return prepareMasterKeyRetirementWithMembership(ctx, db, req, membership, &authorization)
+}
+
+func prepareMasterKeyRetirement(ctx context.Context, db Database, req MasterKeyRetirementPrepareRequest, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	if IsNilDatabase(db) {
 		return MasterKeyRetirement{}, errors.New("master-key retirement database is required")
 	}
 	if err := validateRetirementAuthorization(authorization, "create"); err != nil {
@@ -153,6 +223,42 @@ func prepareMasterKeyRetirement(ctx context.Context, db *rhiza.DB, req MasterKey
 	if err != nil {
 		return MasterKeyRetirement{}, err
 	}
+	return prepareMasterKeyRetirementWithMembers(ctx, db, req, members, retirementMembershipDigest(members), authorization)
+}
+
+func prepareMasterKeyRetirementWithMembership(ctx context.Context, db Database, req MasterKeyRetirementPrepareRequest, membership MembershipSnapshot, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	if IsNilDatabase(db) {
+		return MasterKeyRetirement{}, errors.New("master-key retirement database is required")
+	}
+	if err := validateRetirementAuthorization(authorization, "create"); err != nil {
+		return MasterKeyRetirement{}, err
+	}
+	normalized, digest, err := normalizeRetirementMembership(membership)
+	if err != nil {
+		return MasterKeyRetirement{}, err
+	}
+	if len(req.MemberIDs) > 0 {
+		reqMembers, err := normalizeDistinctMemberIDs(req.MemberIDs)
+		if err != nil {
+			return MasterKeyRetirement{}, fmt.Errorf("invalid master-key retirement membership: %w", err)
+		}
+		if !sameStrings(reqMembers, normalized.MemberIDs) {
+			return MasterKeyRetirement{}, fmt.Errorf("%w: request membership does not match authoritative membership", ErrMasterKeyRetirementConflict)
+		}
+	}
+	if len(req.ExpectedNodeIDs) > 0 {
+		expectedMembers, err := normalizeDistinctMemberIDs(req.ExpectedNodeIDs)
+		if err != nil {
+			return MasterKeyRetirement{}, fmt.Errorf("invalid master-key retirement membership: %w", err)
+		}
+		if !sameStrings(expectedMembers, normalized.MemberIDs) {
+			return MasterKeyRetirement{}, fmt.Errorf("%w: expected node IDs do not match authoritative membership", ErrMasterKeyRetirementConflict)
+		}
+	}
+	return prepareMasterKeyRetirementWithMembers(ctx, db, req, normalized.MemberIDs, digest, authorization)
+}
+
+func prepareMasterKeyRetirementWithMembers(ctx context.Context, db Database, req MasterKeyRetirementPrepareRequest, members []string, digest string, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
 	if req.Epoch <= 0 || !validRetirementKeyID(req.OldKeyID) || !validRetirementKeyID(req.ReplacementKeyID) || req.OldKeyID == req.ReplacementKeyID {
 		return MasterKeyRetirement{}, errors.New("invalid master-key retirement keys or epoch")
 	}
@@ -162,16 +268,12 @@ func prepareMasterKeyRetirement(ctx context.Context, db *rhiza.DB, req MasterKey
 	if err := retirementReplayAuthorization(ctx, db, authorization, "create", req.PreparedAt); err != nil {
 		return MasterKeyRetirement{}, err
 	}
-	digest := retirementMembershipDigest(members)
 	current, err := LoadMasterKeyRetirement(ctx, db)
 	if err != nil && !errors.Is(err, ErrMasterKeyRetirementNotPrepared) {
 		return MasterKeyRetirement{}, err
 	}
 	if err == nil {
 		if current.State == MasterKeyRetirementPrepared && samePreparation(current, req, members, digest) {
-			if err := retirementReplayAuthorization(ctx, db, authorization, "create", req.PreparedAt); err != nil {
-				return MasterKeyRetirement{}, err
-			}
 			return current, nil
 		}
 		// GA-STOR-005: allow a new epoch from ready state when the prior
@@ -221,15 +323,23 @@ func prepareMasterKeyRetirement(ctx context.Context, db *rhiza.DB, req MasterKey
 		barrierArgs = append(barrierArgs, retirementAuthorizationArgs(*authorization, req.PreparedAt)...)
 	}
 	statements = append(statements, rhiza.SQLStatement{SQL: barrierSQL, Args: barrierArgs})
-	for _, member := range members {
-		memberSQL := `INSERT INTO master_key_retirement_members (epoch, node_id) SELECT ?, ? WHERE ` + retirementPreparedBarrierGuard
-		memberArgs := []any{req.Epoch, member, req.Epoch, req.OldKeyID, req.ReplacementKeyID, digest}
-		if authorization != nil {
-			memberSQL = `INSERT INTO master_key_retirement_members (epoch, node_id) SELECT ?, ? WHERE ` + retirementPreparedBarrierGuard + ` AND ` + retirementAuthorizationPredicate()
-			memberArgs = append(memberArgs, retirementAuthorizationArgs(*authorization, req.PreparedAt)...)
-		}
-		statements = append(statements, rhiza.SQLStatement{SQL: memberSQL, Args: memberArgs})
+	if len(members) == 0 {
+		return MasterKeyRetirement{}, errors.New("master-key retirement requires at least one member")
 	}
+	placeholders := make([]string, len(members))
+	memberArgs := make([]any, 0, 1+len(members)+4+5)
+	memberArgs = append(memberArgs, req.Epoch)
+	for i, member := range members {
+		placeholders[i] = "(?)"
+		memberArgs = append(memberArgs, member)
+	}
+	memberSQL := `INSERT INTO master_key_retirement_members (epoch, node_id) SELECT ?, v.column1 FROM (VALUES ` + strings.Join(placeholders, ",") + `) AS v WHERE ` + retirementPreparedBarrierGuard
+	memberArgs = append(memberArgs, req.Epoch, req.OldKeyID, req.ReplacementKeyID, digest)
+	if authorization != nil {
+		memberSQL += ` AND ` + retirementAuthorizationPredicate()
+		memberArgs = append(memberArgs, retirementAuthorizationArgs(*authorization, req.PreparedAt)...)
+	}
+	statements = append(statements, rhiza.SQLStatement{SQL: memberSQL, Args: memberArgs})
 	response, err := Execute(ctx, db, rhiza.ExecuteRequest{RequestID: requestID, Statements: statements})
 	if err != nil {
 		return MasterKeyRetirement{}, err
@@ -247,17 +357,40 @@ func prepareMasterKeyRetirement(ctx context.Context, db *rhiza.DB, req MasterKey
 	return result, nil
 }
 
-func FenceMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time) (MasterKeyRetirement, error) {
-	return fenceMasterKeyRetirement(ctx, db, epoch, now, nil)
+func FenceMasterKeyRetirement(ctx context.Context, db Database, epoch int64, now time.Time) (MasterKeyRetirement, error) {
+	return fenceMasterKeyRetirement(ctx, db, epoch, now, nil, nil)
 }
 
 // FenceMasterKeyRetirementGuarded revalidates API-key authority inside the
 // same Rhiza mutation as the fence transition.
-func FenceMasterKeyRetirementGuarded(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
-	return fenceMasterKeyRetirement(ctx, db, epoch, now, &authorization)
+func FenceMasterKeyRetirementGuarded(ctx context.Context, db Database, epoch int64, now time.Time, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	return fenceMasterKeyRetirement(ctx, db, epoch, now, nil, &authorization)
 }
 
-func fenceMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+// FenceMasterKeyRetirementWithMembership verifies live steady-state membership
+// matches the prepared barrier before fencing.
+func FenceMasterKeyRetirementWithMembership(ctx context.Context, db Database, epoch int64, now time.Time, membership MembershipSnapshot) (MasterKeyRetirement, error) {
+	return fenceMasterKeyRetirement(ctx, db, epoch, now, &membership, nil)
+}
+
+// FenceMasterKeyRetirementGuardedWithMembership verifies live steady-state
+// membership and API-key authority before fencing.
+func FenceMasterKeyRetirementGuardedWithMembership(ctx context.Context, db Database, epoch int64, now time.Time, membership MembershipSnapshot, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	return fenceMasterKeyRetirement(ctx, db, epoch, now, &membership, &authorization)
+}
+
+func fenceMasterKeyRetirement(ctx context.Context, db Database, epoch int64, now time.Time, membership *MembershipSnapshot, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	var (
+		normalized MembershipSnapshot
+		liveDigest string
+	)
+	if membership != nil {
+		var err error
+		normalized, liveDigest, err = normalizeRetirementMembership(*membership)
+		if err != nil {
+			return MasterKeyRetirement{}, err
+		}
+	}
 	if epoch <= 0 {
 		return MasterKeyRetirement{}, errors.New("invalid master-key retirement epoch")
 	}
@@ -277,6 +410,11 @@ func fenceMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, no
 	if current.Epoch != epoch {
 		return MasterKeyRetirement{}, ErrMasterKeyRetirementConflict
 	}
+	if membership != nil && (current.State == MasterKeyRetirementPrepared || current.State == MasterKeyRetirementFenced) {
+		if current.MembershipDigest != liveDigest || !sameStrings(current.Membership, normalized.MemberIDs) {
+			return MasterKeyRetirement{}, fmt.Errorf("%w: barrier membership %s does not match authoritative membership", ErrMasterKeyRetirementConflict, current.MembershipDigest)
+		}
+	}
 	if current.State == MasterKeyRetirementFenced || current.State == MasterKeyRetirementReady {
 		if err := retirementReplayAuthorization(ctx, db, authorization, "update", now); err != nil {
 			return MasterKeyRetirement{}, err
@@ -289,9 +427,17 @@ func fenceMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, no
 	requestID := retirementRequestID("fence", epoch, current.OldKeyID, current.ReplacementKeyID, current.MembershipDigest, now.UnixMilli())
 	sql := `UPDATE master_key_retirement_barrier SET state='fenced', fenced_at_unix_ms=? WHERE barrier_id=1 AND epoch=? AND state='prepared'`
 	args := []any{now.UnixMilli(), epoch}
+	auditCondition := `EXISTS (SELECT 1 FROM master_key_retirement_barrier WHERE barrier_id=1 AND epoch=? AND state='prepared')`
+	auditArgs := []any{epoch}
+	if membership != nil {
+		sql += ` AND membership_digest=?`
+		args = append(args, liveDigest)
+		auditCondition = `EXISTS (SELECT 1 FROM master_key_retirement_barrier WHERE barrier_id=1 AND epoch=? AND state='prepared' AND membership_digest=?)`
+		auditArgs = append(auditArgs, liveDigest)
+	}
 	statements := make([]rhiza.SQLStatement, 0, 2)
 	if authorization != nil {
-		event, eventErr := retirementAuditStatement(*authorization, requestID, "master_key_retirement.fenced", "fence", epoch, now, `EXISTS (SELECT 1 FROM master_key_retirement_barrier WHERE barrier_id=1 AND epoch=? AND state='prepared')`, epoch)
+		event, eventErr := retirementAuditStatement(*authorization, requestID, "master_key_retirement.fenced", "fence", epoch, now, auditCondition, auditArgs...)
 		if eventErr != nil {
 			return MasterKeyRetirement{}, eventErr
 		}
@@ -319,18 +465,46 @@ func fenceMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, no
 
 // AttestMasterKeyRetirement stores one member's fresh, sanitized evidence.
 // It is allowed only after the replicated fence and never transitions state.
-func AttestMasterKeyRetirement(ctx context.Context, db *rhiza.DB, req MasterKeyRetirementAttestationRequest) (MasterKeyRetirement, error) {
-	return attestMasterKeyRetirement(ctx, db, req, nil)
+func AttestMasterKeyRetirement(ctx context.Context, db Database, req MasterKeyRetirementAttestationRequest) (MasterKeyRetirement, error) {
+	return attestMasterKeyRetirement(ctx, db, req, nil, nil)
 }
 
 // AttestMasterKeyRetirementGuarded revalidates API-key authority inside the
 // same Rhiza mutation as the attestation write. Runtime workers should use
 // AttestMasterKeyRetirement directly.
-func AttestMasterKeyRetirementGuarded(ctx context.Context, db *rhiza.DB, req MasterKeyRetirementAttestationRequest, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
-	return attestMasterKeyRetirement(ctx, db, req, &authorization)
+func AttestMasterKeyRetirementGuarded(ctx context.Context, db Database, req MasterKeyRetirementAttestationRequest, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	return attestMasterKeyRetirement(ctx, db, req, nil, &authorization)
 }
 
-func attestMasterKeyRetirement(ctx context.Context, db *rhiza.DB, req MasterKeyRetirementAttestationRequest, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+// AttestMasterKeyRetirementWithMembership verifies live steady-state
+// membership matches the fenced barrier and local node identity before
+// recording the attestation.
+func AttestMasterKeyRetirementWithMembership(ctx context.Context, db Database, req MasterKeyRetirementAttestationRequest, membership MembershipSnapshot) (MasterKeyRetirement, error) {
+	return attestMasterKeyRetirement(ctx, db, req, &membership, nil)
+}
+
+// AttestMasterKeyRetirementGuardedWithMembership verifies live steady-state
+// membership, local node identity, and API-key authority before recording the
+// attestation.
+func AttestMasterKeyRetirementGuardedWithMembership(ctx context.Context, db Database, req MasterKeyRetirementAttestationRequest, membership MembershipSnapshot, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	return attestMasterKeyRetirement(ctx, db, req, &membership, &authorization)
+}
+
+func attestMasterKeyRetirement(ctx context.Context, db Database, req MasterKeyRetirementAttestationRequest, membership *MembershipSnapshot, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	var (
+		normalized MembershipSnapshot
+		liveDigest string
+	)
+	if membership != nil {
+		var err error
+		normalized, liveDigest, err = normalizeRetirementMembership(*membership)
+		if err != nil {
+			return MasterKeyRetirement{}, err
+		}
+		if normalized.LocalNodeID != "" && req.NodeID != normalized.LocalNodeID {
+			return MasterKeyRetirement{}, fmt.Errorf("attestation node %q does not match authoritative local node %q", req.NodeID, normalized.LocalNodeID)
+		}
+	}
 	if req.Epoch <= 0 || req.AttestationSequence <= 0 || !validRetirementID(req.NodeID) || !validRetirementID(req.BootID) || !validRetirementKeyID(req.ActiveKeyID) {
 		return MasterKeyRetirement{}, errors.New("invalid master-key retirement attestation identity")
 	}
@@ -349,6 +523,11 @@ func attestMasterKeyRetirement(ctx context.Context, db *rhiza.DB, req MasterKeyR
 	}
 	if current.Epoch != req.Epoch || current.State != MasterKeyRetirementFenced || req.ActiveKeyID != current.ReplacementKeyID || req.AttestedAt.Before(current.FencedAt) {
 		return MasterKeyRetirement{}, ErrMasterKeyRetirementConflict
+	}
+	if membership != nil {
+		if current.MembershipDigest != liveDigest || !sameStrings(current.Membership, normalized.MemberIDs) {
+			return MasterKeyRetirement{}, fmt.Errorf("%w: barrier membership %s does not match authoritative membership", ErrMasterKeyRetirementConflict, current.MembershipDigest)
+		}
 	}
 	for _, member := range current.Membership {
 		if member == req.NodeID {
@@ -374,14 +553,20 @@ memberFound:
 		}
 	}
 	requestID := retirementRequestID("attest", req.Epoch, req.NodeID, req.BootID, req.ActiveKeyID, req.AttestationSequence, req.AttestedAt.UnixMilli(), req.Status.OldReferences, req.Status.NonActiveReferences, req.Status.LegacyReferences, req.Status.TamperReferences, req.Status.OIDCReferences, req.Status.DCRReferences, req.Status.UpstreamReferences, req.Status.PasskeyEnabled, req.Status.PasskeyReferences)
-	sql := `UPDATE master_key_retirement_members SET attestation_state='attested', attestation_sequence=?, boot_id=?, active_key_id=?, attested_at_unix_ms=?, old_references=?, non_active_references=?, legacy_references=?, tamper_references=?, oidc_references=?, dcr_references=?, upstream_references=?, passkey_enabled=?, passkey_references=? WHERE epoch=? AND node_id=? AND attestation_sequence < ? AND (SELECT state FROM master_key_retirement_barrier WHERE barrier_id=1 AND epoch=?)='fenced'`
-	args := []any{req.AttestationSequence, req.BootID, req.ActiveKeyID, req.AttestedAt.UnixMilli(), req.Status.OldReferences, req.Status.NonActiveReferences, req.Status.LegacyReferences, req.Status.TamperReferences, req.Status.OIDCReferences, req.Status.DCRReferences, req.Status.UpstreamReferences, boolInt(req.Status.PasskeyEnabled), req.Status.PasskeyReferences, req.Epoch, req.NodeID, req.AttestationSequence, req.Epoch}
+	sql := `UPDATE master_key_retirement_members SET attestation_state='attested', attestation_sequence=?, boot_id=?, active_key_id=?, attested_at_unix_ms=?, old_references=?, non_active_references=?, legacy_references=?, tamper_references=?, oidc_references=?, dcr_references=?, upstream_references=?, passkey_enabled=?, passkey_references=? WHERE epoch=? AND node_id=? AND attestation_sequence < ? AND NOT EXISTS (SELECT 1 FROM master_key_retirement_members WHERE epoch=? AND node_id<>? AND boot_id=?) AND (SELECT state FROM master_key_retirement_barrier WHERE barrier_id=1 AND epoch=?)='fenced'`
+	args := []any{req.AttestationSequence, req.BootID, req.ActiveKeyID, req.AttestedAt.UnixMilli(), req.Status.OldReferences, req.Status.NonActiveReferences, req.Status.LegacyReferences, req.Status.TamperReferences, req.Status.OIDCReferences, req.Status.DCRReferences, req.Status.UpstreamReferences, boolInt(req.Status.PasskeyEnabled), req.Status.PasskeyReferences, req.Epoch, req.NodeID, req.AttestationSequence, req.Epoch, req.NodeID, req.BootID, req.Epoch}
+	if membership != nil {
+		sql = `UPDATE master_key_retirement_members SET attestation_state='attested', attestation_sequence=?, boot_id=?, active_key_id=?, attested_at_unix_ms=?, old_references=?, non_active_references=?, legacy_references=?, tamper_references=?, oidc_references=?, dcr_references=?, upstream_references=?, passkey_enabled=?, passkey_references=? WHERE epoch=? AND node_id=? AND attestation_sequence < ? AND NOT EXISTS (SELECT 1 FROM master_key_retirement_members WHERE epoch=? AND node_id<>? AND boot_id=?) AND (SELECT state FROM master_key_retirement_barrier WHERE barrier_id=1 AND epoch=? AND membership_digest=?)='fenced'`
+		args = append(args, liveDigest)
+	}
 	sql, args = retirementGuardedSQLAt(sql, args, authorization, req.AttestedAt)
 	response, err := Execute(ctx, db, rhiza.ExecuteRequest{RequestID: requestID, SQL: sql, Args: args})
 	if err != nil {
 		loaded, loadErr := LoadMasterKeyRetirement(ctx, db)
 		if loadErr == nil && loaded.State == MasterKeyRetirementFenced && attestationMatches(loaded, req) && retirementReplayAuthorization(ctx, db, authorization, "update", req.AttestedAt) == nil {
-			return loaded, nil
+			if membership == nil || (loaded.MembershipDigest == liveDigest && sameStrings(loaded.Membership, normalized.MemberIDs)) {
+				return loaded, nil
+			}
 		}
 		return MasterKeyRetirement{}, err
 	}
@@ -398,17 +583,40 @@ memberFound:
 	return loaded, nil
 }
 
-func ReadyMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time) (MasterKeyRetirement, error) {
-	return readyMasterKeyRetirement(ctx, db, epoch, now, nil)
+func ReadyMasterKeyRetirement(ctx context.Context, db Database, epoch int64, now time.Time) (MasterKeyRetirement, error) {
+	return readyMasterKeyRetirement(ctx, db, epoch, now, nil, nil)
 }
 
 // ReadyMasterKeyRetirementGuarded revalidates API-key authority inside the
 // same Rhiza mutation as the ready transition.
-func ReadyMasterKeyRetirementGuarded(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
-	return readyMasterKeyRetirement(ctx, db, epoch, now, &authorization)
+func ReadyMasterKeyRetirementGuarded(ctx context.Context, db Database, epoch int64, now time.Time, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	return readyMasterKeyRetirement(ctx, db, epoch, now, nil, &authorization)
 }
 
-func readyMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+// ReadyMasterKeyRetirementWithMembership verifies live steady-state membership
+// matches the fenced barrier before completing the retirement epoch.
+func ReadyMasterKeyRetirementWithMembership(ctx context.Context, db Database, epoch int64, now time.Time, membership MembershipSnapshot) (MasterKeyRetirement, error) {
+	return readyMasterKeyRetirement(ctx, db, epoch, now, &membership, nil)
+}
+
+// ReadyMasterKeyRetirementGuardedWithMembership verifies live steady-state
+// membership and API-key authority before completing the retirement epoch.
+func ReadyMasterKeyRetirementGuardedWithMembership(ctx context.Context, db Database, epoch int64, now time.Time, membership MembershipSnapshot, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	return readyMasterKeyRetirement(ctx, db, epoch, now, &membership, &authorization)
+}
+
+func readyMasterKeyRetirement(ctx context.Context, db Database, epoch int64, now time.Time, membership *MembershipSnapshot, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	var (
+		normalized MembershipSnapshot
+		liveDigest string
+	)
+	if membership != nil {
+		var err error
+		normalized, liveDigest, err = normalizeRetirementMembership(*membership)
+		if err != nil {
+			return MasterKeyRetirement{}, err
+		}
+	}
 	if epoch <= 0 {
 		return MasterKeyRetirement{}, errors.New("invalid master-key retirement epoch")
 	}
@@ -434,12 +642,21 @@ func readyMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, no
 		}
 		return current, nil
 	}
+	if membership != nil {
+		if current.MembershipDigest != liveDigest || !sameStrings(current.Membership, normalized.MemberIDs) {
+			return MasterKeyRetirement{}, fmt.Errorf("%w: barrier membership %s does not match authoritative membership", ErrMasterKeyRetirementConflict, current.MembershipDigest)
+		}
+	}
 	if current.State != MasterKeyRetirementFenced || now.Before(current.FencedAt) || !readyAttestations(current, now) {
 		return MasterKeyRetirement{}, ErrMasterKeyRetirementConflict
 	}
+	expectedDigest := current.MembershipDigest
+	if membership != nil {
+		expectedDigest = liveDigest
+	}
 	requestID := retirementRequestID("ready", epoch, current.OldKeyID, current.ReplacementKeyID, current.MembershipDigest, now.UnixMilli())
-	predicate := `EXISTS (SELECT 1 FROM master_key_retirement_barrier WHERE barrier_id=1 AND epoch=? AND state='fenced') AND (SELECT COUNT(*) FROM master_key_retirement_members WHERE epoch=? AND attestation_state='attested')=(SELECT COUNT(*) FROM master_key_retirement_members WHERE epoch=?) AND (SELECT COUNT(DISTINCT boot_id) FROM master_key_retirement_members WHERE epoch=? AND attestation_state='attested')=(SELECT COUNT(*) FROM master_key_retirement_members WHERE epoch=?) AND NOT EXISTS (SELECT 1 FROM master_key_retirement_members WHERE epoch=? AND (active_key_id <> (SELECT replacement_key_id FROM master_key_retirement_barrier WHERE barrier_id=1) OR old_references <> 0 OR non_active_references <> 0 OR legacy_references <> 0 OR tamper_references <> 0 OR oidc_references <> 0 OR dcr_references <> 0 OR upstream_references <> 0 OR passkey_references <> 0 OR attested_at_unix_ms < (SELECT fenced_at_unix_ms FROM master_key_retirement_barrier WHERE barrier_id=1) OR attested_at_unix_ms > ?))`
-	predicateArgs := []any{epoch, epoch, epoch, epoch, epoch, epoch, now.UnixMilli()}
+	predicate := `EXISTS (SELECT 1 FROM master_key_retirement_barrier WHERE barrier_id=1 AND epoch=? AND membership_digest=? AND state='fenced') AND (SELECT COUNT(*) FROM master_key_retirement_members WHERE epoch=? AND attestation_state='attested')=(SELECT COUNT(*) FROM master_key_retirement_members WHERE epoch=?) AND (SELECT COUNT(DISTINCT boot_id) FROM master_key_retirement_members WHERE epoch=? AND attestation_state='attested')=(SELECT COUNT(*) FROM master_key_retirement_members WHERE epoch=?) AND NOT EXISTS (SELECT 1 FROM master_key_retirement_members WHERE epoch=? AND (active_key_id <> (SELECT replacement_key_id FROM master_key_retirement_barrier WHERE barrier_id=1) OR old_references <> 0 OR non_active_references <> 0 OR legacy_references <> 0 OR tamper_references <> 0 OR oidc_references <> 0 OR dcr_references <> 0 OR upstream_references <> 0 OR passkey_references <> 0 OR attested_at_unix_ms < (SELECT fenced_at_unix_ms FROM master_key_retirement_barrier WHERE barrier_id=1) OR attested_at_unix_ms > ?))`
+	predicateArgs := []any{epoch, expectedDigest, epoch, epoch, epoch, epoch, epoch, now.UnixMilli()}
 	sql := `UPDATE master_key_retirement_barrier SET state='ready', ready_at_unix_ms=? WHERE barrier_id=1 AND ` + predicate
 	args := append([]any{now.UnixMilli()}, predicateArgs...)
 	statements := make([]rhiza.SQLStatement, 0, 2)
@@ -478,8 +695,8 @@ func readyMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, no
 // The acknowledgment names the generation instead of the singleton barrier, so
 // a later epoch cannot retract it; a generation that never reached ready, or an
 // unavailable archive, fails closed.
-func AcknowledgeMasterKeyRetirementArchival(ctx context.Context, db *rhiza.DB, epoch int64) error {
-	if db == nil {
+func AcknowledgeMasterKeyRetirementArchival(ctx context.Context, db Database, epoch int64) error {
+	if IsNilDatabase(db) {
 		return errors.New("master-key retirement database is required")
 	}
 	if epoch <= 0 {
@@ -526,8 +743,8 @@ type MasterKeyRetirementGeneration struct {
 // completed, oldest first. The removal receipt is deliberately not a filter:
 // each node keeps its own keyring, so a member that has not yet dropped the
 // retired key must still see the obligation.
-func LoadMasterKeyRetirementGenerations(ctx context.Context, db *rhiza.DB) ([]MasterKeyRetirementGeneration, error) {
-	if db == nil {
+func LoadMasterKeyRetirementGenerations(ctx context.Context, db Database) ([]MasterKeyRetirementGeneration, error) {
+	if IsNilDatabase(db) {
 		return nil, errors.New("master-key retirement database is required")
 	}
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT epoch, old_key_id, replacement_key_id, ready_at_unix_ms FROM master_key_retirement_generations WHERE ready_at_unix_ms IS NOT NULL ORDER BY epoch`, Consistency: rhiza.ConsistencyLinearizable})
@@ -549,8 +766,8 @@ func LoadMasterKeyRetirementGenerations(ctx context.Context, db *rhiza.DB) ([]Ma
 // a generation whose retirement completed. Such a key must never acquire new
 // ciphertext references again, including while a later epoch is prepared or
 // aborted, because ciphertext sealed under it would outlive its deletion.
-func MasterKeyRetirementProhibitsWriter(ctx context.Context, db *rhiza.DB, keyID string) (bool, error) {
-	if db == nil {
+func MasterKeyRetirementProhibitsWriter(ctx context.Context, db Database, keyID string) (bool, error) {
+	if IsNilDatabase(db) {
 		return false, errors.New("master-key retirement database is required")
 	}
 	if !validRetirementKeyID(keyID) {
@@ -572,8 +789,8 @@ func MasterKeyRetirementProhibitsWriter(ctx context.Context, db *rhiza.DB, keyID
 // MarkMasterKeyRetirementGenerationRemoved records that this generation's
 // retired key was deleted under its overlap window. It is idempotent: every
 // node runs the deletion owner against its own keyring.
-func MarkMasterKeyRetirementGenerationRemoved(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time) error {
-	if db == nil {
+func MarkMasterKeyRetirementGenerationRemoved(ctx context.Context, db Database, epoch int64, now time.Time) error {
+	if IsNilDatabase(db) {
 		return errors.New("master-key retirement database is required")
 	}
 	if epoch <= 0 {
@@ -609,7 +826,7 @@ func decodeRetirementGeneration(row []any) (MasterKeyRetirementGeneration, error
 	return generation, nil
 }
 
-func loadRetirementGeneration(ctx context.Context, db *rhiza.DB, epoch int64) (MasterKeyRetirementGeneration, error) {
+func loadRetirementGeneration(ctx context.Context, db Database, epoch int64) (MasterKeyRetirementGeneration, error) {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT epoch, old_key_id, replacement_key_id, ready_at_unix_ms FROM master_key_retirement_generations WHERE epoch=? AND ready_at_unix_ms IS NOT NULL`, Args: []any{epoch}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return MasterKeyRetirementGeneration{}, err
@@ -623,17 +840,37 @@ func loadRetirementGeneration(ctx context.Context, db *rhiza.DB, epoch int64) (M
 	return decodeRetirementGeneration(result.Rows[0])
 }
 
-func AbortMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time) (MasterKeyRetirement, error) {
-	return abortMasterKeyRetirement(ctx, db, epoch, now, nil)
+func AbortMasterKeyRetirement(ctx context.Context, db Database, epoch int64, now time.Time) (MasterKeyRetirement, error) {
+	return abortMasterKeyRetirement(ctx, db, epoch, now, nil, nil)
 }
 
 // AbortMasterKeyRetirementGuarded revalidates API-key authority inside the
 // same Rhiza mutation as the abort transition.
-func AbortMasterKeyRetirementGuarded(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
-	return abortMasterKeyRetirement(ctx, db, epoch, now, &authorization)
+func AbortMasterKeyRetirementGuarded(ctx context.Context, db Database, epoch int64, now time.Time, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	return abortMasterKeyRetirement(ctx, db, epoch, now, nil, &authorization)
 }
 
-func abortMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, now time.Time, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+// AbortMasterKeyRetirementWithMembership validates that no membership
+// transition is active and that the caller belongs to a valid membership
+// snapshot, while still permitting abort when live membership drifted from the
+// barrier's pinned membership.
+func AbortMasterKeyRetirementWithMembership(ctx context.Context, db Database, epoch int64, now time.Time, membership MembershipSnapshot) (MasterKeyRetirement, error) {
+	return abortMasterKeyRetirement(ctx, db, epoch, now, &membership, nil)
+}
+
+// AbortMasterKeyRetirementGuardedWithMembership validates steady-state
+// membership (allowing post-drift abort without deleting evidence) and API-key
+// authority before aborting the retirement epoch.
+func AbortMasterKeyRetirementGuardedWithMembership(ctx context.Context, db Database, epoch int64, now time.Time, membership MembershipSnapshot, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	return abortMasterKeyRetirement(ctx, db, epoch, now, &membership, &authorization)
+}
+
+func abortMasterKeyRetirement(ctx context.Context, db Database, epoch int64, now time.Time, membership *MembershipSnapshot, authorization *MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	if membership != nil {
+		if _, _, err := normalizeRetirementMembership(*membership); err != nil {
+			return MasterKeyRetirement{}, err
+		}
+	}
 	if epoch <= 0 {
 		return MasterKeyRetirement{}, errors.New("invalid master-key retirement epoch")
 	}
@@ -695,8 +932,8 @@ func abortMasterKeyRetirement(ctx context.Context, db *rhiza.DB, epoch int64, no
 	return result, nil
 }
 
-func LoadMasterKeyRetirement(ctx context.Context, db *rhiza.DB) (MasterKeyRetirement, error) {
-	if db == nil {
+func LoadMasterKeyRetirement(ctx context.Context, db Database) (MasterKeyRetirement, error) {
+	if IsNilDatabase(db) {
 		return MasterKeyRetirement{}, errors.New("master-key retirement database is required")
 	}
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT epoch, old_key_id, replacement_key_id, membership_digest, state, prepared_at_unix_ms, fenced_at_unix_ms, ready_at_unix_ms, aborted_at_unix_ms FROM master_key_retirement_barrier WHERE barrier_id=1`, Consistency: rhiza.ConsistencyLinearizable})
@@ -724,8 +961,8 @@ func LoadMasterKeyRetirement(ctx context.Context, db *rhiza.DB) (MasterKeyRetire
 // LoadMasterKeyRetirementGuarded reads the barrier and its captured members
 // in one linearizable query gated by a fixed Secrets:read API-key predicate.
 // AuthorizedAt is the operation timestamp used for key expiry.
-func LoadMasterKeyRetirementGuarded(ctx context.Context, db *rhiza.DB, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
-	if db == nil {
+func LoadMasterKeyRetirementGuarded(ctx context.Context, db Database, authorization MasterKeyRetirementAuthorization) (MasterKeyRetirement, error) {
+	if IsNilDatabase(db) {
 		return MasterKeyRetirement{}, errors.New("master-key retirement database is required")
 	}
 	if err := validateRetirementAuthorization(&authorization, "read"); err != nil || validRetirementTime(authorization.AuthorizedAt) != nil {
@@ -792,8 +1029,8 @@ func decodeRetirementBarrier(row []any) (MasterKeyRetirement, error) {
 }
 
 func assembleRetirementMembers(barrier MasterKeyRetirement, members [][]any) (MasterKeyRetirement, error) {
-	if !validRetirementMemberCount(len(members)) {
-		return MasterKeyRetirement{}, fmt.Errorf("master-key retirement membership has %d rows, want exactly one or three", len(members))
+	if !validStoredRetirementMemberCount(len(members)) {
+		return MasterKeyRetirement{}, fmt.Errorf("master-key retirement membership has %d rows, want 1 or %d..%d", len(members), minManagedMembershipMembers, maxManagedMembershipMembers)
 	}
 	barrier.Membership = make([]string, 0, len(members))
 	barrier.Attestations = make([]MasterKeyRetirementAttestation, 0, len(members))
@@ -878,7 +1115,7 @@ func decodeRetirementMember(row []any) (retirementMemberDecode, error) {
 }
 
 func readyAttestations(barrier MasterKeyRetirement, now time.Time) bool {
-	if !validRetirementMemberCount(len(barrier.Membership)) || len(barrier.Attestations) != len(barrier.Membership) {
+	if !validStoredRetirementMemberCount(len(barrier.Membership)) || len(barrier.Attestations) != len(barrier.Membership) {
 		return false
 	}
 	seen := make(map[string]struct{}, len(barrier.Attestations))
@@ -918,6 +1155,25 @@ func normalizeMemberIDs(memberIDs, expected []string) ([]string, error) {
 
 func validRetirementMemberCount(count int) bool {
 	return count == 1 || count == masterKeyRetirementHAMemberCount
+}
+
+func validManagedRetirementMemberCount(count int) bool {
+	return count >= minManagedMembershipMembers && count <= maxManagedMembershipMembers
+}
+
+func validStoredRetirementMemberCount(count int) bool {
+	return count == 1 || validManagedRetirementMemberCount(count)
+}
+
+func normalizeRetirementMembership(membership MembershipSnapshot) (MembershipSnapshot, string, error) {
+	normalized, err := membership.Normalize()
+	if err != nil {
+		if errors.Is(err, ErrManagedMembershipTransitionActive) {
+			return MembershipSnapshot{}, "", fmt.Errorf("%w: %w", ErrMasterKeyRetirementTransitionActive, err)
+		}
+		return MembershipSnapshot{}, "", err
+	}
+	return normalized, canonicalTopologyDigest(normalized.MemberIDs), nil
 }
 
 func samePreparation(current MasterKeyRetirement, req MasterKeyRetirementPrepareRequest, members []string, digest string) bool {
@@ -1088,11 +1344,11 @@ func retirementAuditStatement(authorization MasterKeyRetirementAuthorization, re
 	return event.Statement(condition, conditionArgs...)
 }
 
-func retirementReplayAuthorization(ctx context.Context, db *rhiza.DB, authorization *MasterKeyRetirementAuthorization, expectedRight string, operationAt time.Time) error {
+func retirementReplayAuthorization(ctx context.Context, db Database, authorization *MasterKeyRetirementAuthorization, expectedRight string, operationAt time.Time) error {
 	if authorization == nil {
 		return nil
 	}
-	if db == nil {
+	if IsNilDatabase(db) {
 		return errors.New("master-key retirement database is required")
 	}
 	if err := validateRetirementAuthorization(authorization, expectedRight); err != nil {

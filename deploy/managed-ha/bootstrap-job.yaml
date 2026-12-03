@@ -1,0 +1,69 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: goauthy-managed-bootstrap
+  namespace: goauthy
+  labels:
+    app.kubernetes.io/name: goauthy-managed-bootstrap
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 360
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: goauthy-managed-bootstrap
+        app.kubernetes.io/component: object-store-client
+    spec:
+      restartPolicy: OnFailure
+      serviceAccountName: goauthy-managed-bootstrap
+      automountServiceAccountToken: true
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: bootstrap
+          image: goauthy:e2e
+          imagePullPolicy: IfNotPresent
+          command: ["/goauthy-managed-bootstrap"]
+          env:
+            - name: GOAUTHY_MANAGED_HA
+              value: "true"
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: RHIZA_CLUSTER_NAME
+              value: goauthy
+            - name: GOAUTHY_ISSUER
+              value: http://127.0.0.1:18080
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            runAsUser: 65532
+            runAsGroup: 65532
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 250m
+              memory: 256Mi
+          volumeMounts:
+            - name: runtime-profile
+              mountPath: /etc/rhiza/managed
+              readOnly: true
+      volumes:
+        - name: runtime-profile
+          secret:
+            secretName: runtime
+            defaultMode: 288
+            items:
+              - key: runtime.json
+                path: runtime.json
