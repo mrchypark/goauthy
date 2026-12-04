@@ -96,10 +96,10 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 		chromedp.Navigate(app+"/"),
 		chromedp.WaitVisible(`a[href="/login"]`, chromedp.ByQuery),
 	); err != nil {
-		t.Fatal("stage app-start failed")
+		t.Fatalf("stage app-start failed: %v", err)
 	}
 	var signedOut string
-	if err := runLoginJourney(browser, 10*time.Second, chromedp.Text(`.badge.out`, &signedOut, chromedp.ByQuery)); err != nil || signedOut != "Signed out" {
+	if err := runLoginJourney(browser, 10*time.Second, chromedp.Text(`[data-slot="badge"]`, &signedOut, chromedp.ByQuery)); err != nil || signedOut != "Signed out" {
 		t.Fatal("stage initial-signed-out failed")
 	}
 
@@ -233,7 +233,7 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 		t.Fatal("stage app-logout failed")
 	}
 	stage = "app-reload-signed-out"
-	if err := runLoginJourney(browser, 15*time.Second, chromedp.Reload(), chromedp.WaitVisible(`a[href="/login"]`, chromedp.ByQuery), chromedp.Text(`.badge.out`, &signedOut, chromedp.ByQuery)); err != nil || signedOut != "Signed out" {
+	if err := runLoginJourney(browser, 15*time.Second, chromedp.Reload(), chromedp.WaitVisible(`a[href="/login"]`, chromedp.ByQuery), chromedp.Text(`[data-slot="badge"]`, &signedOut, chromedp.ByQuery)); err != nil || signedOut != "Signed out" {
 		t.Fatal("stage app-reload-signed-out failed")
 	}
 	stage = "identity-provider-session-retained"
