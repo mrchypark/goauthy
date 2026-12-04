@@ -192,7 +192,7 @@ admin_status=$(curl --max-time 5 --fail --silent --show-error --output "$admin_b
 # Follow the verified local destination and check the authenticated UI shell.
 dashboard_status=$(curl --max-time 5 --fail --silent --show-error --output "$admin_body" --write-out '%{http_code}' --cookie "$cookie_jar" "$base/auth/v1/admin/dashboard")
 [ "$dashboard_status" = 200 ] || { echo "dashboard status=$dashboard_status want 200" >&2; exit 1; }
-for page in dashboard users clients roles groups api-keys scopes attributes collections providers sessions events blacklist templates; do
+for page in dashboard users clients roles groups api-keys scopes attributes collections providers sessions events blacklist branding; do
 	grep -q "href=\"/auth/v1/admin/$page\"" "$admin_body" || { echo "dashboard missing $page navigation" >&2; exit 1; }
 done
 [ "$(header_value Cache-Control "$admin_headers")" = no-store ] || exit 1
