@@ -381,9 +381,30 @@ func migrateThroughV97(ctx context.Context, db Database) error {
 // Migrate applies deterministic, idempotent schema changes through Rhiza's
 // replicated transaction API. A migration's request ID must never be reused
 // for different statements.
+func alreadyAtCurrentSchema(ctx context.Context, db Database) bool {
+	res, err := db.Query(ctx, rhiza.QueryRequest{
+		SQL: `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='goauthy_schema_migrations')`,
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil || len(res.Rows) != 1 || len(res.Rows[0]) != 1 || res.Rows[0][0] != int64(1) {
+		return false
+	}
+	ver, err := db.Query(ctx, rhiza.QueryRequest{
+		SQL: `SELECT COALESCE(MAX(version), 0), COUNT(DISTINCT version) FROM goauthy_schema_migrations`,
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil || len(ver.Rows) != 1 || len(ver.Rows[0]) != 2 {
+		return false
+	}
+	return ver.Rows[0][0] == int64(schemaVersion) && ver.Rows[0][1] == int64(schemaVersion)
+}
+
 func Migrate(ctx context.Context, db Database) error {
 	if IsNilDatabase(db) {
 		return errors.New("migration database is required")
+	}
+	if alreadyAtCurrentSchema(ctx, db) {
+		return nil
 	}
 	if err := migrateThroughV97(ctx, db); err != nil {
 		return err

@@ -2,7 +2,9 @@ package scim
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"time"
@@ -118,8 +120,10 @@ func (s *ConfigStore) PutClientConfig(ctx context.Context, clientID string, conf
 	if config.Enabled {
 		enabledInt = 1
 	}
+	var nonce [8]byte
+	_, _ = rand.Read(nonce[:])
 	_, err = storage.ExecuteEnvelope(ctx, s.DB, keyID, rhiza.ExecuteRequest{
-		RequestID: fmt.Sprintf("scim-config/%s/%d", digestString(clientID), now),
+		RequestID: fmt.Sprintf("scim-config/%s/%d/%s", digestString(clientID), now, hex.EncodeToString(nonce[:])),
 		SQL:       `INSERT INTO scim_client_config (client_id,endpoint,bearer_envelope,ca_cert,enabled,created_at_unix_ms,updated_at_unix_ms) VALUES (?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET endpoint=excluded.endpoint,bearer_envelope=excluded.bearer_envelope,ca_cert=excluded.ca_cert,enabled=excluded.enabled,updated_at_unix_ms=excluded.updated_at_unix_ms`,
 		Args:      []any{clientID, config.Endpoint, envelope, config.CACertPEM, enabledInt, now, now},
 	})

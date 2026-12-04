@@ -45,7 +45,8 @@ body {
   --color-muted-foreground: var(--color-muted); --color-accent-foreground: var(--on-accent);
   --color-border: var(--color-line); --color-input: var(--border); --color-ring: var(--focus);
   --goauthy-error: hsl(var(--error)); --color-destructive: var(--goauthy-error);
-  --error-tint: hsl(var(--error) / .1);
+  --error: var(--goauthy-error); --error-tint: hsl(var(--error) / .1);
+  --draft: hsl(var(--text)); --draft-tint: hsl(var(--bg-high));
   --radius-sm: var(--border-radius); --radius-md: var(--border-radius); --radius-lg: var(--border-radius);
   --ely-control-radius: var(--border-radius);
   background: var(--color-paper); color: var(--color-ink);
@@ -58,5 +59,16 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 /* Advanced Ely components use a color token; GoAuthy stores HSL channels. */
 [data-ely-family] { --error: var(--goauthy-error); }
 /* Ely expects a color here too; retain GoAuthy's HSL channels for legacy CSS. */
-[data-slot="button"][data-variant="destructive"] { color: var(--goauthy-error); border-color: var(--goauthy-error); }
 :is([data-slot="button"], [data-slot="input"], [data-slot="select"], [data-slot="textarea"]):not(.native-preview *) { border-radius: var(--border-radius); }
+.theme-toggle-btn { flex: none; }
+.theme-toggle-btn::before { content: ""; display: inline-block; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("ely/icons/monitor.svg") center/contain no-repeat; mask: url("ely/icons/monitor.svg") center/contain no-repeat; }
+html[data-theme-pref="light"] .theme-toggle-btn::before { -webkit-mask-image: url("ely/icons/sun.svg"); mask-image: url("ely/icons/sun.svg"); }
+html[data-theme-pref="dark"] .theme-toggle-btn::before { -webkit-mask-image: url("ely/icons/moon.svg"); mask-image: url("ely/icons/moon.svg"); }
+html:has(> body.email-preview) { height: 100%; }
+body.email-preview { min-height: 100dvh; box-sizing: border-box; margin: 0; padding: 28px; display: grid; align-content: start; gap: 12px; }
+body.email-preview h1 { margin: 0; font-size: 24px; line-height: 1.3; font-weight: 600; }
+body.email-preview p { margin: 0; line-height: 1.6; }
+body.email-preview .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--color-muted); }
+body.email-preview a[data-slot="button"] { display: inline-flex; align-items: center; justify-content: center; width: fit-content; padding: 8px 16px; border-radius: var(--border-radius, 8px); background: var(--color-accent); color: var(--on-accent); font-size: 14px; font-weight: 500; text-decoration: none; }
+body.email-preview .email-code { font-size: 24px; font-weight: 600; letter-spacing: .1em; margin-block: 8px; }
+body.email-preview footer { margin-top: 8px; color: var(--color-muted); font-size: 13px; }

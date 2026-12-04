@@ -19,7 +19,43 @@ import (
 //go:embed admin.html admin.css locale.js module_locale.js elysdui.js admin.js dashboard.js catalog.js sessions.js collections.js clients.js themes.js providers.js blacklist.js events.js templates.js
 var uiFS embed.FS
 
-var adminTemplate = template.Must(template.Must(ui.NewTemplates("admin.html")).ParseFS(uiFS, "admin.html"))
+var adminShellMessages = map[string]string{
+	"Skip to administration":          "관리 화면으로 건너뛰기",
+	"Menu":                            "메뉴",
+	"Dashboard":                       "대시보드",
+	"Operators":                       "운영자",
+	"Service users":                   "서비스 사용자",
+	"Brand":                           "브랜드",
+	"Clients":                         "클라이언트",
+	"Roles":                           "역할",
+	"Groups":                          "그룹",
+	"API keys":                        "API 키",
+	"Scopes":                          "범위",
+	"Attributes":                      "속성",
+	"Collections":                     "컬렉션",
+	"Providers":                       "공급자",
+	"Sessions":                        "세션",
+	"Events":                          "이벤트",
+	"Blacklist":                       "차단 목록",
+	"Templates":                       "템플릿",
+	"Home":                            "홈",
+	"My account ↗":                    "내 계정 ↗",
+	"Log out":                         "로그아웃",
+	"Loading administration console…": "관리 콘솔을 불러오는 중…",
+}
+
+func adminShellText(lang, key string) string {
+	if lang == "ko" {
+		if text, ok := adminShellMessages[key]; ok {
+			return text
+		}
+	}
+	return key
+}
+
+var adminTemplate = template.Must(template.Must(ui.NewTemplates("admin.html")).Funcs(template.FuncMap{
+	"t": adminShellText,
+}).ParseFS(uiFS, "admin.html"))
 
 type CSRFTokenProvider func(http.ResponseWriter, *http.Request) bool
 
@@ -195,18 +231,18 @@ func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) 
 	lang := r.URL.Query().Get("lang")
 	if typ == "" || lang == "" {
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte("<p class=\"error\">type and lang query parameters required</p>"))
+		_, _ = w.Write([]byte("<p class=\"ui-alert error\" data-tone=\"error\" role=\"alert\">type and lang query parameters required</p>"))
 		return
 	}
 	if u.templates == nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
-		_, _ = w.Write([]byte("<p class=\"error\">email template provider unavailable</p>"))
+		_, _ = w.Write([]byte("<p class=\"ui-alert error\" data-tone=\"error\" role=\"alert\">email template provider unavailable</p>"))
 		return
 	}
 	info, err := u.templates.Render(typ, lang)
 	if err != nil {
 		w.WriteHeader(http.StatusBadRequest)
-		_, _ = fmt.Fprintf(w, "<p class=\"error\">%s</p>", template.HTMLEscapeString(err.Error()))
+		_, _ = fmt.Fprintf(w, "<p class=\"ui-alert error\" data-tone=\"error\" role=\"alert\">%s</p>", template.HTMLEscapeString(err.Error()))
 		return
 	}
 	sampleURL := "https://auth.example.com/reset?token=sample-token-abc123"
@@ -229,35 +265,52 @@ func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) 
 	if strings.HasPrefix(brand.ThemeURL, "/") && !strings.HasPrefix(brand.ThemeURL, "//") {
 		themeLink = fmt.Sprintf(`<link rel="stylesheet" href="%s%s">`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(brand.ThemeURL))
 	}
+	mode := r.URL.Query().Get("mode")
+	htmlThemeAttr := ""
+	bodyClass := "email-preview"
+	if mode == "light" || mode == "dark" {
+		htmlThemeAttr = fmt.Sprintf(` data-theme="%s"`, mode)
+		bodyClass = "email-preview theme-" + mode
+	}
+	sampleExpires := "Dec 4, 2026, 6:00 PM UTC"
+	if lang == "ko" {
+		sampleExpires = "2026년 12월 4일 오후 6:00"
+	}
+	expiresLine := ""
+	if info.Expires != "" {
+		expiresLine = fmt.Sprintf("<p>%s <strong>%s</strong></p>", template.HTMLEscapeString(info.Expires), template.HTMLEscapeString(sampleExpires))
+	}
 	_, _ = fmt.Fprintf(w, `<!doctype html>
-<html><head><meta charset="utf-8"><title>%s · Email Preview</title>
+<html%s><head><meta charset="utf-8"><title>%s · Email Preview</title>
 %s
-<link rel="stylesheet" href="../admin.css"><link rel="stylesheet" href="../../branding/brand.css">%s
-</head><body class="email-preview">
+<link rel="stylesheet" href="%s/auth/v1/branding/brand.css">%s
+</head><body class="%s">
 <p class="eyebrow">%s</p>
 <h1>%s</h1>
 <p>%s</p>
 %s
 <p>%s</p>
-<p>%s <strong>%s</strong></p>
+%s
 %s
 <footer><p>%s</p></footer>
 </body></html>`,
+		htmlThemeAttr,
 		template.HTMLEscapeString(brand.Name),
 		head.String(),
+		template.HTMLEscapeString(u.basePath),
 		themeLink,
+		bodyClass,
 		template.HTMLEscapeString(brand.Name),
 		template.HTMLEscapeString(info.Header),
-		template.HTMLEscapeString(info.Text),
+		strings.ReplaceAll(template.HTMLEscapeString(info.Text), "\n\n", "</p><p>"),
 		func() string {
 			if info.ClickLink != "" {
-				return fmt.Sprintf("<p><a href=\"%s\" class=\"button\">%s</a></p>", sampleURL, template.HTMLEscapeString(info.Button))
+				return fmt.Sprintf("<p><a href=\"%s\" data-slot=\"button\" data-variant=\"primary\" data-size=\"default\">%s</a></p>", sampleURL, template.HTMLEscapeString(info.Button))
 			}
 			return ""
 		}(),
 		template.HTMLEscapeString(info.Validity),
-		template.HTMLEscapeString(info.Expires),
-		"2024-01-01T00:00:00Z",
+		expiresLine,
 		func() string {
 			if typ == "otp" {
 				return fmt.Sprintf("<p class=\"email-code\">%s</p>", template.HTMLEscapeString(sampleOTP))

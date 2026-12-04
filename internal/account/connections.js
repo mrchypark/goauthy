@@ -209,7 +209,7 @@
     providerIds.forEach((id) => { const option = document.createElement('option'); option.value = id; option.textContent = id; provider.append(option); });
     provider.value = providerIds[0] || '';
     const start = mark(document.createElement('button')); start.type = 'button'; start.className = 'secondary'; start.dataset.oauth2Start = String(connection.id); start.textContent = t('Start authorization');
-    const continueButton = document.createElement('a'); continueButton.dataset.oauth2Continue = String(connection.id); continueButton.textContent = t('Open provider authorization'); continueButton.target = '_blank'; continueButton.rel = 'noopener noreferrer'; continueButton.hidden = true;
+    const continueButton = document.createElement('a'); continueButton.dataset.slot = 'button'; continueButton.dataset.variant = 'primary'; continueButton.dataset.oauth2Continue = String(connection.id); continueButton.textContent = t('Open provider authorization'); continueButton.target = '_blank'; continueButton.rel = 'noopener noreferrer'; continueButton.hidden = true;
     const check = mark(document.createElement('button')); check.type = 'button'; check.className = 'secondary'; check.dataset.oauth2Check = String(connection.id); check.textContent = t('Check status');
     const refresh = mark(document.createElement('button')); refresh.type = 'button'; refresh.className = 'secondary'; refresh.dataset.oauth2Refresh = String(connection.id); refresh.textContent = t('Refresh access');
     const revoke = mark(document.createElement('button')); revoke.type = 'button'; revoke.className = 'secondary'; revoke.dataset.oauth2Revoke = String(connection.id); revoke.textContent = t('Revoke locally');

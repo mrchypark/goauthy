@@ -81,12 +81,23 @@ func assetBase(prefix string) (string, error) {
 func BindAssets(mux *http.ServeMux) error {
 	names := append([]string(nil), stylesheets...)
 	names = append(names,
+		"htmx.min.js",
 		"theme.js",
+		"ely-controls.js",
+		"ely-patterns.js",
+		"ui-controls.js",
 		"geist.woff2", "geist-mono.woff2", "pretendard.woff2",
 		"ely/fonts/Inter-Regular.ttf", "ely/fonts/Inter-Medium.ttf",
 		"ely/fonts/Inter-SemiBold.ttf", "ely/fonts/Inter-Italic.ttf",
 		"ely/fonts/JetBrainsMono-Regular.ttf", "ely/fonts/JetBrainsMono-Medium.ttf",
 	)
+	if icons, err := ely.Files.ReadDir("assets/ely/icons"); err == nil {
+		for _, entry := range icons {
+			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".svg") {
+				names = append(names, "ely/icons/"+entry.Name())
+			}
+		}
+	}
 	for _, name := range names {
 		body := brandCSS
 		if name != "brand.css" {
@@ -99,6 +110,8 @@ func BindAssets(mux *http.ServeMux) error {
 		contentType := "font/woff2"
 		if strings.HasSuffix(name, ".ttf") {
 			contentType = "font/ttf"
+		} else if strings.HasSuffix(name, ".svg") {
+			contentType = "image/svg+xml"
 		} else if strings.HasSuffix(name, ".js") {
 			contentType = "text/javascript; charset=utf-8"
 		} else if strings.HasSuffix(name, ".css") {
@@ -111,6 +124,9 @@ func BindAssets(mux *http.ServeMux) error {
 		mux.Handle("GET "+AssetPath+name, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", contentType)
 			w.Header().Set("X-Content-Type-Options", "nosniff")
+			if strings.HasPrefix(contentType, "font/") {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+			}
 			if v := r.URL.Query().Get("v"); v != "" && v == rawHash {
 				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 			} else {

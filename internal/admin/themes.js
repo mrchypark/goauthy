@@ -4,25 +4,29 @@ async function clientTheme(id, common = false) {
   const h = (key, values) => esc(t(key, values));
   const clientID = String(id ?? ''), endpoint = common ? '/auth/v1/branding/theme' : '/auth/v1/theme/' + encodeURIComponent(clientID);
   const logoEndpoint = common ? '/auth/v1/branding/logo' : `/auth/v1/clients/${encodeURIComponent(clientID)}/logo`;
-  const colorFields = ['text', 'text_high', 'bg', 'bg_high', 'action', 'accent', 'error'];
+  const colorFields = ['text', 'text_high', 'bg', 'bg_high', 'action', 'error'];
   const optionalColorFields = ['approved', 'warning'];
-  const colorLabels = {text: 'Text', text_high: 'Strong text', bg: 'Background', bg_high: 'Raised background', action: 'Action', accent: 'Accent', error: 'Error', approved: 'Approved', warning: 'Warning'};
+  const optionalColorDefaults = {
+    light: {approved: [153, 45, 28], warning: [34, 80, 34]},
+    dark: {approved: [153, 40, 62], warning: [38, 85, 66]},
+  };
+  const colorLabels = {text: 'Body text', text_high: 'Strong text', bg: 'Background', bg_high: 'Raised background', action: 'Action', error: 'Error', approved: 'Approved', warning: 'Warning'};
   const fontStacks = {default: '', system: 'system-ui, -apple-system, sans-serif', geist: 'Geist, system-ui, sans-serif', pretendard: 'Pretendard, system-ui, sans-serif', inter: 'Inter, system-ui, sans-serif', mono: "'Geist Mono', 'JetBrains Mono', ui-monospace, monospace"};
   const invalidPreviewMessage = t('The preview omits invalid CSS values; your input is kept for server validation.');
   let theme = null, mode = 'light', inherited = false, pending = false, commonName = 'GoAuthy', createOnly = false, commonEtag = '', clientEtag = '', savedColors = '', previewStatus = false;
   const colorsOf = theme => JSON.stringify([theme.light, theme.dark]);
 
-  shell(t(common ? 'Common brand' : 'Client login theme'), t(common ? 'Brand the central account and administration pages. Apps inherit these settings unless they have an override.' : 'Customize the sign-in logo, text, layout, and appearance for this OAuth client.'),
-    `<p><a class="button secondary" href="${common ? '/auth/v1/admin/dashboard' : '/auth/v1/admin/clients'}">${h(common ? 'Back to dashboard' : 'Back to clients')}</a></p><div class="theme-workspace"><section class="panel theme-editor"><p id="theme-notice" class="hint theme-notice" role="status"></p><div id="theme-status" class="theme-status" role="status"></div><div class="theme-mode" role="group" aria-label="${h('Preview mode')}"><button type="button" data-theme-mode="light" aria-pressed="true">${h('Light')}</button><button type="button" data-theme-mode="dark" aria-pressed="false">${h('Dark')}</button></div><div id="theme-fields"></div><div class="theme-actions actions"><button id="theme-save" type="button">${h('Save theme')}</button><button id="theme-reload" class="button secondary" type="button">${h('Reload saved')}</button><button id="theme-reset" class="button secondary" type="button">${h('Reset to inherited theme')}</button></div><div id="theme-reset-review" hidden><p class="warning">${h('Remove this client theme and inherit the global theme?')}</p><div class="actions"><button id="theme-reset-confirm" type="button">${h('Confirm reset')}</button><button id="theme-reset-cancel" type="button" class="button secondary">${h('Cancel')}</button></div></div><section class="theme-logo"><h3>${h(common ? 'Common logo' : 'Client logo')}</h3><p class="hint">${h('Logo changes save immediately and are separate from theme settings.')}</p><img id="theme-logo-image" alt="${h(common ? 'Current common logo' : 'Current client logo')}" hidden><label>${h('Upload logo (PNG, JPEG, or SVG; up to 10 MiB)')}<input id="theme-logo-upload" type="file" accept="image/png,image/jpeg,image/svg+xml"></label><button id="theme-logo-delete" type="button" class="button secondary">${h('Remove client logo')}</button><div id="theme-logo-remove-review" hidden><p class="warning">${h(common ? 'Remove this common logo?' : 'Remove this client logo?')}</p><div class="actions"><button id="theme-logo-remove-confirm" type="button">${h('Confirm removal')}</button><button id="theme-logo-remove-cancel" type="button" class="button secondary">${h('Cancel')}</button></div></div><div id="theme-logo-status" class="theme-status" role="status"></div></section></section><section class="theme-preview" aria-label="${h('Sign-in preview sample')}"><h2>${h('Preview')}</h2><p class="hint">${h('Sample only. It does not submit credentials or represent the full sign-in flow.')}</p><iframe id="theme-preview-frame" class="theme-preview-frame" title="${h('Client theme preview')}" sandbox="allow-same-origin"></iframe></section></div>`);
+  shell(t(common ? 'Brand' : 'Client login theme'), t(common ? 'Brand the central account and administration pages. Apps inherit these settings unless they have an override.' : 'Customize the sign-in logo, text, layout, and appearance for this OAuth client.'),
+    `${common ? '' : `<p><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/clients">${h('Back to clients')}</a></p>`}<div class="theme-workspace"><section class="panel theme-editor"><p id="theme-notice" class="hint theme-notice" role="status"></p><div id="theme-status" class="theme-status" role="status"></div><div class="theme-editor-controls"><button id="theme-mode-toggle" type="button" data-slot="button" data-variant="outline" data-size="icon" class="theme-toggle-btn theme-preview-toggle" data-preview-mode="light" aria-label="${h('Preview mode')}"></button><select id="theme-copy-language" data-slot="select" class="language-select" data-theme-copy-language aria-label="${h('Copy language')}"><option value="en">English</option><option value="ko">한국어</option></select></div><section class="theme-logo"><h3>${h(common ? 'Logo' : 'Client logo')}</h3><p class="hint">${h('Logo changes save immediately and are separate from theme settings.')}</p><img id="theme-logo-image" alt="${h(common ? 'Current logo' : 'Current client logo')}" hidden><label>${h('Upload logo (PNG, JPEG, or SVG; up to 10 MiB)')}<input id="theme-logo-upload" type="file" accept="image/png,image/jpeg,image/svg+xml"></label><button id="theme-logo-delete" type="button" data-slot="button" data-variant="secondary">${h('Remove client logo')}</button><div id="theme-logo-remove-review" hidden><p class="warning">${h(common ? 'Remove this logo?' : 'Remove this client logo?')}</p><div class="actions"><button id="theme-logo-remove-confirm" type="button">${h('Confirm removal')}</button><button id="theme-logo-remove-cancel" type="button" data-slot="button" data-variant="secondary">${h('Cancel')}</button></div></div><div id="theme-logo-status" class="theme-status" role="status"></div></section><div id="theme-fields"></div><div class="theme-actions actions"><button id="theme-save" type="button">${h('Save theme')}</button><button id="theme-reload" data-slot="button" data-variant="secondary" type="button">${h('Reload saved')}</button><button id="theme-reset" data-slot="button" data-variant="secondary" type="button">${h('Reset to inherited theme')}</button></div><div id="theme-reset-review" hidden><p class="warning">${h('Remove this client theme and inherit the global theme?')}</p><div class="actions"><button id="theme-reset-confirm" type="button">${h('Confirm reset')}</button><button id="theme-reset-cancel" type="button" data-slot="button" data-variant="secondary">${h('Cancel')}</button></div></div></section><section class="theme-preview" aria-label="${h('Sign-in preview sample')}"><h2>${h('Preview')}</h2><p class="hint">${h('Sample only. It does not submit credentials or represent the full sign-in flow.')}</p><iframe id="theme-preview-frame" class="theme-preview-frame" title="${h('Client theme preview')}" sandbox="allow-same-origin"></iframe>${common ? '<section id="theme-email-templates" class="theme-email-templates"></section>' : ''}</section></div>`);
 
   const by = key => document.getElementById(key), status = by('theme-status'), fields = by('theme-fields'), frame = by('theme-preview-frame');
   if (common) {
-    by('theme-reset').textContent = t('Reset common theme to defaults');
+    by('theme-reset').textContent = t('Reset theme to defaults');
     const review = by('theme-reset-review').querySelector('p');
-    if (review) review.textContent = t('Reset the common name, colors, and login text to defaults? The logo is managed separately.');
-    by('theme-logo-delete').textContent = t('Remove common logo');
+    if (review) review.textContent = t('Reset the brand name, colors, and login text to defaults? The logo is managed separately.');
+    by('theme-logo-delete').textContent = t('Remove logo');
   }
-  let copyLanguage = 'en', logoVersion = Date.now(), logoPending = false;
+  let copyLanguage = 'en', logoVersion = Date.now(), logoPending = false, emailTemplatesCtrl = null;
   const previewText = (key, values = {}) => {
     const messages = globalThis.GoAuthyI18n?.messages || {};
     const text = copyLanguage === 'ko' && Object.hasOwn(messages, key) ? messages[key] : key;
@@ -164,13 +168,18 @@ async function clientTheme(id, common = false) {
   const renderFields = () => {
     const selected = theme[mode];
     const login = theme.login, copy = login.copy[copyLanguage];
-    fields.innerHTML = `<section class="theme-login"><h3>${h('Login text')}</h3><label>${h('Copy language')}<select data-theme-copy-language><option value="en"${copyLanguage === 'en' ? ' selected' : ''}>English</option><option value="ko"${copyLanguage === 'ko' ? ' selected' : ''}>한국어</option></select></label><label>${h('Title')}<input maxlength="120" data-theme-copy="title" value="${esc(copy.title || '')}"></label><label>${h('Description')}<textarea maxlength="500" data-theme-copy="description">${esc(copy.description || '')}</textarea></label><label>${h('Button text')}<input maxlength="60" data-theme-copy="button" value="${esc(copy.button || '')}"></label><h3>${h('Login layout')}</h3><label>${h('Logo alignment')}<select data-theme-layout="logo_alignment"><option value=""${login.logo_alignment === '' ? ' selected' : ''}>${h('Default')}</option><option value="start"${login.logo_alignment === 'start' ? ' selected' : ''}>${h('Start')}</option><option value="center"${login.logo_alignment === 'center' ? ' selected' : ''}>${h('Center')}</option></select></label><label>${h('Card width (0 for default)')}<input type="number" min="0" max="640" data-theme-layout="card_width" value="${Number(login.card_width) || 0}"></label></section><details class="theme-colors-details"><summary>${h('Colors and advanced appearance')}</summary><label for="theme-font-family">${h('Font family')}<select id="theme-font-family" data-theme-font><option value=""${!theme.font_family ? ' selected' : ''}>${h('Default')}</option><option value="system"${theme.font_family === 'system' ? ' selected' : ''}>System UI</option><option value="geist"${theme.font_family === 'geist' ? ' selected' : ''}>Geist</option><option value="pretendard"${theme.font_family === 'pretendard' ? ' selected' : ''}>Pretendard</option><option value="inter"${theme.font_family === 'inter' ? ' selected' : ''}>Inter</option><option value="mono"${theme.font_family === 'mono' ? ' selected' : ''}>Monospace</option></select></label><div class="theme-colors">${[...colorFields, ...optionalColorFields].map(field => `<label class="theme-color"><span>${h(colorLabels[field])}</span><input type="color" data-theme-color="${field}" value="${hslToHex(selected[field] || selected.action)}" aria-label="${h(colorLabels[field] + ' color')}"><output data-theme-hsl="${field}">${esc(hslText(selected[field]))}</output></label>`).join('')}</div><label for="theme-btn-text">${h('Button text CSS value')}<input id="theme-btn-text" data-theme-css="btn_text" value="${esc(selected.btn_text)}"></label><label for="theme-border-radius">${h('Border radius CSS value')}<input id="theme-border-radius" data-theme-css="border_radius" value="${esc(theme.border_radius)}"></label></details>`;
+    fields.innerHTML = `<section class="theme-login"><h3>${h('Login text')}</h3><label>${h('Title')}<input maxlength="120" data-theme-copy="title" value="${esc(copy.title || '')}" placeholder="${previewHTML(common ? 'Sign in' : 'Sign in to {client}', {client: clientID})}"></label><label>${h('Description')}<textarea maxlength="500" data-theme-copy="description" placeholder="${previewHTML('Enter your account details to continue.')}">${esc(copy.description || '')}</textarea></label><label>${h('Button text')}<input maxlength="60" data-theme-copy="button" value="${esc(copy.button || '')}" placeholder="${previewHTML('Continue')}"></label><h3>${h('Login layout')}</h3><label>${h('Logo alignment')}<select data-theme-layout="logo_alignment"><option value=""${login.logo_alignment === '' ? ' selected' : ''}>${h('Default')}</option><option value="start"${login.logo_alignment === 'start' ? ' selected' : ''}>${h('Start')}</option><option value="center"${login.logo_alignment === 'center' ? ' selected' : ''}>${h('Center')}</option></select></label><label>${h('Card width (0 for default)')}<input type="number" min="0" max="640" data-theme-layout="card_width" value="${Number(login.card_width) || 0}"></label></section><section class="theme-appearance"><h3>${h('Colors and appearance')}</h3><label for="theme-font-family">${h('Font family')}<select id="theme-font-family" data-theme-font><option value=""${!theme.font_family ? ' selected' : ''}>${h('Default')}</option><option value="system"${theme.font_family === 'system' ? ' selected' : ''}>System UI</option><option value="geist"${theme.font_family === 'geist' ? ' selected' : ''}>Geist</option><option value="pretendard"${theme.font_family === 'pretendard' ? ' selected' : ''}>Pretendard</option><option value="inter"${theme.font_family === 'inter' ? ' selected' : ''}>Inter</option><option value="mono"${theme.font_family === 'mono' ? ' selected' : ''}>Monospace</option></select></label><div class="theme-colors">${[...colorFields, ...optionalColorFields].map(field => {
+      const defaultHex = hslToHex(optionalColorDefaults[mode]?.[field] || selected.action);
+      const hex = Array.isArray(selected[field]) && selected[field].length === 3 ? hslToHex(selected[field]) : '';
+      return `<div class="theme-color"><div class="theme-color-head"><label for="theme-color-hex-${field}">${h(colorLabels[field])}</label><input type="color" data-theme-color="${field}" value="${hex || defaultHex}" aria-label="${h(colorLabels[field] + ' color')}"></div><input id="theme-color-hex-${field}" type="text" data-theme-hex="${field}" value="${esc(hex)}" placeholder="${esc(defaultHex)}" spellcheck="false"></div>`;
+    }).join('')}<div class="theme-color"><div class="theme-color-head"><label for="theme-btn-text">${h('Button text CSS value')}</label><input id="theme-btn-text-picker" type="color" value="${/^#[0-9a-fA-F]{6}$/.test(selected.btn_text || '') ? esc(selected.btn_text) : (mode === 'dark' ? '#10231b' : '#faf9f5')}" aria-label="${h('Button text CSS value')}"></div><input id="theme-btn-text" data-theme-css="btn_text" value="${esc(selected.btn_text)}" placeholder="${mode === 'dark' ? '#10231b' : '#faf9f5'}" spellcheck="false"></div></div><label for="theme-border-radius">${h('Border radius CSS value')}<input id="theme-border-radius" data-theme-css="border_radius" value="${esc(theme.border_radius)}"></label></section>`;
     if (common) {
-      fields.insertAdjacentHTML('afterbegin', `<label>${h('Common brand name')}<input id="theme-brand-name" maxlength="120" value="${esc(theme.brand_name || '')}" placeholder="GoAuthy"></label>`);
+      fields.insertAdjacentHTML('afterbegin', `<label>${h('Brand name')}<input id="theme-brand-name" maxlength="120" value="${esc(theme.brand_name || '')}" placeholder="GoAuthy"></label>`);
       by('theme-brand-name').disabled = pending;
       by('theme-brand-name').oninput = () => { if (!pending) { theme.brand_name = by('theme-brand-name').value; updatePreview(); } };
     }
-    fields.querySelectorAll('[data-theme-copy-language]').forEach(input => { input.disabled = pending; input.onchange = () => { copyLanguage = input.value; renderFields(); updatePreview(); }; });
+    const langSelect = by('theme-copy-language');
+    if (langSelect) { langSelect.value = copyLanguage; langSelect.disabled = pending; }
     fields.querySelectorAll('[data-theme-copy]').forEach(input => { input.disabled = pending; input.oninput = () => { if (!pending) { copy[input.dataset.themeCopy] = input.value; updatePreview(); } }; });
     fields.querySelectorAll('[data-theme-font]').forEach(input => { input.disabled = pending; input.onchange = () => { if (!pending) { theme.font_family = input.value; updatePreview(); } }; });
     fields.querySelectorAll('[data-theme-layout]').forEach(input => { input.disabled = pending; input.oninput = () => { if (!pending) { login[input.dataset.themeLayout] = input.dataset.themeLayout === 'card_width' ? Number(input.value) || 0 : input.value; updatePreview(); } }; });
@@ -178,17 +187,60 @@ async function clientTheme(id, common = false) {
       if (pending) return;
       const field = input.dataset.themeColor;
       selected[field] = hexToHSL(input.value);
-      fields.querySelector(`[data-theme-hsl="${field}"]`).textContent = hslText(selected[field]);
+      const hexInput = fields.querySelector(`[data-theme-hex="${field}"]`);
+      if (hexInput) hexInput.value = hslToHex(selected[field]);
       updatePreview();
     }; });
-    fields.querySelectorAll('[data-theme-css]').forEach(input => { input.disabled = pending; input.oninput = () => {
-      if (pending) return;
-      if (input.dataset.themeCss === 'border_radius') theme.border_radius = input.value;
-      else selected.btn_text = input.value;
-      updatePreview();
-    }; });
+    const openPicker = picker => {
+      if (!picker || pending) return;
+      if (typeof picker.showPicker === 'function') { try { picker.showPicker(); return; } catch {} }
+      picker.click?.();
+    };
+    fields.querySelectorAll('[data-theme-hex]').forEach(input => {
+      input.disabled = pending;
+      input.onclick = () => openPicker(fields.querySelector(`[data-theme-color="${input.dataset.themeHex}"]`));
+      input.oninput = () => {
+        if (pending) return;
+        const field = input.dataset.themeHex, raw = input.value.trim();
+        if (/^#[0-9a-fA-F]{6}$/.test(raw)) {
+          selected[field] = hexToHSL(raw);
+          const picker = fields.querySelector(`[data-theme-color="${field}"]`);
+          if (picker) picker.value = raw.toLowerCase();
+          updatePreview();
+        } else if (raw === '' && optionalColorFields.includes(field)) {
+          delete selected[field];
+          const picker = fields.querySelector(`[data-theme-color="${field}"]`);
+          if (picker) picker.value = hslToHex(optionalColorDefaults[mode]?.[field] || selected.action);
+          updatePreview();
+        }
+      };
+    });
+    const btnPicker = by('theme-btn-text-picker');
+    if (btnPicker) {
+      btnPicker.disabled = pending;
+      btnPicker.oninput = () => {
+        if (pending) return;
+        selected.btn_text = btnPicker.value;
+        const btnInput = by('theme-btn-text');
+        if (btnInput) btnInput.value = btnPicker.value;
+        updatePreview();
+      };
+    }
+    fields.querySelectorAll('[data-theme-css]').forEach(input => {
+      input.disabled = pending;
+      if (input.dataset.themeCss === 'btn_text' && btnPicker) input.onclick = () => openPicker(btnPicker);
+      input.oninput = () => {
+        if (pending) return;
+        if (input.dataset.themeCss === 'border_radius') theme.border_radius = input.value;
+        else {
+          selected.btn_text = input.value;
+          if (btnPicker && /^#[0-9a-fA-F]{6}$/.test(input.value.trim())) btnPicker.value = input.value.trim().toLowerCase();
+        }
+        updatePreview();
+      };
+    });
   };
-  const sampleDocument = () => `<!doctype html><html lang="${copyLanguage}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/auth/v1/ui/app.css"><link rel="stylesheet" href="/auth/v1/ui/ely-controls.css"><link rel="stylesheet" href="/auth/v1/ui/ely-patterns.css"><link rel="stylesheet" href="/auth/v1/ui/brand.css"><link rel="stylesheet" href="/auth/v1/theme/global.css"></head><body class="auth-page"><header class="auth-topbar"><a class="auth-brand"><img id="theme-logo-image" class="client-login-logo" alt="${previewHTML(common ? 'Sign-in preview sample' : clientID)}" hidden><span id="theme-default-brand" class="auth-brand"><span class="brand-symbol" aria-hidden="true"></span><span id="theme-brand-label">GoAuthy</span></span></a></header><main class="auth-panel"><p class="auth-eyebrow" data-i18n="PREVIEW">${previewHTML('PREVIEW')}</p><h1 id="theme-sample-title">${previewHTML(common ? 'Sign in' : 'Sign in to {client}', {client: clientID})}</h1><p id="theme-sample-description" class="auth-intro">${previewHTML('Enter your account details to continue.')}</p><div id="theme-sample-fields" inert><label><span data-i18n="Email">${previewHTML('Email')}</span><input type="email" value="alex@example.test"></label><label><span data-i18n="Password">${previewHTML('Password')}</span><input type="password" value="sample-password"></label><button id="theme-sample-button" type="button">${previewHTML('Continue')}</button></div><p class="auth-error" data-i18n="Example error message">${previewHTML('Example error message')}</p></main></body></html>`;
+  const sampleDocument = () => `<!doctype html><html lang="${copyLanguage}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/auth/v1/ui/app.css"><link rel="stylesheet" href="/auth/v1/ui/ely-controls.css"><link rel="stylesheet" href="/auth/v1/ui/ely-patterns.css"><link rel="stylesheet" href="/auth/v1/ui/brand.css"><link rel="stylesheet" href="/auth/v1/theme/global.css"></head><body class="auth-page"><header class="auth-topbar"><a class="auth-brand"><img id="theme-logo-image" class="client-login-logo" alt="${previewHTML(common ? 'Sign-in preview sample' : clientID)}" hidden><span id="theme-default-brand" class="auth-brand"><span class="brand-symbol" aria-hidden="true"></span><span id="theme-brand-label">GoAuthy</span></span></a></header><main class="auth-panel"><p class="auth-eyebrow" data-i18n="PREVIEW">${previewHTML('PREVIEW')}</p><h1 id="theme-sample-title">${previewHTML(common ? 'Sign in' : 'Sign in to {client}', {client: clientID})}</h1><p id="theme-sample-description" class="auth-intro">${previewHTML('Enter your account details to continue.')}</p><div id="theme-sample-fields" inert><label><span data-i18n="Email">${previewHTML('Email')}</span><input data-slot="input" type="email" value="alex@example.test"></label><label><span data-i18n="Password">${previewHTML('Password')}</span><input data-slot="input" type="password" value="sample-password"></label><button id="theme-sample-button" data-slot="button" data-variant="primary" data-size="default" type="button">${previewHTML('Continue')}</button></div><p class="auth-error" role="alert"><span class="auth-error-icon" aria-hidden="true">!</span><span class="auth-error-title" data-i18n="Example error message">${previewHTML('Example error message')}</span></p><p class="auth-sample-status auth-sample-approved"><span class="auth-sample-icon" aria-hidden="true">✓</span><span data-i18n="Example approved message">${previewHTML('Example approved message')}</span></p><p class="auth-sample-status auth-sample-warning"><span class="auth-sample-icon" aria-hidden="true">!</span><span data-i18n="Example warning message">${previewHTML('Example warning message')}</span></p></main></body></html>`;
   const updatePreview = () => {
     if (!theme) return;
     const unverified = [theme.light, theme.dark].some(variant => !cssRGB(variant.btn_text, variant))
@@ -267,15 +319,26 @@ async function clientTheme(id, common = false) {
     by('theme-reset-confirm').disabled = value;
     by('theme-reset-cancel').disabled = value;
     by('theme-fields').querySelectorAll('input, select, textarea').forEach(input => { input.disabled = value; });
-    document.querySelectorAll('[data-theme-mode]').forEach(button => { button.disabled = value; });
+    if (by('theme-mode-toggle')) by('theme-mode-toggle').disabled = value;
+    if (by('theme-copy-language')) by('theme-copy-language').disabled = value;
   };
-  document.querySelectorAll('[data-theme-mode]').forEach(button => button.onclick = () => {
-    if (pending || !theme || button.dataset.themeMode === mode) return;
-    mode = button.dataset.themeMode;
-    document.querySelectorAll('[data-theme-mode]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+  const modeToggle = by('theme-mode-toggle');
+  if (modeToggle) modeToggle.onclick = () => {
+    if (pending || !theme) return;
+    mode = mode === 'light' ? 'dark' : 'light';
+    modeToggle.dataset.previewMode = mode;
+    modeToggle.setAttribute('aria-label', t('Preview mode') + ': ' + t(mode === 'dark' ? 'Dark' : 'Light'));
     renderFields();
     updatePreview();
-  });
+    emailTemplatesCtrl?.setMode(mode);
+  };
+  const copyLangSelect = by('theme-copy-language');
+  if (copyLangSelect) copyLangSelect.onchange = () => {
+    copyLanguage = copyLangSelect.value;
+    renderFields();
+    updatePreview();
+    emailTemplatesCtrl?.setLanguage(copyLanguage);
+  };
   by('theme-save').onclick = async () => {
     if (pending || !theme) return;
     const issue = contrastIssue(theme.light) || contrastIssue(theme.dark);
@@ -286,7 +349,7 @@ async function clientTheme(id, common = false) {
     try {
       const payload = {...theme}; if (!Object.keys(payload.login.copy.en).length && !Object.keys(payload.login.copy.ko).length && !payload.login.logo_alignment && !payload.login.card_width) delete payload.login;
       const headers = createOnly || !common && inherited ? {'If-None-Match': '*'} : common ? {'If-Match': commonEtag} : clientEtag ? {'If-Match': clientEtag} : {};
-      if (common && !commonEtag) throw new Error(t('Reload the common theme before saving.'));
+      if (common && !commonEtag) throw new Error(t('Reload the theme before saving.'));
       await api(endpoint, {method: 'PUT', responseType: 'empty', headers, body: JSON.stringify({...payload, client_id: clientID})});
       await loadTheme();
       savedColors = colorsOf(theme);
@@ -314,7 +377,7 @@ async function clientTheme(id, common = false) {
     status.className = 'theme-status';
     status.textContent = t('Resetting theme…');
     try {
-      if (common && !commonEtag) throw new Error(t('Reload the common theme before resetting.'));
+      if (common && !commonEtag) throw new Error(t('Reload the theme before resetting.'));
       await api(endpoint, {method: 'DELETE', ...(common ? {headers: {'If-Match': commonEtag}} : {})});
       await loadTheme();
       by('theme-reset-review').hidden = true;
@@ -348,4 +411,7 @@ async function clientTheme(id, common = false) {
   try { await loadTheme(); }
   catch (error) { status.className = 'theme-status error'; status.textContent = error.message; }
   finally { busy(false); }
+  if (common && typeof mountEmailTemplates === 'function') {
+    emailTemplatesCtrl = await mountEmailTemplates(by('theme-email-templates'), {embedded: true, language: copyLanguage, mode});
+  }
 }

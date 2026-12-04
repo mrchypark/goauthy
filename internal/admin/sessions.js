@@ -15,7 +15,7 @@ async function sessions() {
     '<div id="session-table"></div><div id="session-paging"></div>' +
     '<div class="panel"><h2>' + h('Global logout') + '</h2><p class="warning">' + h('Revoke every browser session and OAuth token. This also ends your current administrator session.') + '</p>' +
     '<form id="global-logout"><label><input id="global-ack" type="checkbox"> ' + h('I understand this administrator session will be lost.') + '</label>' +
-    '<button id="global-logout-submit" type="submit" class="button secondary">' + h('Revoke all sessions') + '</button><span id="global-result" role="status"></span></form></div>');
+    '<button id="global-logout-submit" type="submit" data-slot="button" data-variant="secondary">' + h('Revoke all sessions') + '</button><span id="global-result" role="status"></span></form></div>');
   document.getElementById('session-state').value = state;
 
   const status = document.getElementById('session-status');
@@ -30,7 +30,7 @@ async function sessions() {
       const rows = Array.isArray(j) ? j : (j.sessions || []), headers = j._headers;
       status.textContent = t('{count} sessions in {state}', {count: rows.length, state});
       table.innerHTML = rows.length ? '<table><thead><tr><th>' + h('Subject') + '</th><th>' + h('State') + '</th><th>' + h('Last seen') + '</th><th>' + h('Expires') + '</th><th>' + h('Remote IP') + '</th><th>' + h('Actions') + '</th></tr></thead><tbody>' + rows.map(x =>
-        `<tr><td>${esc(x.user_id || t('(anonymous)'))}</td><td>${esc(x.state)}</td><td>${esc(formatTime(x.last_seen))}</td><td>${esc(formatTime(x.exp))}</td><td>${esc(x.remote_ip || '—')}</td><td><button data-revoke-session="${esc(x.id)}">${h('Revoke')}</button>${x.user_id ? ` <button data-force-subject="${esc(x.user_id)}" class="button secondary">${h('Force logout subject')}</button>` : ''}</td></tr>`).join('') + '</tbody></table>' : `<p class="state">${h('No sessions match this state.')}</p>`;
+        `<tr><td>${esc(x.user_id || t('(anonymous)'))}</td><td>${esc(x.state)}</td><td>${esc(formatTime(x.last_seen))}</td><td>${esc(formatTime(x.exp))}</td><td>${esc(x.remote_ip || '—')}</td><td><div class="table-actions"><button data-revoke-session="${esc(x.id)}" data-slot="button" data-variant="secondary" data-size="sm">${h('Revoke')}</button>${x.user_id ? `<button data-force-subject="${esc(x.user_id)}" data-slot="button" data-variant="secondary" data-size="sm">${h('Force logout subject')}</button>` : ''}</div></td></tr>`).join('') + '</tbody></table>' : `<p class="state">${h('No sessions match this state.')}</p>`;
       const pages = Number(headers?.get?.('X-Page-Count') || 0), next = headers?.get?.('X-Continuation-Token');
       if (pages && next) {
         const nextQuery = new URLSearchParams(query); nextQuery.set('continuation_token', next);

@@ -7,20 +7,20 @@ Object.assign(globalThis.GoAuthyI18n.messages, {
   'Accounts are shared with service users. Administrator access depends on roles; service app access is not blocked by this page.':'계정은 서비스 사용자와 공유됩니다. 관리자 접근 권한은 역할에 따라 결정되며, 이 화면은 서비스 앱 로그인을 차단하지 않습니다.',
   'Accounts are shared with operators. Administrator access depends on roles; service app access is not blocked by this page.':'계정은 운영자와 공유됩니다. 관리자 접근 권한은 역할에 따라 결정되며, 이 화면은 서비스 앱 로그인을 차단하지 않습니다.',
   'Send an activation email. Assign an administrator role explicitly to grant administrator access.':'활성화 이메일을 보냅니다. 관리자 접근을 허용하려면 관리자 역할을 명시적으로 부여하세요.',
-  'Common brand':'공통 브랜드',
+  'Brand':'브랜드',
   'Button text contrast cannot be verified for this CSS color. Check it in the preview.':'이 CSS 색상은 버튼 글자 대비를 확인할 수 없습니다. 미리보기에서 확인하세요.',
   'Error text needs at least 4.5:1 contrast with the backgrounds.':'오류 글자색은 배경과 4.5:1 이상의 대비가 필요합니다.',
-  'Common brand name':'공통 브랜드 이름',
+  'Brand name':'브랜드 이름',
   'Back to dashboard':'대시보드로 돌아가기',
-  'Common logo':'공통 로고',
-  'Current common logo':'현재 공통 로고',
-  'Remove this common logo?':'공통 로고를 삭제하시겠습니까?',
+  'Logo':'로고',
+  'Current logo':'현재 로고',
+  'Remove this logo?':'로고를 삭제하시겠습니까?',
   'Brand the central account and administration pages. Apps inherit these settings unless they have an override.':'중앙 계정과 관리자 화면의 브랜드를 설정합니다. 앱별 설정이 없으면 이 설정을 상속합니다.',
-  'Reset common theme to defaults':'공통 테마를 기본값으로 복원',
-  'Reset the common name, colors, and login text to defaults? The logo is managed separately.':'공통 이름, 색상 및 로그인 문구를 기본값으로 복원하시겠습니까? 로고는 별도로 관리합니다.',
-  'Remove common logo':'공통 로고 삭제',
+  'Reset theme to defaults':'테마를 기본값으로 복원',
+  'Reset the brand name, colors, and login text to defaults? The logo is managed separately.':'브랜드 이름, 색상 및 로그인 문구를 기본값으로 복원하시겠습니까? 로고는 별도로 관리합니다.',
+  'Remove logo':'로고 삭제',
   'These settings apply to the central ID and apps without a theme override.':'중앙 계정과 앱별 테마가 없는 앱에 적용되는 설정입니다.',
-  'Common theme reset to defaults.':'공통 테마를 기본값으로 복원했습니다.',
+  'Theme reset to defaults.':'테마를 기본값으로 복원했습니다.',
   'Default value must be valid JSON.':'기본값은 올바른 JSON 형식이어야 합니다.',
   'Requested page size; the server applies its paging threshold and returns smaller result sets in full.':'요청할 행 수입니다. 서버의 페이지 기준보다 결과가 적으면 모두 표시합니다.',
   'API key connector configuration (JSON)':'API 키 커넥터 설정 (JSON)',
@@ -38,13 +38,15 @@ Object.assign(globalThis.GoAuthyI18n.messages, {
   ,'{count} {kind}':'{kind} {count}개','{accessCount} access, {idCount} ID':'접근 클레임 {accessCount}개, ID 클레임 {idCount}개','collections':'컬렉션','attribute':'속성','attributes':'속성','scope':'범위','scopes':'범위','{count} sessions in {state}':'{state} 세션 {count}개'
 
   ,'Login appearance':'로그인 화면','Customize':'꾸미기'
-  ,"Client login theme":"클라이언트 로그인 화면","Customize the sign-in logo, text, layout, and appearance for this OAuth client.":"이 클라이언트의 로그인 로고, 문구, 레이아웃 및 표시를 설정합니다.","Back to client":"클라이언트로 돌아가기","Preview mode":"미리보기 모드","Light":"라이트","Dark":"다크","Save theme":"테마 저장","Reload saved":"저장된 설정 불러오기","Reset to inherited theme":"공통 테마 상속으로 복원","Sign-in preview sample":"로그인 화면 예시","Preview":"미리보기","Sample only. It does not submit credentials or represent the full sign-in flow.":"디자인 확인용 예시입니다. 로그인하거나 자격 증명을 전송하지 않습니다.","Client theme preview":"클라이언트 테마 미리보기","Theme data is incomplete.":"테마 데이터를 완전히 불러오지 못했습니다.","This client inherits the global theme. Saving creates a client-specific override.":"공통 테마를 상속하고 있습니다. 저장하면 이 클라이언트 전용 테마가 적용됩니다.","This client has a saved theme override.":"이 클라이언트 전용 테마를 사용하고 있습니다.","Text":"본문","Strong text":"제목","Background":"배경","Raised background":"보조 배경","Action":"주요 버튼","Accent":"강조","Error":"오류","Button text CSS value":"버튼 글자색 (CSS)","Border radius CSS value":"모서리 둥글기 (CSS)","PREVIEW":"미리보기","Sign in to {client}":"{client} 로그인","Enter your account details to continue.":"계정 정보를 입력하여 계속하세요.","Email":"이메일","Password":"비밀번호","Continue":"계속","Example error message":"오류 메시지가 이 색상으로 표시됩니다.","Theme saved.":"테마를 저장했습니다.","Loading saved theme…":"저장된 테마를 불러오는 중…","Saved theme reloaded.":"저장된 테마를 불러왔습니다.","Remove this client theme and inherit the global theme?":"클라이언트 전용 테마를 제거하고 공통 테마를 상속하시겠습니까?","Resetting theme…":"공통 테마로 복원하는 중…","Client theme removed. The preview shows the current global theme; saving creates a client override.":"공통 테마를 상속하도록 복원했습니다. 다시 저장하면 클라이언트 전용 테마가 적용됩니다.","Text color":"본문 색상","Strong text color":"제목 색상","Background color":"배경 색상","Raised background color":"보조 배경 색상","Action color":"주요 버튼 색상","Accent color":"강조 색상","Error color":"오류 색상"
+  ,"Client login theme":"클라이언트 로그인 화면","Customize the sign-in logo, text, layout, and appearance for this OAuth client.":"이 클라이언트의 로그인 로고, 문구, 레이아웃 및 표시를 설정합니다.","Back to client":"클라이언트로 돌아가기","Preview mode":"미리보기 모드","Light":"라이트","Dark":"다크","Save theme":"테마 저장","Reload saved":"저장된 설정 불러오기","Reset to inherited theme":"공통 테마 상속으로 복원","Sign-in preview sample":"로그인 화면 예시","Preview":"미리보기","Sample only. It does not submit credentials or represent the full sign-in flow.":"디자인 확인용 예시입니다. 로그인하거나 자격 증명을 전송하지 않습니다.","Client theme preview":"클라이언트 테마 미리보기","Theme data is incomplete.":"테마 데이터를 완전히 불러오지 못했습니다.","This client inherits the global theme. Saving creates a client-specific override.":"공통 테마를 상속하고 있습니다. 저장하면 이 클라이언트 전용 테마가 적용됩니다.","This client has a saved theme override.":"이 클라이언트 전용 테마를 사용하고 있습니다.","Body text":"본문 글자","Strong text":"제목 글자","Background":"배경","Raised background":"보조 배경","Action":"주요 버튼","Accent":"강조","Error":"오류","Button text CSS value":"버튼 글자색","Border radius CSS value":"모서리 둥글기","PREVIEW":"미리보기","Sign in to {client}":"{client} 로그인","Enter your account details to continue.":"계정 정보를 입력하여 계속하세요.","Email":"이메일","Password":"비밀번호","Continue":"계속","Example error message":"오류 메시지가 이 색상으로 표시됩니다.","Example approved message":"승인됨 메시지가 이 색상으로 표시됩니다.","Example warning message":"경고 메시지가 이 색상으로 표시됩니다.","Theme saved.":"테마를 저장했습니다.","Loading saved theme…":"저장된 테마를 불러오는 중…","Saved theme reloaded.":"저장된 테마를 불러왔습니다.","Remove this client theme and inherit the global theme?":"클라이언트 전용 테마를 제거하고 공통 테마를 상속하시겠습니까?","Resetting theme…":"공통 테마로 복원하는 중…","Client theme removed. The preview shows the current global theme; saving creates a client override.":"공통 테마를 상속하도록 복원했습니다. 다시 저장하면 클라이언트 전용 테마가 적용됩니다.","Body text color":"본문 글자 색상","Strong text color":"제목 글자 색상","Background color":"배경 색상","Raised background color":"보조 배경 색상","Action color":"주요 버튼 색상","Accent color":"강조 색상","Error color":"오류 색상"
   ,'The preview omits invalid CSS values; your input is kept for server validation.':'잘못된 CSS 값은 미리보기에 적용하지 않습니다. 입력값은 서버 검증을 위해 유지됩니다.'
   ,'Confirm reset':'복원 확인'
+  ,'Colors and appearance':'색상 및 표시 설정','Font family':'글꼴','Approved':'승인됨','Warning':'경고'
+  ,'password_reset':'비밀번호 재설정 (password_reset)','password_new':'새 비밀번호 안내 (password_new)','registered_already':'이미 가입된 이메일 안내 (registered_already)','email_change_confirm':'이메일 변경 확인 (email_change_confirm)'
   ,'Login text':'로그인 문구','Copy language':'문구 언어','Title':'제목','Description':'설명','Button text':'버튼 문구','Login layout':'로그인 레이아웃','Logo alignment':'로고 정렬','Card width (0 for default)':'카드 너비 (기본값은 0)','Default':'기본값','Start':'왼쪽','Center':'가운데','Colors and advanced appearance':'색상 및 고급 표시 설정','Client logo':'클라이언트 로고','Logo changes save immediately and are separate from theme settings.':'로고 변경은 즉시 저장되며 테마 설정과 별도로 적용됩니다.','Current client logo':'현재 클라이언트 로고','Upload logo (PNG, JPEG, or SVG; up to 10 MiB)':'로고 업로드 (PNG, JPEG, SVG, 최대 10MiB)','Remove client logo':'클라이언트 로고 삭제','Logo file must be 10 MiB or smaller.':'로고 파일은 10MiB 이하여야 합니다.','Saving logo…':'로고 저장 중…','Logo saved.':'로고를 저장했습니다.','Remove this client logo?':'이 클라이언트 로고를 삭제하시겠습니까?','Removing logo…':'로고 삭제 중…','Logo removed.':'로고를 삭제했습니다.'
   ,'Confirm removal':'삭제 확인'
   ,'Resolve legacy branding before editing this client.':'이 클라이언트를 편집하기 전에 기존 브랜딩 설정을 먼저 정리하세요.'
-  ,'Reload the common theme before saving.':'저장하기 전에 공통 테마를 다시 불러오세요.'
-  ,'Reload the common theme before resetting.':'복원하기 전에 공통 테마를 다시 불러오세요.'
+  ,'Reload the theme before saving.':'저장하기 전에 테마를 다시 불러오세요.'
+  ,'Reload the theme before resetting.':'복원하기 전에 테마를 다시 불러오세요.'
   ,'Sign in again':'다시 로그인'
 });

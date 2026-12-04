@@ -10,6 +10,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/eventlog"
@@ -75,9 +76,13 @@ func (s matrixSender) Send(ctx context.Context, e eventlog.Event) error {
 	body, _ := json.Marshal(map[string]any{"msgtype": "m.text", "body": eventText(e)})
 	return postJSON(ctx, s.Client, http.MethodPut, u.String(), s.Token, body)
 }
+var defaultPostClient = sync.OnceValue(func() *http.Client {
+	return HTTPClient(10 * time.Second)
+})
+
 func postJSON(ctx context.Context, client *http.Client, method, raw, token string, body []byte) error {
 	if client == nil {
-		client = HTTPClient(10 * time.Second)
+		client = defaultPostClient()
 	}
 	// Preserve injected transports/certificates but never forward credentials
 	// through redirects, even if the supplied client uses the stdlib default.
