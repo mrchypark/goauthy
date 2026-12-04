@@ -104,7 +104,7 @@ GoAuthy extends Rauthy parity with user-owned external SaaS connections and dele
 
 ### OAuth 2.0 / OIDC, DPoP, CIMD & Federation
 - **Grants & tokens**: Supports Authorization Code + PKCE, Refresh Token (with rotation), Client Credentials, Device Authorization Grant (RFC 8628, Preview), Password Grant, Token Exchange (Preview), DPoP (RFC 9449: Qualified for auth-code, refresh, UserInfo, client-credentials, and Device Grant), ForwardAuth, and UserInfo.
-- **Dynamic Client Registration & CIMD**: Supports RFC 7591/7592 DCR (global bearer, software statements, anonymous rate-limited mode) and Client ID Metadata Documents (`internal/cimd`) with HTTPS enforcement, SSRF private-IP blocking, and cross-origin redirect rejection (same-origin HTTPS redirects permitted).
+- **Dynamic Client Registration & CIMD**: Supports RFC 7591/7592 DCR (global bearer, software statements, anonymous rate-limited mode) and Client ID Metadata Documents (`internal/cimd`) with HTTPS enforcement, SSRF private-IP blocking, and redirect rejection (`http.ErrUseLastResponse`).
 - **Upstream providers & WebID**: Supports upstream OIDC/OAuth/GitHub login (`internal/upstreamprovider`), FedCM opt-in endpoints (`internal/fedcm`), and bounded `text/turtle` WebID profiles (`internal/webid`).
 - **API keys**: Scoped `API-Key name$secret` authentication with constant-time SHA-256 verification and bootstrap loading ([docs/api-key-bootstrap-implementation.md](docs/api-key-bootstrap-implementation.md)). API keys managing API keys are prohibited by Rauthy parity.
 

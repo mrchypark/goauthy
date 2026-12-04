@@ -49,16 +49,37 @@
     pending = Math.max(0, pending + (busy ? 1 : -1));
     document.querySelectorAll('[data-language-select]').forEach(select => { select.disabled = pending > 0; });
   }
-  function syncBodyThemeClass() {
-    const mode = document.documentElement?.dataset?.theme;
-    if (!document.body || (mode !== 'light' && mode !== 'dark')) return;
-    document.body.classList.toggle('theme-light', mode === 'light');
-    document.body.classList.toggle('theme-dark', mode === 'dark');
+  const themeOrder = ['system', 'light', 'dark'];
+  const themeLabels = {system: 'System', light: 'Light', dark: 'Dark'};
+  function currentThemePref() {
+    const pref = globalThis.ElyTheme?.current?.().preference || document.documentElement?.dataset?.themePref || 'system';
+    return themeOrder.includes(pref) ? pref : 'system';
   }
-  document.addEventListener('ely:theme-change', syncBodyThemeClass);
+  function syncThemeState(event) {
+    const mode = document.documentElement?.dataset?.theme;
+    if (document.body && (mode === 'light' || mode === 'dark')) {
+      document.body.classList.toggle('theme-light', mode === 'light');
+      document.body.classList.toggle('theme-dark', mode === 'dark');
+    }
+    const pref = event?.detail?.preference && themeOrder.includes(event.detail.preference) ? event.detail.preference : currentThemePref();
+    if (document.documentElement?.dataset) document.documentElement.dataset.themePref = pref;
+    const label = `${t('Theme')}: ${t(themeLabels[pref])}`;
+    document.querySelectorAll('[data-theme-cycle]').forEach(btn => {
+      btn.setAttribute('aria-label', label);
+      btn.setAttribute('title', label);
+      btn.dataset.themeMode = pref;
+    });
+  }
+  document.addEventListener('ely:theme-change', syncThemeState);
+  document.addEventListener('click', event => {
+    const btn = event.target?.closest?.('[data-theme-cycle]');
+    if (!btn) return;
+    const next = themeOrder[(themeOrder.indexOf(currentThemePref()) + 1) % themeOrder.length];
+    globalThis.ElyTheme?.apply?.(null, next);
+  });
   globalThis.GoAuthyI18n = {language, messages, t, translate, setBusy};
   document.addEventListener('DOMContentLoaded', () => {
-    syncBodyThemeClass();
+    syncThemeState();
     document.querySelectorAll('[data-theme-select]').forEach(select => { select.setAttribute('aria-label', t('Theme')); });
     translate();
     const loginForm = document.getElementById('login-form');
@@ -118,15 +139,15 @@
         const inPlace = document.body.dataset.localeMode === 'in-place';
         if (dirty && !inPlace) {
           const dialog = document.createElement('dialog');
-          dialog.className = 'locale-confirm';
+          dialog.className = 'locale-confirm ui-card';
           const message = document.createElement('p');
           message.id = 'locale-confirm-message';
           message.textContent = t('You have unsaved changes. Change language and discard them?');
           dialog.setAttribute('aria-labelledby', message.id);
           const cancel = document.createElement('button');
-          cancel.type = 'button'; cancel.textContent = t('Keep editing');
+          cancel.type = 'button'; cancel.dataset.slot = 'button'; cancel.dataset.variant = 'secondary'; cancel.dataset.size = 'sm'; cancel.textContent = t('Keep editing');
           const proceed = document.createElement('button');
-          proceed.type = 'button'; proceed.textContent = t('Change language');
+          proceed.type = 'button'; proceed.dataset.slot = 'button'; proceed.dataset.variant = 'primary'; proceed.dataset.size = 'sm'; proceed.textContent = t('Change language');
           cancel.addEventListener('click', () => dialog.close());
           proceed.addEventListener('click', () => { dirty = false; dialog.close(); select.value = next; select.dispatchEvent(new Event('change')); });
           dialog.addEventListener('close', () => { select.value = language; dialog.remove(); });

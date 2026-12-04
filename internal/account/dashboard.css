@@ -1,7 +1,7 @@
 /* Layout and Ely-token styling for controls created by the existing account JS. */
 body { margin: 0; padding: 28px 24px; color: var(--color-ink); background: var(--color-paper); font-family: var(--brand-font, 'Geist', 'Pretendard', sans-serif); font-size: 14px; }
 main { max-width: 800px; margin: 0 auto; min-width: 0; }
-main a:not(.button):not([data-slot=button]):not(.brand-lockup) { color: var(--color-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+main a:not([data-slot=button]):not(.brand-lockup) { color: var(--color-ink); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .page-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; padding-bottom: 12px; border-bottom: 1px solid var(--color-line); }
 h1 { margin: 0; font-size: clamp(26px, 3vw, 32px); line-height: 1.2; }
 h2 { margin: 0 0 8px; font-size: 18px; }
@@ -10,17 +10,8 @@ section { scroll-margin-top: 24px; }
 label { display: block; margin: 10px 0 4px; font-size: 13px; font-weight: 600; }
 form { max-width: 34rem; }
 input, select, textarea { max-width: 30rem; }
-button, .button { margin-top: 8px; }
-/* Native dynamic fields use the same tokens as Ely's input/select components. */
-input:not([data-slot]), select:not([data-slot]), textarea:not([data-slot]) { display: block; width: 100%; min-width: 0; min-height: 3rem; padding: .625rem 1rem; border: 1px solid var(--border); border-radius: .4rem; background: var(--surface); color: var(--color-ink); font: inherit; }
-input[type=checkbox] { width: auto; min-height: 1.5rem; }
-button:not([data-slot]), .button:not([data-slot]) { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; max-width: 100%; min-height: 2.25rem; padding: .25rem 1rem; border: 1px solid var(--color-accent); border-radius: 999px; background: var(--color-accent); color: var(--on-accent); font: 500 .85rem/1.625 var(--brand-font, 'Geist', 'Pretendard', sans-serif); text-decoration: none; cursor: pointer; }
-.secondary:not([data-slot]) { background: transparent; color: var(--color-ink); border-color: var(--border); }
+button, [data-slot=button] { margin-top: 8px; }
 button:disabled { opacity: .5; cursor: not-allowed; }
-@media (hover: hover) {
-  button:not([data-slot]):not(:disabled):hover { background: var(--accent-hover); text-decoration: underline; }
-  button.secondary:not([data-slot]):not(:disabled):hover { background: var(--accent-tint); }
-}
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 4px; }
 .hint, .status, .connection-key-settings { color: var(--color-muted); font-size: .9rem; line-height: 1.5; }
 .hint, .status { margin: 6px 0; }
@@ -43,12 +34,12 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .account-nav a { display: inline-flex; align-items: center; min-height: 32px; }
 .account-nav a:hover { text-decoration: underline; text-underline-offset: 6px; }
 .account-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.account-tools .button { margin-top: 0; }
+.account-tools [data-slot=button] { margin-top: 0; }
 .account-topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .account-topbar .brand-lockup { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .account-topbar-controls { display: flex; align-items: center; gap: 8px; flex: none; }
 .account-topbar [data-language-select], .account-topbar [data-theme-select] { flex: none; width: auto; }
-.common-brand-logo { width: auto; max-width: 120px; height: 36px; object-fit: contain; }
+.common-brand-logo, .account-topbar .client-login-logo { width: auto; max-width: 120px; height: 36px; object-fit: contain; }
 #self-delete-section { margin-top: 16px; }
 dd { overflow-wrap: anywhere; }
 @media (max-width: 540px) {
@@ -61,7 +52,7 @@ dd { overflow-wrap: anywhere; }
   .connection-row > span { flex-basis: 100%; }
 }
 @media (pointer: coarse) {
-  :is(button:not([data-slot]), .button:not([data-slot]), input:not([type=checkbox]):not([type=radio]), select, [data-slot=button][data-size=sm]:not(.native-preview *), .account-nav a, .account-topbar a, .account-tools a) { min-height: 44px; }
+  :is(button:not([data-slot]), input:not([type=checkbox]):not([type=radio]), select, [data-slot=button][data-size=sm]:not(.native-preview *), .account-nav a, .account-topbar a, .account-tools a) { min-height: 44px; }
   label:has(> input[type=checkbox]) { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }

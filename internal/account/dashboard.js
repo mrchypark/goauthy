@@ -15,7 +15,7 @@
     const heading = document.createElement('strong'); heading.textContent = t(title);
     const detail = document.createElement('span'); detail.className = 'status-detail'; detail.textContent = message;
     if (message === t('Your session has expired. Sign in again.')) {
-      const action = document.createElement('a'); action.className = 'button secondary'; action.href = endpoint('/account/login'); action.textContent = t('Sign in again');
+      const action = document.createElement('a'); action.dataset.slot = 'button'; action.dataset.variant = 'secondary'; action.href = endpoint('/account/login'); action.textContent = t('Sign in again');
       el.replaceChildren(icon, heading, detail, action);
       return;
     }
@@ -206,6 +206,79 @@
     });
   }
 
+  (() => {
+    const root = document.getElementById('account-content');
+    const prototypes = document.getElementById('elysdui-prototypes')?.content;
+    if (!root || !prototypes || typeof MutationObserver === 'undefined') return;
+    const selectors = {
+      button: 'button, a[data-slot="button"]',
+      input: 'input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=file]):not([type=color]):not([type=range]):not([type=submit]):not([type=button]):not([type=reset])',
+      checkbox: 'input[type=checkbox]',
+      textarea: 'textarea',
+      select: 'select',
+      table: 'table',
+      row: '.passkey-row, .connection-row, .device-row',
+      alert: '.status.error, .hint.error'
+    };
+    const samples = Object.fromEntries(Object.keys(selectors).map(name => [name, name === 'row' || name === 'alert' ? null : prototypes.querySelector(name === 'checkbox' ? 'input[type=checkbox]' : name)]));
+    function apply(node) {
+      if (!node || node.nodeType !== 1) return;
+      for (const [name, selector] of Object.entries(selectors)) {
+        const sample = samples[name];
+        if (!sample && name !== 'row' && name !== 'alert') continue;
+        const elements = [...(node.matches(selector) ? [node] : []), ...node.querySelectorAll(selector)];
+        for (const element of elements) {
+          if (name === 'alert') {
+            if (!element.classList.contains('ui-alert')) element.classList.add('ui-alert');
+            if (element.dataset.tone !== 'error') element.dataset.tone = 'error';
+            continue;
+          }
+          if (element.dataset.elysdui === 'true') continue;
+          element.dataset.elysdui = 'true';
+          if (name === 'row') {
+            element.classList.add('ui-card');
+            continue;
+          }
+          if (name === 'button') {
+            const variant = element.dataset.variant || ((element.classList.contains('danger') || element.classList.contains('destructive'))
+              ? 'destructive'
+              : (element.classList.contains('secondary') ? 'secondary' : 'primary'));
+            const variantSample = prototypes.querySelector(`button[data-variant="${variant}"]`) || sample;
+            for (const className of variantSample.classList) element.classList.add(className);
+            element.dataset.slot = name;
+            element.dataset.variant = variant;
+            if (!element.dataset.size) element.dataset.size = 'default';
+            continue;
+          }
+          for (const className of sample.classList) element.classList.add(className);
+          if (name === 'table') {
+            element.classList.add('ui-table');
+            if (element.parentElement) {
+              element.parentElement.classList.add('ui-table-wrap');
+              element.parentElement.tabIndex = 0;
+            }
+            continue;
+          }
+          element.dataset.slot = name;
+        }
+      }
+    }
+    apply(root);
+    new MutationObserver(records => {
+      for (const record of records) {
+        if (record.type === 'attributes') {
+          const el = record.target;
+          if (el.nodeType === 1 && !el.matches('.status.error, .hint.error') && el.classList.contains('ui-alert')) {
+            el.classList.remove('ui-alert');
+            delete el.dataset.tone;
+          }
+          apply(el);
+          continue;
+        }
+        for (const node of record.addedNodes) apply(node);
+      }
+    }).observe(root, {childList: true, subtree: true, attributes: true, attributeFilter: ['class']});
+  })();
   $('#username-form').addEventListener('submit', submitUsername); $('#password-form').addEventListener('submit', submitPassword); $('#attributes-form').addEventListener('submit', submitAttributes); $('#passkey-form').addEventListener('submit', addPasskey); $('#passwordless-convert').addEventListener('click', convertPasswordless); $('#password-restore-form').addEventListener('submit', restorePassword); $('#self-delete-button').addEventListener('click', deleteAccount); $('#self-delete-confirm').addEventListener('input', () => { $('#self-delete-button').disabled = state.mutationUnknown || !state.selfDeleteAllowed || state.actionBusy || !state.account || $('#self-delete-confirm').value !== state.account.email; });
   globalThis.accountDashboard = { displayProfile, renderAttributes, renderPasskeys, submitUsername, submitPassword, submitAttributes, addPasskey, deletePasskey, loadPasskeys, convertPasswordless, restorePassword, checkSelfDelete, deleteAccount, load, syncNavigation, state, connectionDeps: { request, jsonRequest, endpoint, status } };
   globalThis.accountDashboard.ready = load();

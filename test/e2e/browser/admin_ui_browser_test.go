@@ -54,7 +54,7 @@ func TestAdminUIBrowserAcrossPods(t *testing.T) {
 	groupName := roleName + "-group"
 	for _, tc := range []struct{ kind, name string }{{"roles", roleName}, {"groups", groupName}} {
 		base := primary + "/auth/v1/admin/" + tc.kind
-		if err := chromedp.Run(browserCtx, chromedp.Navigate(base), chromedp.WaitVisible("a.button"), chromedp.Click("a.button", chromedp.ByQuery), chromedp.WaitVisible("#entity"), chromedp.SendKeys("#name", tc.name), chromedp.Click("#entity button", chromedp.ByQuery), adminUIListReady()); err != nil {
+		if err := chromedp.Run(browserCtx, chromedp.Navigate(base), chromedp.WaitVisible(`a[data-slot="button"]`), chromedp.Click(`a[data-slot="button"]`, chromedp.ByQuery), chromedp.WaitVisible("#entity"), chromedp.SendKeys("#name", tc.name), chromedp.Click("#entity button", chromedp.ByQuery), adminUIListReady()); err != nil {
 			t.Fatalf("%s create UI: %v", tc.kind, err)
 		}
 		entity := rbacAssertListed(t, client, primary, tc.kind, rbacEntity{Name: tc.name})
@@ -78,7 +78,7 @@ func TestAdminUIBrowserAcrossPods(t *testing.T) {
 		rbacAssertAbsent(t, client, primary, tc.kind, updated)
 	}
 	userEmail := "ui-browser-user-" + strings.ToLower(strings.ReplaceAll(username, "@", "-")) + "@goauthy.e2e"
-	if err := chromedp.Run(browserCtx, chromedp.Navigate(primary+"/auth/v1/admin/users"), chromedp.WaitVisible("a.button"), chromedp.Click("a.button", chromedp.ByQuery), chromedp.WaitVisible("#user"), chromedp.SendKeys("#email", userEmail), chromedp.SendKeys("#given", "Initial"), chromedp.SetValue("#language", "fr"), chromedp.SendKeys("#preferred", "ui-created-member"), chromedp.SendKeys("#timezone", "Asia/Seoul"), chromedp.SendKeys("#expiry", "4102444800"), chromedp.Click("#user button", chromedp.ByQuery), adminUIListReady()); err != nil {
+	if err := chromedp.Run(browserCtx, chromedp.Navigate(primary+"/auth/v1/admin/users"), chromedp.WaitVisible(`a[data-slot="button"]`), chromedp.Click(`a[data-slot="button"]`, chromedp.ByQuery), chromedp.WaitVisible("#user"), chromedp.SendKeys("#email", userEmail), chromedp.SendKeys("#given", "Initial"), chromedp.SetValue("#language", "fr"), chromedp.SendKeys("#preferred", "ui-created-member"), chromedp.SendKeys("#timezone", "Asia/Seoul"), chromedp.SendKeys("#expiry", "4102444800"), chromedp.Click("#user button", chromedp.ByQuery), adminUIListReady()); err != nil {
 		t.Fatalf("user create UI: %v", err)
 	}
 	userID := findAdminUser(t, client, primary, userEmail)

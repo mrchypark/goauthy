@@ -24,6 +24,7 @@ import (
 
 	"github.com/go-jose/go-jose/v4"
 	"github.com/mrchypark/goauthy/internal/oidc"
+	"github.com/mrchypark/goauthy/internal/ui"
 	"golang.org/x/oauth2"
 )
 
@@ -130,6 +131,7 @@ func newDemo(cfg config, secret string) *demo {
 
 func (d *demo) handler() http.Handler {
 	mux := http.NewServeMux()
+	_ = ui.BindAssets(mux)
 	mux.HandleFunc("GET /{$}", d.home)
 	mux.HandleFunc("GET /login", d.login)
 	mux.HandleFunc("GET /callback", d.callback)
@@ -141,7 +143,7 @@ func (d *demo) handler() http.Handler {
 		// Only the origin can be sent as a referrer; paths and queries stay private.
 		w.Header().Set("Referrer-Policy", "strict-origin")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; script-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
 		if r.Host != strings.TrimPrefix(d.origin, "http://") {
 			http.Error(w, "Use the configured localhost address.", http.StatusBadRequest)
 			return
@@ -308,9 +310,8 @@ func (d *demo) logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 
-var homePage = template.Must(template.New("home").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Name}}</title>
-<style>body{margin:0;background:#f4f6fb;color:#15213a;font:17px/1.5 system-ui,sans-serif}.wrap{max-width:780px;margin:9vh auto;padding:24px}.card{background:white;border:1px solid #dbe1ed;border-radius:18px;padding:clamp(24px,5vw,48px);box-shadow:0 16px 40px #17213a0c}.eyebrow{letter-spacing:.12em;text-transform:uppercase;font-size:12px;color:#53617c}h1{font-size:clamp(30px,6vw,48px);line-height:1.15;margin:14px 0 20px}.blue{--accent:#2453d4}.violet{--accent:#713bc9}.badge{display:inline-block;padding:6px 12px;background:#eaf5ee;color:#24653a;border-radius:30px;font-size:14px}.out{background:#eef1f7;color:#586278}a.button,button{display:inline-block;border:0;border-radius:9px;background:var(--accent);color:white;padding:12px 20px;font:inherit;text-decoration:none;cursor:pointer}a:focus-visible,button:focus-visible{outline:3px solid #e6a02d;outline-offset:4px}dt{color:#59657a;font-size:14px;margin-top:20px}dd{margin:4px 0;overflow-wrap:anywhere}code{font-size:15px}footer{font-size:14px;color:#65718a;margin-top:28px}.actions{margin-top:28px}form{margin:0}</style></head>
-<body class="{{.Accent}}"><main class="wrap"><div class="card"><div class="eyebrow">Two apps · One GoAuthy ID</div><h1>{{.Name}}</h1>
-{{if .Account.Subject}}<span class="badge">Signed in · Identity verified</span><p>You are signed in to this app with your GoAuthy ID account.</p><dl><dt>Verified account subject</dt><dd id="account-subject"><code>{{.Account.Subject}}</code></dd><dt>Email</dt><dd id="account-email">{{if .Account.Email}}{{.Account.Email}}{{else}}No email claim supplied{{end}}</dd><dt>Email verified by GoAuthy</dt><dd>{{.Account.EmailVerified}}</dd><dt>App client</dt><dd><code>{{.ClientID}}</code></dd></dl><div class="actions"><form action="/logout" method="post"><button type="submit">Sign out of this app</button></form></div>
-{{else}}<span class="badge out">Signed out</span><p>Use your GoAuthy ID account to sign in. Then open the other demo and use the same account.</p><dl><dt>App client</dt><dd><code>{{.ClientID}}</code></dd></dl><div class="actions"><a class="button" href="/login">Sign in with GoAuthy ID</a></div>{{end}}</div><footer>Each demo has its own session. Signing out here keeps your GoAuthy ID and the other demo signed in.</footer></main></body></html>`))
+var homePage = template.Must(template.Must(ui.NewTemplates("home")).Parse(`<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{.Name}}</title>{{template "goauthy-head" ""}}<script src="/auth/v1/ui/theme.js" data-mode-only></script></head>
+<body class="{{.Accent}} p-6"><main class="mx-auto max-w-3xl ui-stack"><section class="ui-card ui-stack"><p class="text-xs uppercase tracking-widest text-muted-foreground">Two apps · One GoAuthy ID</p><h1 class="text-3xl font-semibold">{{.Name}}</h1>
+{{if .Account.Subject}}<div>{{template "badge" (dict "Text" "Signed in · Identity verified" "Variant" "success")}}</div><p>You are signed in to this app with your GoAuthy ID account.</p><dl class="ui-stack"><dt>Verified account subject</dt><dd id="account-subject"><code>{{.Account.Subject}}</code></dd><dt>Email</dt><dd id="account-email">{{if .Account.Email}}{{.Account.Email}}{{else}}No email claim supplied{{end}}</dd><dt>Email verified by GoAuthy</dt><dd>{{.Account.EmailVerified}}</dd><dt>App client</dt><dd><code>{{.ClientID}}</code></dd></dl><form action="/logout" method="post">{{template "button" (dict "Type" "submit" "Label" "Sign out of this app" "Variant" "primary")}}</form>
+{{else}}<div>{{template "badge" (dict "Text" "Signed out" "Variant" "outline")}}</div><p>Use your GoAuthy ID account to sign in. Then open the other demo and use the same account.</p><dl class="ui-stack"><dt>App client</dt><dd><code>{{.ClientID}}</code></dd></dl><div>{{template "button" (dict "Href" "/login" "Label" "Sign in with GoAuthy ID" "Variant" "primary")}}</div>{{end}}</section><footer class="text-sm text-muted-foreground">Each demo has its own session. Signing out here keeps your GoAuthy ID and the other demo signed in.</footer></main></body></html>`))

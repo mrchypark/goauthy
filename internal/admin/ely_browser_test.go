@@ -111,7 +111,7 @@ func TestElyBrandingBrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Logf("screenshot: %s; state: %+v", name, state)
-			if !state.Complete || !state.Controls || !state.Preview || state.Overflow || state.Language != "ko" || state.Heading == "Common brand" {
+			if !state.Complete || !state.Controls || !state.Preview || state.Overflow || state.Language != "ko" || state.Heading == "Brand" {
 				t.Fatalf("invalid branding screen: %+v", state)
 			}
 			if width == 375 {

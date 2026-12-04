@@ -42,6 +42,9 @@ func serveBrandAsset(w http.ResponseWriter, r *http.Request, name string) {
 	}
 	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if contentType == "font/ttf" || contentType == "font/woff2" {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+	}
 	w.Header().Set("Cache-Control", globalCSSCacheControl)
 	if name == "brand.css" || name == "locale.js" {
 		w.Header().Set("Cache-Control", "no-cache")

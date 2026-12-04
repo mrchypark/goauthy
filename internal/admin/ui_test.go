@@ -152,7 +152,7 @@ func TestUILanguageAndIssuerNavigation(t *testing.T) {
 	r.AddCookie(&http.Cookie{Name: "goauthy_ui_locale", Value: "ko"})
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
-	for _, value := range []string{`lang="ko"`, `data-base-path="/tenant"`, `href="/tenant/account"`, `href="/tenant/"`, `src="/tenant/auth/v1/branding/locale.js"`} {
+	for _, value := range []string{`lang="ko"`, `data-base-path="/tenant"`, `href="/tenant/account"`, `href="/tenant/oidc/logout"`, `src="/tenant/auth/v1/branding/locale.js"`} {
 		if !strings.Contains(w.Body.String(), value) {
 			t.Fatalf("missing %s", value)
 		}

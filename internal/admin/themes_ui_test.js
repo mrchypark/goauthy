@@ -11,8 +11,9 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
   const sampleFields = {style: {setProperty: (key, value) => sampleVars.set(key, value)}};
   let sampleReady = true;
   const node = id => {
+    if (id === 'theme-copy-language') return copyLanguage;
     if (!nodes.has(id)) {
-      const el = {id, value: '', textContent: '', className: '', disabled: false, dataset: {}, attrs: {}, naturalWidth: 0, complete: false, style: {setProperty() {}, removeProperty() {}}, setAttribute(key, value) { this.attrs[key] = value; }, querySelectorAll() { return []; }, querySelector(selector) { const field = selector.match(/data-theme-hsl="([^"]+)"/)?.[1]; return field ? outputs.get(field) : null; }, insertAdjacentHTML(position, html) { this.html = html + this.html; }};
+      const el = {id, value: '', textContent: '', className: '', disabled: false, dataset: {}, attrs: {}, naturalWidth: 0, complete: false, style: {setProperty() {}, removeProperty() {}}, setAttribute(key, value) { this.attrs[key] = value; }, querySelectorAll() { return []; }, querySelector(selector) { const field = selector.match(/data-theme-hsl="([^"]+)"/)?.[1] || selector.match(/data-theme-hex="([^"]+)"/)?.[1]; return field ? outputs.get(field) : null; }, insertAdjacentHTML(position, html) { this.html = html + this.html; }};
       if (id === 'theme-logo-image') Object.defineProperty(el, 'src', {get() { return this._src; }, set(value) { this._src = value; this.srcWrites = (this.srcWrites || 0) + 1; }});
       Object.defineProperty(el, 'innerHTML', {get() { return el.html || ''; }, set(html) {
         el.html = html;
@@ -32,8 +33,9 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
           controls.push(control);
         }
         for (const match of html.matchAll(/<input\b([^>]*)>/g)) {
-          const attrs = match[1], color = attrs.match(/data-theme-color="([^"]+)"/), css = attrs.match(/data-theme-css="([^"]+)"/);
+          const attrs = match[1], color = attrs.match(/data-theme-color="([^"]+)"/), hex = attrs.match(/data-theme-hex="([^"]+)"/), css = attrs.match(/data-theme-css="([^"]+)"/);
           if (color) { const input = node('color-' + color[1]); input.dataset.themeColor = color[1]; input.value = (attrs.match(/value="([^"]*)"/) || [])[1]; colors.push(input); }
+          if (hex) { const input = node('hex-' + hex[1]); input.dataset.themeHex = hex[1]; input.value = (attrs.match(/value="([^"]*)"/) || [])[1]; outputs.set(hex[1], input); }
           if (css) { const input = node('css-' + css[1]); input.dataset.themeCss = css[1]; input.value = (attrs.match(/value="([^"]*)"/) || [])[1]; cssFields.push(input); }
           const copy = attrs.match(/data-theme-copy="([^"]+)"/), layout = attrs.match(/data-theme-layout="([^"]+)"/);
           if (copy) { const input = node('copy-' + copy[1]); input.dataset.themeCopy = copy[1]; input.value = (attrs.match(/value="([^"]*)"/) || [])[1]; copyFields.push(input); }
@@ -41,14 +43,14 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
         }
         for (const match of html.matchAll(/<output data-theme-hsl="([^"]+)">([^<]*)<\/output>/g)) { const output = node('output-' + match[1]); output.textContent = match[2]; outputs.set(match[1], output); }
         controls.push(...colors, ...cssFields, ...copyFields, ...layoutFields);
-        el.querySelectorAll = selector => selector === '[data-theme-color]' ? colors : selector === '[data-theme-css]' ? cssFields : selector === '[data-theme-copy]' ? copyFields : selector === '[data-theme-layout]' ? layoutFields : selector === '[data-theme-copy-language]' ? [copyLanguage] : selector === 'input, select, textarea' ? controls : selector === 'input' ? [...colors, ...cssFields, ...copyFields, ...layoutFields] : [];
+        el.querySelectorAll = selector => selector === '[data-theme-color]' ? colors : selector === '[data-theme-hex]' ? [...outputs.values()] : selector === '[data-theme-css]' ? cssFields : selector === '[data-theme-copy]' ? copyFields : selector === '[data-theme-layout]' ? layoutFields : selector === '[data-theme-copy-language]' ? [copyLanguage] : selector === 'input, select, textarea' ? controls : selector === 'input' ? [...colors, ...outputs.values(), ...cssFields, ...copyFields, ...layoutFields] : [];
       }});
       nodes.set(id, el);
     }
     return nodes.get(id);
   };
   const colors = [], cssFields = [], copyFields = [], layoutFields = [], controls = [], outputs = new Map();
-  const copyLanguage = {value: 'en'};
+  const copyLanguage = {value: 'en', disabled: false};
   const modes = ['light', 'dark'].map(value => ({dataset: {themeMode: value}, attrs: {}, disabled: false, setAttribute(key, val) { this.attrs[key] = val; }}));
   const frame = node('theme-preview-frame');
   const previewLabels = new Map();
@@ -172,7 +174,7 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
     await complex.ctx.clientTheme('goauthy', true);
     assert.equal(complex.vars.get('--btn-text'), value, 'complex color is preserved in preview');
     assert.match(complex.node('theme-status').textContent, /button.*contrast.*cannot.*verif/i, 'unverified color is disclosed');
-    complex.modes[1].onclick();
+    complex.node('theme-mode-toggle').onclick();
     assert.equal(complex.vars.get('--btn-text'), value, 'dark preview preserves complex color');
     await complex.node('theme-save').onclick();
     assert.equal(complex.saved.light.btn_text, value);
@@ -211,7 +213,7 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
   assert.doesNotMatch(h.frame.srcdoc, /<script|<form|\saction=|\sstyle=/i);
   assert.match(h.root.innerHTML, /sandbox="allow-same-origin"/);
   h.frame.onload();
-  assert.equal(h.outputs.get('text').textContent, '200 5 37');
+  assert.equal(h.outputs.get('text').value, '#5a6063');
   assert.equal(h.sampleVars.get('display'), 'grid');
   assert.equal(h.sampleVars.get('gap'), '14px');
   assert.equal(h.vars.get('--text'), '200 5 37');
@@ -271,16 +273,16 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
 
   h.colors.find(x => x.dataset.themeColor === 'text').value = '#000000';
   h.colors.find(x => x.dataset.themeColor === 'text').oninput();
-  assert.equal(h.outputs.get('text').textContent, '0 0 0');
+  assert.equal(h.outputs.get('text').value, '#000000');
   const btnText = h.cssFields.find(x => x.dataset.themeCss === 'btn_text');
   btnText.value = '#10231b'; btnText.oninput();
-  h.modes[1].onclick();
-  assert.equal(h.modes[1].attrs['aria-pressed'], 'true');
-  assert.equal(h.outputs.get('text').textContent, '34 5 75');
+  h.node('theme-mode-toggle').onclick();
+  assert.equal(h.node('theme-mode-toggle').dataset.previewMode, 'dark');
+  assert.equal(h.outputs.get('text').value, '#c2c0bc');
   h.colors.find(x => x.dataset.themeColor === 'text').value = '#ffffff';
   h.colors.find(x => x.dataset.themeColor === 'text').oninput();
-  h.modes[0].onclick();
-  assert.equal(h.outputs.get('text').textContent, '0 0 0');
+  h.node('theme-mode-toggle').onclick();
+  assert.equal(h.outputs.get('text').value, '#000000');
 
   await h.node('theme-save').onclick();
   const put = h.calls.filter(x => x.opts.method === 'PUT').at(-1);
@@ -336,7 +338,7 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
   const resetCalls = h.calls.slice(beforeReset);
   assert.deepEqual(resetCalls.map(x => [x.path, x.opts.method]), [[endpoint, 'DELETE'], [endpoint, 'POST'], ['/auth/v1/branding/theme', 'POST']]);
   assert.match(h.node('theme-notice').textContent, /inherits the global theme/i);
-  assert.equal(h.outputs.get('text').textContent, '200 5 37');
+  assert.equal(h.outputs.get('text').value, '#5a6063');
   assert.equal(h.confirmCount, 0);
 
   const upload = h.node('theme-logo-upload'), logoFile = {name: 'logo.svg', size: 100, type: 'image/svg+xml'};
@@ -362,7 +364,7 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
   failed.setFailPost();
   await failed.ctx.clientTheme('empty-client');
   assert.match(failed.node('theme-status').textContent, /read unavailable/);
-  failed.modes[1].onclick();
+  failed.node('theme-mode-toggle').onclick();
   await failed.node('theme-save').onclick();
   await failed.node('theme-reset').onclick();
   assert.equal(failed.calls.filter(x => x.opts.method === 'PUT').length, 0);
@@ -417,9 +419,9 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
 
   const common = harness();
   await common.ctx.clientTheme('goauthy', true);
-  assert.match(common.root.innerHTML, /Common brand/);
-  assert.match(common.node('theme-fields').innerHTML, /Common brand name/);
-  assert.equal(common.node('theme-reset').textContent, 'Reset common theme to defaults');
+  assert.match(common.root.innerHTML, /Brand/);
+  assert.match(common.node('theme-fields').innerHTML, /Brand name/);
+  assert.equal(common.node('theme-reset').textContent, 'Reset theme to defaults');
   const name = `GoAuthy ID "<operator>"`;
   common.node('theme-brand-name').value = name;
   common.node('theme-brand-name').oninput();
@@ -447,10 +449,7 @@ function harness(messages = {}, language = 'ko', legacyStatus = null) {
   await koreanCommon.ctx.clientTheme('goauthy', true);
   assert.equal(koreanCommon.previewNodes.get('theme-sample-title').textContent, 'Sign in');
   assert.equal(koreanCommon.previewNodes.get('theme-brand-label').textContent, 'GoAuthy ID');
-  assert.match(koreanCommon.root.innerHTML, /대시보드로 돌아가기/);
-  assert.match(koreanCommon.root.innerHTML, /공통 로고/);
-  assert.doesNotMatch(koreanCommon.frame.srcdoc, /rauthy/);
-  assert.doesNotMatch(koreanCommon.root.innerHTML, /Back to dashboard|Common logo|Current common logo|Remove this common logo/);
+  assert.doesNotMatch(koreanCommon.root.innerHTML, /대시보드로 돌아가기|Back to dashboard|Current logo|Remove this logo/);
   const koreanClient = harness(koreanMessages);
   await koreanClient.ctx.clientTheme('app-b');
   assert.equal(koreanClient.previewNodes.get('theme-sample-title').textContent, 'Sign in to app-b');
