@@ -1,5 +1,5 @@
 /* Hallmark · component: provider sign-in · genre: modern-minimal · theme: existing GoAuthy · v2.0.0 */
-/* Replaces ambiguous name-only buttons and repeated margins with explicit actions and one spacing rhythm. */
+/* Keep each provider's mark beside its action label. */
 :root {
   --provider-row-height: 44px;
   --provider-row-gap: 8px;
@@ -9,8 +9,8 @@
 .provider-options .auth-divider { gap: 12px; margin: 0 0 16px; color: var(--color-muted); font-size: 12px; line-height: 20px; }
 .auth-panel .provider-list { display: grid; gap: var(--provider-row-gap); min-width: 0; }
 .auth-panel a.provider-button {
-  display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px;
-  align-items: center; column-gap: 8px; width: 100%; min-width: 0; box-sizing: border-box;
+  display: flex; justify-content: center;
+  align-items: center; gap: 10px; width: 100%; min-width: 0; box-sizing: border-box;
   min-height: var(--provider-row-height); height: auto; margin: 0; padding: 8px 12px;
   border: 1px solid var(--color-line); border-radius: var(--border-radius);
   background: var(--color-paper); color: var(--color-ink);
@@ -18,14 +18,14 @@
   text-align: center; text-decoration: none;
   transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 100ms ease-out;
 }
-.provider-button__icon { display: grid; place-items: center; width: 24px; height: 24px; }
+.provider-button__icon { display: grid; place-items: center; flex: 0 0 24px; width: 24px; height: 24px; }
+.provider-button__monogram { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 4px; background: var(--accent-tint); color: var(--color-ink); font-size: 13px; font-weight: 600; line-height: 1; }
 .provider-button__icon:has(img) { padding: 2px; border-radius: 4px; background: var(--provider-icon-paper); }
 .provider-button__icon img, .provider-button__icon svg { display: block; width: 20px; height: 20px; object-fit: contain; }
 /* The official Naver tile includes padding: preserve its 20px mark inside the slot. */
 .provider-button__icon:has(img[src$="/naver.png"]) { overflow: hidden; }
 .provider-button__icon img[src$="/naver.png"] { width: 48px; height: 48px; max-width: none; }
 .provider-button__label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.auth-panel a.provider-button::after { content: ""; width: 24px; }
 @media (hover: hover) {
   .auth-panel a.provider-button:hover { background: var(--accent-tint); border-color: var(--color-muted); text-decoration: none; }
 }

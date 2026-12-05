@@ -42,12 +42,15 @@ func TestProviderButtonsAreLabeledLocalAndEscaped(t *testing.T) {
 				if strings.Contains(body, "<script>") || strings.Contains(body, "onclick=") {
 					t.Fatal("provider display name became active HTML")
 				}
+				if count > 1 && (!strings.Contains(body, `data-i18n-provider="Company &#34;&lt;script&gt;alert(1)&lt;/script&gt;"`) || !strings.Contains(body, `class="provider-button__monogram">C</span>`)) {
+					t.Fatal("generic provider name was not escaped with its fallback monogram")
+				}
 				if strings.Contains(body, "<details") != (count > 4) {
 					t.Fatal("provider overflow control is inconsistent")
 				}
 				want := "Continue with Google"
 				if language == "ko" {
-					want = "Google 계정으로 계속하기"
+					want = "Google 로그인"
 				}
 				if !strings.Contains(body, want) {
 					t.Fatal("missing localized action label")

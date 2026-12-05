@@ -50,9 +50,11 @@ func TestProviderButtonsBrowser(t *testing.T) {
 			providerButtonsAssertKeyboard(t, ctx, len(tc.providers) > 4)
 			providerButtonsAssertInPlaceLocale(t, ctx, len(tc.providers))
 
-			if len(tc.providers) == 2 {
-				providerButtonsCapture(t, ctx, server.URL)
+			capturePrefix := ""
+			if len(tc.providers) > 2 {
+				capturePrefix = "six-providers-"
 			}
+			providerButtonsCapture(t, ctx, server.URL, capturePrefix)
 		})
 	}
 }
@@ -95,28 +97,30 @@ func providerButtonsNavigate(t *testing.T, ctx context.Context, baseURL, scheme 
 func providerButtonsAssertLayout(t *testing.T, ctx context.Context, total int, expectMore bool) {
 	t.Helper()
 	var state struct {
-		Overflow       bool
-		Visible        int
-		Total          int
-		Icons20        bool
-		LabelsCentered bool
-		LabelsFit      bool
-		More           bool
+		Overflow      bool
+		Visible       int
+		Total         int
+		Marks20       bool
+		GroupCentered bool
+		LabelsFit     bool
+		More          bool
 	}
 	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
 		const buttons = [...document.querySelectorAll('.provider-button')];
 		const visible = buttons.filter(button => !button.closest('details') || button.closest('details').open);
-		const icons = visible.map(button => button.querySelector('.provider-button__icon > :is(img,svg)'));
+		const marks = visible.map(button => button.querySelector('.provider-button__icon > :is(img,svg,.provider-button__monogram)'));
 		return {
 			overflow: document.documentElement.scrollWidth > innerWidth + 1,
 			visible: visible.length,
 			total: buttons.length,
-			icons20: icons.every(icon => icon && Math.abs(icon.getBoundingClientRect().width - 20) < .1 && Math.abs(icon.getBoundingClientRect().height - 20) < .1 && (icon.tagName !== 'IMG' || (icon.complete && icon.naturalWidth > 0 && icon.naturalHeight > 0))),
-			labelsCentered: visible.every(button => {
+			marks20: marks.every(mark => mark && Math.abs(mark.getBoundingClientRect().width - 20) < .1 && Math.abs(mark.getBoundingClientRect().height - 20) < .1 && (mark.tagName !== 'IMG' || (mark.complete && mark.naturalWidth > 0 && mark.naturalHeight > 0))),
+			groupCentered: visible.every(button => {
+				const icon = button.querySelector('.provider-button__icon');
 				const label = button.querySelector('.provider-button__label');
 				const row = button.getBoundingClientRect();
-				const text = label.getBoundingClientRect();
-				return row.height >= 44 && Math.abs((text.left + text.width / 2) - (row.left + row.width / 2)) <= 1;
+				const iconBox = icon.getBoundingClientRect();
+				const labelBox = label.getBoundingClientRect();
+				return row.height >= 44 && Math.abs(((iconBox.left + labelBox.right) / 2) - (row.left + row.width / 2)) <= 1;
 			}),
 			labelsFit: buttons.every(button => {
 				const label = button.querySelector('.provider-button__label');
@@ -131,7 +135,7 @@ func providerButtonsAssertLayout(t *testing.T, ctx context.Context, total int, e
 	if expectMore {
 		wantVisible = 4
 	}
-	if state.Overflow || state.Total != total || state.Visible != wantVisible || !state.Icons20 || !state.LabelsCentered || !state.LabelsFit || state.More != expectMore {
+	if state.Overflow || state.Total != total || state.Visible != wantVisible || !state.Marks20 || !state.GroupCentered || !state.LabelsFit || state.More != expectMore {
 		t.Fatalf("provider layout=%+v total=%d expectMore=%v", state, total, expectMore)
 	}
 }
@@ -174,7 +178,7 @@ func providerButtonsAssertKeyboard(t *testing.T, ctx context.Context, expectMore
 
 func providerButtonsAssertInPlaceLocale(t *testing.T, ctx context.Context, total int) {
 	t.Helper()
-	for _, tc := range []struct{ language, prefix string }{{"ko", "Google 계정으로 계속하기"}, {"en", "Continue with Google"}} {
+	for _, tc := range []struct{ language, prefix string }{{"ko", "Google 로그인"}, {"en", "Continue with Google"}} {
 		var valid bool
 		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
 			const select = document.querySelector('[data-language-select]');
@@ -182,14 +186,14 @@ func providerButtonsAssertInPlaceLocale(t *testing.T, ctx context.Context, total
 			select.dispatchEvent(new Event('change', {bubbles: true}));
 			return document.documentElement.lang === '`+tc.language+`' &&
 				document.querySelector('.provider-button__label')?.textContent.trim() === '`+tc.prefix+`' &&
-				document.querySelectorAll('.provider-button__icon > :is(img,svg)').length === `+strconv.Itoa(total)+`;
+				document.querySelectorAll('.provider-button__icon > :is(img,svg,.provider-button__monogram)').length === `+strconv.Itoa(total)+`;
 		})()`, &valid)); err != nil || !valid {
 			t.Fatalf("locale %s valid=%v err=%v", tc.language, valid, err)
 		}
 	}
 }
 
-func providerButtonsCapture(t *testing.T, ctx context.Context, baseURL string) {
+func providerButtonsCapture(t *testing.T, ctx context.Context, baseURL, prefix string) {
 	t.Helper()
 	directory := os.Getenv("GOAUTHY_PROVIDER_CAPTURE_DIR")
 	if directory == "" {
@@ -211,11 +215,11 @@ func providerButtonsCapture(t *testing.T, ctx context.Context, baseURL string) {
 		var image []byte
 		if err := chromedp.Run(ctx,
 			chromedp.Evaluate(`(() => { const select = document.querySelector('[data-language-select]'); select.value = 'ko'; select.dispatchEvent(new Event('change', {bubbles:true})); })()`, nil),
-			chromedp.Poll(`document.querySelector('.provider-button__label').textContent.trim() === 'Google 계정으로 계속하기'`, nil),
+			chromedp.Poll(`document.querySelector('.provider-button__label').textContent.trim() === 'Google 로그인'`, nil),
 			chromedp.FullScreenshot(&image, 90)); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(directory, capture.name), image, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(directory, prefix+capture.name), image, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}

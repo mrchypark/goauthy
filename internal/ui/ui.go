@@ -57,6 +57,12 @@ func NewTemplates(name string) (*template.Template, error) {
 	return t.New(name).Funcs(template.FuncMap{
 		"uiStylesheets": func() []string { return stylesheets },
 		"uiAssetBase":   assetBase,
+		"providerInitial": func(name string) string {
+			for _, r := range strings.TrimSpace(name) {
+				return strings.ToUpper(string(r))
+			}
+			return "?"
+		},
 		"uiAssetQuery": func(name string) string {
 			if v := stylesheetVersions[name]; v != "" {
 				return "?v=" + v
@@ -78,7 +84,7 @@ func readAsset(name string) ([]byte, error) {
 }
 
 // ProviderLogoURL returns only bundled artwork; unknown authorities use the
-// template's neutral icon instead of fetching third-party images at sign-in.
+// template's monogram instead of fetching third-party images at sign-in.
 func ProviderLogoURL(prefix, presetID string) string {
 	if presetID == "vkid" {
 		presetID = "vk"
