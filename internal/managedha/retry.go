@@ -2,6 +2,7 @@ package managedha
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"math/rand/v2"
 	"strings"
@@ -18,9 +19,9 @@ const (
 	defaultRetryMaxBackoff     = 500 * time.Millisecond
 )
 
-// RetryingDatabase wraps *Database to retry bounded, pre-submission managed
-// admission-contention errors in rhiza@v0.27.6 while keeping Database's 1:1
-// request-recovery and error-classification semantics untouched.
+// RetryingDatabase retries bounded pre-submission admission contention and one
+// live-caller SQL read deadline in rhiza@v0.27.6. Mutation recovery and error
+// classification retain Database's 1:1 request semantics.
 type RetryingDatabase struct {
 	db             *Database
 	maxAttempts    int
@@ -74,7 +75,18 @@ func (r *RetryingDatabase) Query(ctx context.Context, req rhiza.QueryRequest) (r
 	if req.Consistency != rhiza.ConsistencyLinearizable {
 		return db.Query(ctx, req)
 	}
-	return retryOperation(ctx, r, func() (rhiza.QueryResponse, error) {
+	deadlineRetried := false
+	shouldRetry := func(ctx context.Context, err error) bool {
+		if isTransientManagedAdmissionContention(ctx, err) {
+			return true
+		}
+		if deadlineRetried || !isTransientLiveQueryDeadline(ctx, err) {
+			return false
+		}
+		deadlineRetried = true
+		return true
+	}
+	return retryOperationWith(ctx, r, shouldRetry, func() (rhiza.QueryResponse, error) {
 		return db.Query(ctx, req)
 	})
 }
@@ -119,6 +131,10 @@ func (r *RetryingDatabase) ResolveExecute(ctx context.Context, req rhiza.Execute
 }
 
 func retryOperation[T any](ctx context.Context, r *RetryingDatabase, op func() (T, error)) (T, error) {
+	return retryOperationWith(ctx, r, isTransientManagedAdmissionContention, op)
+}
+
+func retryOperationWith[T any](ctx context.Context, r *RetryingDatabase, shouldRetry func(context.Context, error) bool, op func() (T, error)) (T, error) {
 	maxAttempts := r.maxAttempts
 	if maxAttempts < 1 {
 		maxAttempts = defaultRetryMaxAttempts
@@ -139,7 +155,7 @@ func retryOperation[T any](ctx context.Context, r *RetryingDatabase, op func() (
 	backoff := initial
 	for attempt := 0; ; attempt++ {
 		resp, err := op()
-		if !isTransientManagedAdmissionContention(ctx, err) || attempt+1 >= maxAttempts {
+		if !shouldRetry(ctx, err) || attempt+1 >= maxAttempts {
 			return resp, err
 		}
 		delay := jitteredBackoff(backoff)
@@ -152,6 +168,56 @@ func retryOperation[T any](ctx context.Context, r *RetryingDatabase, op func() (
 				backoff = maxBackoff
 			}
 		}
+		if ctx != nil && ctx.Err() != nil {
+			return resp, errors.Join(err, ctx.Err())
+		}
+	}
+}
+
+// Rhiza's materializer health probe has its own deadline, which may expire
+// behind a concurrent apply while the caller remains live. Only a complete
+// linearizable SQL read may retry this once; mutation recovery stays unchanged.
+func isTransientLiveQueryDeadline(ctx context.Context, err error) bool {
+	if ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	for _, terminal := range []error{context.Canceled, rhiza.ErrCommitUnknown,
+		rhiza.ErrVoterStateLost, rhiza.ErrVoterEnrollmentRequired, rhiza.ErrRequestConflict,
+		rhiza.ErrInvalidRequest, quepaxa.ErrReconfigurationDrain, rhiza.ErrNotReady,
+		rhiza.ErrQuorumUnavailable, rhiza.ErrDurabilityUnavailable, sql.ErrConnDone} {
+		if errors.Is(err, terminal) {
+			return false
+		}
+	}
+	return onlyDeadlineCauses(err)
+}
+
+func onlyDeadlineCauses(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, ok := managedsql.MutationErrorContext(err); ok {
+		return false
+	}
+	if err == context.DeadlineExceeded {
+		return true
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		causes := wrapped.Unwrap()
+		if len(causes) == 0 {
+			return false
+		}
+		for _, cause := range causes {
+			if !onlyDeadlineCauses(cause) {
+				return false
+			}
+		}
+		return true
+	case interface{ Unwrap() error }:
+		return onlyDeadlineCauses(wrapped.Unwrap())
+	default:
+		return false
 	}
 }
 
