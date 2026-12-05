@@ -94,9 +94,12 @@ func TestProviderPresentation(t *testing.T) {
 	}{
 		{name: "Google (Demo)", logoURL: ProviderLogoURL("/tenant", "google"), wantName: "Google", wantBrand: "google", wantLogo: ProviderLogoURL("/tenant", "google"), demo: true},
 		{name: "Apple (Demo)", logoURL: ProviderLogoURL("/tenant", "apple"), wantName: "Apple", wantBrand: "apple", wantLogo: ProviderLogoURL("/tenant", "apple"), demo: true},
-		{name: "Apple", logoURL: "/uploaded-button.png", wantName: "Apple", wantBrand: "apple", wantLogo: ProviderLogoURL("/tenant", "apple")},
-		{name: "Google", wantName: "Google", wantBrand: "google", wantLogo: ProviderLogoURL("/tenant", "google")},
-		{name: "Naver (Demo)", logoURL: "/uploaded-wordmark.svg", wantName: "Naver", wantBrand: "naver", wantLogo: ProviderLogoURL("/tenant", "naver"), demo: true},
+		{name: "Apple", logoURL: "/uploaded-button.png", wantName: "Apple", wantBrand: "apple", wantLogo: "/uploaded-button.png"},
+		{name: "Google", wantName: "Google", wantBrand: "google"},
+		{name: "Apple", wantName: "Apple", wantBrand: "apple"},
+		{name: "Naver", wantName: "Naver", wantBrand: "naver"},
+		{name: "Google", logoURL: "/uploaded-logo.svg", wantName: "Google", wantBrand: "google", wantLogo: "/uploaded-logo.svg"},
+		{name: "Naver (Demo)", logoURL: "/uploaded-wordmark.svg", wantName: "Naver", wantBrand: "naver", wantLogo: "/uploaded-wordmark.svg", demo: true},
 		{name: "Google (demo)", logoURL: ProviderLogoURL("/tenant", "google"), wantName: "Google (demo)", wantLogo: ProviderLogoURL("/tenant", "google")},
 		{name: `Company "<script>alert(1)</script>`, wantName: `Company "<script>alert(1)</script>`},
 	} {

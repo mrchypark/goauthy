@@ -92,27 +92,14 @@ func providerPresentation(name, logoURL, prefix string) map[string]any {
 	demo := strings.HasSuffix(name, " (Demo)")
 	name = strings.TrimSuffix(name, " (Demo)")
 	brand := ""
-	// A configured display name may select artwork, never an identity parser.
+	// Only explicit demos may choose fallback artwork by display name.
 	for id, artwork := range providerArtwork {
 		if name == artwork.Name || name == id || (id == "microsoft-entra" && name == "Microsoft") {
 			brand = id
-			if logoURL == "" {
+			if demo && logoURL == "" {
 				logoURL = ProviderLogoURL(prefix, id)
 			}
 			break
-		}
-	}
-	if logoURL != "" {
-		switch name {
-		case "Google":
-			brand = "google"
-			logoURL = ProviderLogoURL(prefix, "google")
-		case "Apple":
-			brand = "apple"
-			logoURL = ProviderLogoURL(prefix, "apple")
-		case "Naver":
-			brand = "naver"
-			logoURL = ProviderLogoURL(prefix, "naver")
 		}
 	}
 	return map[string]any{"Name": name, "Demo": demo, "Brand": brand, "LogoURL": logoURL}
