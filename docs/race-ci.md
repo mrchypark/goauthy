@@ -24,7 +24,7 @@ The initial exclusion list contains only:
 - `scripts/test-container-startup-test.sh`
 - `.github/workflows/publish.yml`
 
-Markdown remains in the fingerprint because it could later become a test or embedded runtime input. Any other source or configuration change requires a new full run. Missing, expired, malformed or inaccessible evidence falls back to full execution. The summary names the source run and SHA when evidence is reused; it does not claim that the current SHA reran race tests.
+Markdown remains in the fingerprint because it could later become a test or embedded runtime input. When race coverage is requested, any other source or configuration change prevents reuse and requires a new full run. Missing, expired, malformed or inaccessible evidence falls back to full execution. A newer failed ancestor CI run also blocks reuse of an older successful proof. The summary names the source run and SHA when evidence is reused; it does not claim that the current SHA reran race tests.
 
 This policy does not bypass the publisher's requirement for successful CI on the exact `main` SHA. It changes how the required race check establishes its result.
 

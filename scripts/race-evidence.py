@@ -192,11 +192,16 @@ def try_reuse(current):
     runs = gh_json("repos/%s/actions/workflows/ci.yml/runs?per_page=100" % current["repo"])
     for run_info in runs.get("workflow_runs", [])[:20]:
         if (not isinstance(run_info, dict) or run_info.get("id") == current["run_id"] or run_info.get("status") != "completed" or
-                run_info.get("conclusion") != "success" or run_info.get("event") not in ("pull_request", "push") or
+                run_info.get("event") not in ("pull_request", "push") or
                 (run_info.get("head_repository") or {}).get("full_name") != current["repo"] or
                 run_info.get("path") != WORKFLOW):
             continue
         if not valid_sha(run_info.get("head_sha")) or not ancestor(run_info["head_sha"], current["head_sha"]):
+            continue
+        # Do not hide a newer known failure behind an older successful proof.
+        if run_info.get("conclusion") in ("failure", "timed_out", "action_required"):
+            return None
+        if run_info.get("conclusion") != "success":
             continue
         artifacts = gh_json("repos/%s/actions/runs/%s/artifacts?per_page=100" % (current["repo"], run_info["id"]))
         wanted = [item for item in artifacts.get("artifacts", [])

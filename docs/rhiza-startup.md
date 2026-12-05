@@ -1,11 +1,13 @@
 # Rhiza startup close guard
 
-The current integration candidate uses official Rhiza `v0.28.0`,
+The current integration candidate pins Rhiza `v0.28.1-0.20261205133928-67f1935bcff5`,
 resolving to upstream commit
-[`e37e70f0a5011bd258f1fe7e9402e5a3e374854e`](https://github.com/mrchypark/rhiza/commit/e37e70f0a5011bd258f1fe7e9402e5a3e374854e).
+[`67f1935bcff50827ba72f48755c396e906e378fc`](https://github.com/mrchypark/rhiza/commit/67f1935bcff50827ba72f48755c396e906e378fc).
+This includes the [Health lock-budget fix](https://github.com/mrchypark/rhiza/pull/422)
+on top of v0.28.0; it is not a v0.28.1 stable tag.
 The bounded integration scope is single-node `standalone-local` object-store
 recovery without an operator; it does not qualify managed HA. See the
-[verification scope and reproduction commands](no-pvc-dr.md#current-v0280-integration).
+[verification scope and reproduction commands](no-pvc-dr.md#current-rhiza-integration).
 The earlier v0.21.2 release reconciled a lost Local maintenance-release acknowledgement only
 after stable readback proves the exact expected free control at a changed
 object version. Work errors and cancellation remain errors; this does not

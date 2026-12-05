@@ -140,6 +140,16 @@ class RaceEvidenceTest(unittest.TestCase):
             run["path"] = race.WORKFLOW + "@refs/heads/main"
             self.assertIsNone(race.try_reuse(current))
 
+    def test_newer_ancestor_failure_blocks_older_successful_evidence(self):
+        head = self.git("rev-parse", "HEAD")
+        failed = {"id":8, "run_attempt":1, "head_sha":head, "event":"push", "status":"completed",
+                  "conclusion":"failure", "head_repository":{"full_name":"o/r"}, "path":race.WORKFLOW}
+        older = dict(failed, id=7, conclusion="success")
+        current = {"repo":"o/r", "run_id":9, "head_sha":head}
+        with self.in_fixture(), mock.patch.object(race, "gh_json", return_value={"workflow_runs":[failed, older]}) as api:
+            self.assertIsNone(race.try_reuse(current))
+            self.assertEqual(api.call_count, 1)
+
     def test_missing_old_proof_sha_fetches_only_that_sha(self):
         sha = "a" * 40
         with mock.patch.object(race, "commit", side_effect=[RuntimeError("missing"), sha]), mock.patch.object(race, "run") as command:

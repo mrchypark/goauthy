@@ -48,9 +48,9 @@ Rhiza `v0.28.0` uses an application-owned `Open`/`Close` init-container flow ([t
 
 ---
 
-## Current v0.28.0 Integration
+## Current Rhiza Integration
 
-GoAuthy pins Rhiza `v0.28.0` at [`e37e70f0a5011bd258f1fe7e9402e5a3e374854e`](https://github.com/mrchypark/rhiza/commit/e37e70f0a5011bd258f1fe7e9402e5a3e374854e) (Go `1.27.4+`). Rhiza v0.28.0 requires `github.com/mrchypark/latticedb-go v0.17.0`.
+GoAuthy pins Rhiza `v0.28.1-0.20261205133928-67f1935bcff5` at [`67f1935bcff50827ba72f48755c396e906e378fc`](https://github.com/mrchypark/rhiza/commit/67f1935bcff50827ba72f48755c396e906e378fc) (Go `1.27.4+`). This pins the [Health lock-budget fix](https://github.com/mrchypark/rhiza/pull/422) on top of v0.28.0 and retains `github.com/mrchypark/latticedb-go v0.17.0`. The pseudo-version is an exact public source pin, not a v0.28.1 stable release.
 
 Before an upgrade, create and retain a backup. A Graph catalog written by LatticeDB Go v0.17.0 cannot be reopened by v0.16.1. No in-place downgrade is supported, including for SQL/KV workloads, because Graph siblings can share storage. Mixed-version HA and rolling upgrades are not qualified. The HA manifests' default `RollingUpdate` is not a qualified upgrade procedure. Quiesce writes and verify a restorable pre-upgrade backup before terminating `emptyDir` pods. Old and new versions must not coexist. For rollback, use fresh storage restored from the pre-upgrade backup. Writes after the recovery point are lost.
 
@@ -69,7 +69,7 @@ Historically, on macOS arm64, `scripts/test-rhiza-local-upgrade.sh` passed both 
 
 - **Historical `v0.27.3` evidence**: Single-node synthetic filesystem `Open`/`Close` recovery and `v0.24.0 -> v0.27.3` Local upgrade on macOS arm64, in normal and race runs.
 - **`v0.27.4` evidence**: Single-node synthetic filesystem `v0.27.3 -> v0.27.4` Local upgrade and recovery on macOS arm64, in normal and race runs.
-- **`v0.28.0` qualification boundary**: The isolated Local archive contract uses an exact Rhiza `v0.27.6` / LatticeDB Go `v0.13.0` producer and verifies both dependency versions in each built binary. Earlier results do not qualify this version. Packaged S3/GCS application recovery, Kubernetes deployment (`deploy/standalone-local`), managed HA, writer fencing, real account/token continuity, arbitrary production-data migration, and production-cloud parity require separate qualification.
+- **Current qualification boundary**: The isolated Local archive contract uses an exact Rhiza `v0.27.6` / LatticeDB Go `v0.13.0` producer and verifies both dependency versions in each built binary. Earlier results do not qualify this version. Packaged S3/GCS application recovery, Kubernetes deployment (`deploy/standalone-local`), managed HA, writer fencing, real account/token continuity, arbitrary production-data migration, and production-cloud parity require separate qualification.
 
 ---
 
