@@ -1,8 +1,8 @@
 {{define "login-provider-button"}}
 {{$provider := .Provider}}{{$page := .Page}}
 <a data-slot="button" data-variant="outline" class="provider-button" href="{{printf "%s/upstream/%s/start?redirect_uri=%s&interaction=%s" $page.IssuerPath $provider.ID $provider.CallbackURI $page.Interaction}}">
-  <span class="provider-button__icon" aria-hidden="true">{{if $provider.LogoURL}}<img src="{{$provider.LogoURL}}" alt="" width="20" height="20" decoding="async">{{else}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4.5"/><path d="m11.2 11.2 9.3 9.3m-3-3 2.5-2.5m-5.5-.5 2.5-2.5"/></svg>{{end}}</span>
-  <span class="provider-button__label" data-i18n="Continue with {provider}" data-i18n-provider="{{$provider.Name}}">{{if eq $page.Language "ko"}}{{$provider.Name}} 계정으로 계속하기{{else}}Continue with {{$provider.Name}}{{end}}</span>
+  <span class="provider-button__icon" aria-hidden="true">{{if $provider.LogoURL}}<img src="{{$provider.LogoURL}}" alt="" width="20" height="20" decoding="async">{{else}}<span class="provider-button__monogram">{{providerInitial $provider.Name}}</span>{{end}}</span>
+  <span class="provider-button__label" data-i18n="Continue with {provider}" data-i18n-provider="{{$provider.Name}}">{{if eq $page.Language "ko"}}{{$provider.Name}} 로그인{{else}}Continue with {{$provider.Name}}{{end}}</span>
 </a>
 {{end}}
 
