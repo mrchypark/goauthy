@@ -1171,7 +1171,7 @@ func run() (err error) {
 		return err
 	}
 	loginHandler.SetUpstreamProviderCatalog(func(ctx context.Context) ([]login.UpstreamProvider, error) {
-		return loginProviderCatalog(ctx, providerRegistryStore, upstreamRuntime, issuer)
+		return loginProviderCatalog(ctx, providerRegistryStore, providerLogoStore, upstreamRuntime, issuer)
 	})
 	// Build static provider ID set for the dynamic dispatcher.
 	var staticIDs []string
