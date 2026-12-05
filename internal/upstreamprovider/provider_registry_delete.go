@@ -18,6 +18,7 @@ func (s *RegistryStore) DeleteAuthorized(ctx context.Context, providerID, reques
 	}
 
 	statements := []rhiza.SQLStatement{
+		{SQL: "DELETE FROM auth_provider_display_order WHERE provider_id=? AND " + apikey.GuardExistsSQL(), Args: []any{providerID, requestID}},
 		{
 			SQL:  "DELETE FROM auth_provider_logos WHERE auth_provider_id=? AND " + apikey.GuardExistsSQL(),
 			Args: []any{providerID, requestID},

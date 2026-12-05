@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 116
+const schemaVersion = 117
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -383,14 +383,14 @@ func migrateThroughV97(ctx context.Context, db Database) error {
 // for different statements.
 func alreadyAtCurrentSchema(ctx context.Context, db Database) bool {
 	res, err := db.Query(ctx, rhiza.QueryRequest{
-		SQL: `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='goauthy_schema_migrations')`,
+		SQL:         `SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='goauthy_schema_migrations')`,
 		Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil || len(res.Rows) != 1 || len(res.Rows[0]) != 1 || res.Rows[0][0] != int64(1) {
 		return false
 	}
 	ver, err := db.Query(ctx, rhiza.QueryRequest{
-		SQL: `SELECT COALESCE(MAX(version), 0), COUNT(DISTINCT version) FROM goauthy_schema_migrations`,
+		SQL:         `SELECT COALESCE(MAX(version), 0), COUNT(DISTINCT version) FROM goauthy_schema_migrations`,
 		Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil || len(ver.Rows) != 1 || len(ver.Rows[0]) != 2 {
@@ -465,6 +465,9 @@ func Migrate(ctx context.Context, db Database) error {
 	}
 	if err := migrateRefreshClaimLease(ctx, db); err != nil {
 		return fmt.Errorf("migrate schema v116: %w", err)
+	}
+	if err := migrateAuthProviderDisplayOrder(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v117: %w", err)
 	}
 	return nil
 }
@@ -4055,6 +4058,27 @@ func migrateRefreshClaimLease(ctx context.Context, db Database) error {
 	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v116", Statements: []rhiza.SQLStatement{
 		{SQL: `ALTER TABLE saas_connection_credentials ADD COLUMN refresh_claimed_at_unix_ms INTEGER`},
 		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(116)`},
+	}})
+	return err
+}
+
+func migrateAuthProviderDisplayOrder(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=117)`, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 117 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v117", Statements: []rhiza.SQLStatement{
+		{SQL: `CREATE TABLE auth_provider_display_order(
+			provider_id TEXT PRIMARY KEY NOT NULL REFERENCES auth_providers(id) ON DELETE CASCADE,
+			position INTEGER NOT NULL CHECK(position>=0)
+		) STRICT`},
+		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(117)`},
 	}})
 	return err
 }

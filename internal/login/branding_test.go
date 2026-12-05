@@ -42,25 +42,24 @@ func TestClientLoginBrandingEscapesCopyAndKeepsAuthenticationFields(t *testing.T
 	}
 }
 
-func TestAccountLoginCommonBrandAndCopy(t *testing.T) {
+func TestAccountLoginUsesNeutralManagementBrand(t *testing.T) {
 	h := testHandler(t)
-	h.SetLoginBrandingResolver(func(_ context.Context, id string) (LoginBranding, error) {
-		if id != "" {
-			t.Fatalf("account brand=%q", id)
-		}
-		return LoginBranding{Name: `ID "<operator>"`, LogoURL: "/auth/v1/branding/logo?updated=7", English: branding.LoginCopy{Title: "Your common account", Description: "One account for both apps", Button: "Continue"}}, nil
+	h.SetThemeURLResolver(func(context.Context, string) (string, error) { return "", errors.New("product theme unavailable") })
+	h.SetLoginBrandingResolver(func(context.Context, string) (LoginBranding, error) {
+		t.Fatal("management login must not load product branding")
+		return LoginBranding{}, nil
 	})
 	r := httptest.NewRequest("GET", "/account/login", nil)
 	r.RemoteAddr = "203.0.113.8:1234"
 	w := httptest.NewRecorder()
 	h.AccountLoginHandler(false).ServeHTTP(w, r)
-	for _, want := range []string{`ID &#34;&lt;operator&gt;&#34;`, `Your common account`, `One account for both apps`, `data-brand-en="Your common account"`, `name="csrf_token"`, `action="/account/login"`, `src="/auth/v1/branding/logo?updated=7"`} {
+	for _, want := range []string{`GoAuthy management sign-in`, `Start product sign-in from the product itself.`, `id="login-management-context"`, `name="csrf_token"`, `action="/account/login"`} {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("status=%d missing %q body=%s", w.Code, want, w.Body.String())
 		}
 	}
-	if strings.Contains(w.Body.String(), `<operator>`) {
-		t.Fatal("unescaped brand")
+	if strings.Contains(w.Body.String(), `/auth/v1/branding/logo`) || strings.Contains(w.Body.String(), `One account for both apps`) {
+		t.Fatal("product branding leaked into management login")
 	}
 }
 

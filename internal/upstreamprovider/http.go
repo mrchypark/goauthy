@@ -72,6 +72,7 @@ type VerifiedIdentity struct {
 	Subject       SubjectResult
 	Config        Config         // deep-cloned snapshot of the handler config
 	IDTokenClaims *IDTokenClaims // nil for GitHub/OAuthUserInfo
+	OAuthProfile  *OAuthProfile  // unverified email only, never signed claims
 }
 
 // cloneIDTokenClaims returns a deep copy of claims. Pointer fields and
@@ -123,6 +124,7 @@ type LinkSession struct {
 	Session         browser.Session
 	RawSessionToken string
 	PeerIP          string
+	ProviderVersion string // managed version consumed by the verified callback
 }
 
 // NewHandler creates a Handler. configs must be keyed by provider ID
@@ -577,7 +579,12 @@ func (h *Handler) CallbackHandler() http.Handler {
 			return
 		}
 
-		tokenResult, err := h.exchanger.ExchangeCode(r.Context(), providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
+		exchangeCtx, err := callbackExchangeContext(r.Context(), state, r.URL.RawQuery, h.configs[providerID])
+		if err != nil {
+			callbackReject(w)
+			return
+		}
+		tokenResult, err := h.exchanger.ExchangeCode(exchangeCtx, providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
 		if err != nil || tokenResult == nil {
 			callbackReject(w)
 			return
@@ -605,6 +612,9 @@ func (h *Handler) CallbackHandler() http.Handler {
 // injected local-login transition. It never returns an upstream subject.
 func (h *Handler) LocalCallbackHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.bridgeAppleCallback(w, r) {
+			return
+		}
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
 			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -656,7 +666,12 @@ func (h *Handler) LocalCallbackHandler() http.Handler {
 			callbackReject(w)
 			return
 		}
-		tokenResult, err := h.exchanger.ExchangeCode(r.Context(), providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
+		exchangeCtx, err := callbackExchangeContext(r.Context(), state, r.URL.RawQuery, h.configs[providerID])
+		if err != nil {
+			callbackReject(w)
+			return
+		}
+		tokenResult, err := h.exchanger.ExchangeCode(exchangeCtx, providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
 		if err != nil || tokenResult == nil {
 			callbackReject(w)
 			return
@@ -699,6 +714,9 @@ func (h *Handler) LocalCallbackHandler() http.Handler {
 // delegating to its existing callback handler. Selection never consumes state.
 func (h *Handler) CombinedCallbackHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.bridgeAppleCallback(w, r) {
+			return
+		}
 		if h.localLogin == nil || h.linkHooks == nil {
 			callbackFailure(w)
 			return
@@ -721,6 +739,9 @@ func (h *Handler) CombinedCallbackHandler() http.Handler {
 // authenticated account and browser session that initiated it.
 func (h *Handler) LinkCallbackHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.bridgeAppleCallback(w, r) {
+			return
+		}
 		if r.Method != http.MethodGet {
 			w.Header().Set("Allow", http.MethodGet)
 			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
@@ -764,7 +785,12 @@ func (h *Handler) LinkCallbackHandler() http.Handler {
 			linkReject(w)
 			return
 		}
-		tokenResult, err := h.exchanger.ExchangeCode(r.Context(), providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
+		exchangeCtx, err := callbackExchangeContext(r.Context(), state, r.URL.RawQuery, h.configs[providerID])
+		if err != nil {
+			linkReject(w)
+			return
+		}
+		tokenResult, err := h.exchanger.ExchangeCode(exchangeCtx, providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
 		if err != nil || tokenResult == nil {
 			linkReject(w)
 			return
@@ -774,6 +800,7 @@ func (h *Handler) LinkCallbackHandler() http.Handler {
 			linkReject(w)
 			return
 		}
+		linkSession.ProviderVersion = result.Transaction.RuntimeVersion
 		decision, err := h.linkHooks.Link(r.Context(), linkSession, sr, now)
 		if err != nil {
 			linkReject(w)
@@ -837,8 +864,9 @@ type TokenExchanger interface {
 
 // TokenExchangeResult holds the outcome of an authorization code exchange.
 type TokenExchangeResult struct {
-	IDToken string
-	Subject *SubjectResult
+	IDToken      string
+	Subject      *SubjectResult
+	OAuthProfile *OAuthProfile
 }
 
 // checkRuntimeBinding compares the immutable handler config against the
@@ -924,6 +952,10 @@ func (h *Handler) resolveSubject(ctx context.Context, providerID string, result 
 			return SubjectResult{}, nil, VerifiedIdentity{}, err
 		}
 		vi := VerifiedIdentity{Subject: sr, Config: clonedCfg}
+		if result.OAuthProfile != nil && catalogProfile(cfg) != nil {
+			profile := *result.OAuthProfile
+			vi.OAuthProfile = &profile
+		}
 		return sr, nil, vi, nil
 	default:
 		return SubjectResult{}, nil, VerifiedIdentity{}, ErrInvalidConfig

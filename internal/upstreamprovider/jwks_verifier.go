@@ -316,12 +316,24 @@ func decodeIDTokenClaims(payload []byte) (*IDTokenClaims, error) {
 		AuthenticationTime json.RawMessage `json:"auth_time"`
 		NotBefore          int64           `json:"nbf"`
 		Email              *string         `json:"email"`
-		EmailVerified      *bool           `json:"email_verified"`
+		EmailVerified      json.RawMessage `json:"email_verified"`
 		GivenName          *string         `json:"given_name"`
 		FamilyName         *string         `json:"family_name"`
 	}
 	if err := json.Unmarshal(payload, &raw); err != nil {
 		return nil, err
+	}
+	var emailVerified *bool
+	if len(raw.EmailVerified) != 0 && string(raw.EmailVerified) != "null" {
+		var verified bool
+		if err := json.Unmarshal(raw.EmailVerified, &verified); err != nil {
+			var text string
+			if raw.Issuer != "https://appleid.apple.com" || json.Unmarshal(raw.EmailVerified, &text) != nil || (text != "true" && text != "false") {
+				return nil, ErrIDTokenVerification
+			}
+			verified = text == "true"
+		}
+		emailVerified = &verified
 	}
 	authenticationTime, err := authenticationTimeSeconds(raw.AuthenticationTime)
 	if err != nil {
@@ -345,7 +357,7 @@ func decodeIDTokenClaims(payload []byte) (*IDTokenClaims, error) {
 		Issuer: raw.Issuer, Subject: raw.Subject, SessionID: raw.SessionID,
 		Audience: audience, Azp: raw.Azp, Nonce: raw.Nonce,
 		ExpiresAt: raw.ExpiresAt, IssuedAt: raw.IssuedAt, NotBefore: raw.NotBefore, AuthenticationTime: authenticationTime,
-		Email: raw.Email, EmailVerified: raw.EmailVerified,
+		Email: raw.Email, EmailVerified: emailVerified,
 		GivenName: raw.GivenName, FamilyName: raw.FamilyName,
 		rawClaims: rawClaims,
 	}, nil

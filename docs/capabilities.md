@@ -59,6 +59,7 @@ exact-three HA의 해당 운영·복구 경로를 다시 확인해야 한다. �
 | --- | --- | --- |
 | Upstream OIDC login | Qualified | Managed OIDC lifecycle and Pod replacement E2E are current. |
 | GitHub upstream login | Qualified | Same login-federation boundary; used only to authenticate into GoAuthy. |
+| Service login presets and OIDC discovery | Preview | 45 setup presets, including Apple form_post, GraphQL profiles, VK ID PKCE, and mailcow instance settings. Local contracts and Chrome flows are covered; live-service and production qualification remain open. See [provider setup](upstream-login-providers.md). |
 | Upstream account linking/unlinking | Qualified | Current source guards provider version, identity namespace and current session. |
 | FedCM | Experimental | Default-off source wiring exists; broad real-browser/Kind interoperability remains open. |
 | WebID profile | Experimental | Default-off profile endpoint has standalone/HA evidence; Solid behavior is outside the current contract. |

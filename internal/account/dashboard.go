@@ -40,7 +40,11 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
-	if crossSite(r) {
+	// An OIDC return keeps cross-site fetch metadata across redirects. Allow
+	// the read-only account document to be opened as a top-level navigation;
+	// account data, embedded documents, assets and mutations stay protected.
+	topLevelAccount := r.URL.Path == "/account" && r.Header.Get("Sec-Fetch-Mode") == "navigate" && r.Header.Get("Sec-Fetch-Dest") == "document"
+	if crossSite(r) && !topLevelAccount {
 		forbidden(w)
 		return
 	}

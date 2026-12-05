@@ -321,3 +321,82 @@ func TestDashboardNavigationAndLanguage(t *testing.T) {
 		t.Fatal("anonymous browser has no sign-in path", w.Code, w.Header())
 	}
 }
+
+func TestDashboardOIDCReturnNavigation(t *testing.T) {
+	h, _, _, cookie, _ := testPasswordHandler(t)
+	for _, tc := range []struct {
+		name, path, mode, dest string
+		cookie                 bool
+		want                   int
+	}{
+		{"OIDC top-level return", "/account", "navigate", "document", true, 200},
+		{"anonymous navigation", "/account", "navigate", "document", false, 303},
+		{"embedded account", "/account", "navigate", "iframe", true, 403},
+		{"cross-site fetch", "/account", "cors", "empty", true, 403},
+		{"cross-site data navigation", "/account/data", "navigate", "document", true, 403},
+		{"cross-site data fetch", "/account/data", "cors", "empty", true, 403},
+		{"cross-site script", "/account/app.js", "no-cors", "script", true, 403},
+		{"missing metadata", "/account", "", "", true, 403},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			r.Header.Set("Sec-Fetch-Site", "cross-site")
+			r.Header.Set("Sec-Fetch-Mode", tc.mode)
+			r.Header.Set("Sec-Fetch-Dest", tc.dest)
+			r.Header.Set("Accept", "text/html")
+			if tc.cookie {
+				r.AddCookie(cookie)
+			}
+			w := httptest.NewRecorder()
+			h.Dashboard(w, r)
+			if w.Code != tc.want {
+				t.Fatalf("status=%d want=%d", w.Code, tc.want)
+			}
+			if w.Header().Get("X-Frame-Options") != "DENY" {
+				t.Fatal("frame protection missing")
+			}
+		})
+	}
+}
+
+func TestDashboardOIDCNavigationSessionTouch(t *testing.T) {
+	h, _, db, cookie, _, _ := testConversionHandler(t)
+	digest, err := browser.CanonicalTokenDigest(cookie.Value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldSeen := time.Now().Add(-11 * time.Second).UnixMilli()
+	if _, err := storage.Execute(t.Context(), db, rhiza.ExecuteRequest{RequestID: "oidc-navigation-due", SQL: `UPDATE browser_sessions SET last_seen_at_unix_ms=? WHERE token_digest=?`, Args: []any{oldSeen, digest}}); err != nil {
+		t.Fatal(err)
+	}
+	seen := func() int64 {
+		t.Helper()
+		result, err := db.Query(t.Context(), rhiza.QueryRequest{SQL: `SELECT last_seen_at_unix_ms FROM browser_sessions WHERE token_digest=?`, Args: []any{digest}, Consistency: rhiza.ConsistencyLinearizable})
+		if err != nil || len(result.Rows) != 1 {
+			t.Fatalf("session read: %v", err)
+		}
+		return result.Rows[0][0].(int64)
+	}
+	for _, tc := range []struct {
+		dest string
+		want int
+	}{{"iframe", 403}, {"document", 200}} {
+		r := httptest.NewRequest(http.MethodGet, "/account", nil)
+		r.AddCookie(cookie)
+		r.Header.Set("Sec-Fetch-Site", "cross-site")
+		r.Header.Set("Sec-Fetch-Mode", "navigate")
+		r.Header.Set("Sec-Fetch-Dest", tc.dest)
+		r = r.WithContext(browser.ContextWithPeerIP(r.Context(), "203.0.113.8"))
+		w := httptest.NewRecorder()
+		h.Dashboard(w, r)
+		if w.Code != tc.want {
+			t.Fatalf("%s status=%d", tc.dest, w.Code)
+		}
+		if tc.want == 403 && seen() != oldSeen {
+			t.Fatal("blocked embedded request refreshed session")
+		}
+		if tc.want == 200 && seen() <= oldSeen {
+			t.Fatal("authenticated top-level account navigation should retain normal idle refresh")
+		}
+	}
+}

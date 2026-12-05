@@ -1,0 +1,24 @@
+{{define "login-provider-button"}}
+{{$provider := .Provider}}{{$page := .Page}}
+<a data-slot="button" data-variant="outline" class="provider-button" href="{{printf "%s/upstream/%s/start?redirect_uri=%s&interaction=%s" $page.IssuerPath $provider.ID $provider.CallbackURI $page.Interaction}}">
+  <span class="provider-button__icon" aria-hidden="true">{{if $provider.LogoURL}}<img src="{{$provider.LogoURL}}" alt="" width="20" height="20" decoding="async">{{else}}<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="4.5"/><path d="m11.2 11.2 9.3 9.3m-3-3 2.5-2.5m-5.5-.5 2.5-2.5"/></svg>{{end}}</span>
+  <span class="provider-button__label" data-i18n="Continue with {provider}" data-i18n-provider="{{$provider.Name}}">{{if eq $page.Language "ko"}}{{$provider.Name}} 계정으로 계속하기{{else}}Continue with {{$provider.Name}}{{end}}</span>
+</a>
+{{end}}
+
+{{define "login-providers"}}
+{{if .Providers}}
+<section class="provider-options" aria-label="{{if eq .Language "ko"}}다른 계정으로 로그인{{else}}Other sign-in options{{end}}" data-i18n-label="Other sign-in options">
+  <div class="auth-divider"><span data-i18n="or continue with">{{if eq .Language "ko"}}또는{{else}}or continue with{{end}}</span></div>
+  <div class="provider-list">
+    {{if gt (len .Providers) 4}}{{range slice .Providers 0 4}}{{template "login-provider-button" (dict "Provider" . "Page" $)}}{{end}}{{else}}{{range .Providers}}{{template "login-provider-button" (dict "Provider" . "Page" $)}}{{end}}{{end}}
+  </div>
+  {{if gt (len .Providers) 4}}
+  <details class="provider-more">
+    <summary><span data-i18n="More sign-in options">{{if eq .Language "ko"}}다른 로그인 방법{{else}}More sign-in options{{end}}</span><svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="m4 6 4 4 4-4"/></svg></summary>
+    <div class="provider-list">{{range slice .Providers 4}}{{template "login-provider-button" (dict "Provider" . "Page" $)}}{{end}}</div>
+  </details>
+  {{end}}
+</section>
+{{end}}
+{{end}}

@@ -144,9 +144,15 @@ func (s *Store) UpdateFederatedProfile(ctx context.Context, input FederatedProfi
 	if old.Subject == "" || old.Email == "" || old.Revision < 1 {
 		return FederatedProfileUpdateResult{}, ErrFederatedProfileConflict
 	}
-	emailVerified := int64(0)
+	desiredEmail := email
+	desiredEmailVerified := int64(0)
 	if input.EmailVerified {
-		emailVerified = 1
+		desiredEmailVerified = 1
+	} else {
+		// An unverified upstream address cannot change an existing recovery
+		// destination or the profile fields that are bound to it.
+		desiredEmail = old.Email
+		desiredEmailVerified = old.EmailVerified
 	}
 
 	// Refresh time immediately before constructing the transactional batch.
@@ -157,7 +163,7 @@ func (s *Store) UpdateFederatedProfile(ctx context.Context, input FederatedProfi
 	// mirrors the legacy bootstrap rule from user_update.go.
 	desiredUsername := old.Username
 	if old.Username == old.Email {
-		desiredUsername = email
+		desiredUsername = desiredEmail
 	}
 	one := int64(1)
 
@@ -181,7 +187,7 @@ func (s *Store) UpdateFederatedProfile(ctx context.Context, input FederatedProfi
 			}
 		}
 	}
-	emailChanged := old.Email != email
+	emailChanged := old.Email != desiredEmail
 	requestNonce, err := s.randomID(16)
 	if err != nil {
 		return FederatedProfileUpdateResult{}, err
@@ -195,8 +201,8 @@ func (s *Store) UpdateFederatedProfile(ctx context.Context, input FederatedProfi
 	// not expired) and verifies the snapshot has not changed. Returns exactly 1
 	// row if the state matches; 0 rows triggers PreconditionFailed.
 	statements = append(statements, rhiza.SQLStatement{
-		SQL:  federatedProfileSnapshotGuardSQL,
-		Args: []any{old.Subject, input.Subject.ProviderID, input.Config.Version, input.Config.Issuer, input.Config.ClientID, input.Config.Kind, input.Subject.ProviderID, externalKey, now.UnixMilli(), old.Subject, snapshot},
+		SQL:      federatedProfileSnapshotGuardSQL,
+		Args:     []any{old.Subject, input.Subject.ProviderID, input.Config.Version, input.Config.Issuer, input.Config.ClientID, input.Config.Kind, input.Subject.ProviderID, externalKey, now.UnixMilli(), old.Subject, snapshot},
 		WantRows: true, ExpectedReturnedRows: &one,
 	})
 
@@ -207,7 +213,7 @@ func (s *Store) UpdateFederatedProfile(ctx context.Context, input FederatedProfi
 		AND NOT EXISTS(SELECT 1 FROM identity_users WHERE username=? AND subject<>?)
 		AND NOT EXISTS(SELECT 1 FROM identity_user_profiles WHERE email=? AND subject<>?)
 		AND NOT EXISTS(SELECT 1 FROM identity_recovery_emails WHERE email=? AND subject<>?)`,
-		Args: []any{old.Subject, desiredUsername, old.Subject, email, old.Subject, email, old.Subject},
+		Args:     []any{old.Subject, desiredUsername, old.Subject, desiredEmail, old.Subject, desiredEmail, old.Subject},
 		WantRows: true, ExpectedReturnedRows: &one,
 	})
 
@@ -219,7 +225,7 @@ func (s *Store) UpdateFederatedProfile(ctx context.Context, input FederatedProfi
 			 disabled=0 AND EXISTS(SELECT 1 FROM rbac_user_roles m JOIN rbac_roles r ON r.id=m.role_id WHERE m.subject=? AND r.name='goauthy_admin')
 			 AND NOT EXISTS(SELECT 1 FROM identity_users u JOIN rbac_user_roles m ON m.subject=u.subject JOIN rbac_roles r ON r.id=m.role_id
 			 WHERE u.subject<>? AND u.disabled=0 AND (u.user_expires_at_unix_ms IS NULL OR u.user_expires_at_unix_ms>?) AND r.name='goauthy_admin'))`,
-			Args: []any{old.Subject, old.Subject, old.Subject, now.UnixMilli()},
+			Args:     []any{old.Subject, old.Subject, old.Subject, now.UnixMilli()},
 			WantRows: true, ExpectedReturnedRows: &one,
 		})
 	}
@@ -228,13 +234,15 @@ func (s *Store) UpdateFederatedProfile(ctx context.Context, input FederatedProfi
 	statements = append(statements, rhiza.SQLStatement{
 		SQL: "INSERT INTO identity_user_profiles(subject,email,email_verified,given_name,family_name) VALUES(?,?,?,?,?)" +
 			" ON CONFLICT(subject) DO UPDATE SET email=excluded.email,email_verified=excluded.email_verified,given_name=excluded.given_name,family_name=excluded.family_name",
-		Args: []any{old.Subject, email, emailVerified, nullableString(input.GivenName), nullableString(input.FamilyName)},
+		Args: []any{old.Subject, desiredEmail, desiredEmailVerified, nullableString(input.GivenName), nullableString(input.FamilyName)},
 	})
-	// Recovery email consistency.
-	statements = append(statements, rhiza.SQLStatement{
-		SQL:  "INSERT INTO identity_recovery_emails(subject,email) VALUES(?,?) ON CONFLICT(subject) DO UPDATE SET email=excluded.email",
-		Args: []any{old.Subject, email},
-	})
+	// Recovery email follows only a verified upstream address.
+	if input.EmailVerified {
+		statements = append(statements, rhiza.SQLStatement{
+			SQL:  "INSERT INTO identity_recovery_emails(subject,email) VALUES(?,?) ON CONFLICT(subject) DO UPDATE SET email=excluded.email",
+			Args: []any{old.Subject, desiredEmail},
+		})
+	}
 	// Update username, last_login, clear failed login state.
 	statements = append(statements, rhiza.SQLStatement{
 		SQL:  "UPDATE identity_users SET username=?,last_login_at_unix_ms=?,last_failed_login_at_unix_ms=NULL,failed_login_attempts=NULL WHERE subject=?",
@@ -263,8 +271,8 @@ func (s *Store) UpdateFederatedProfile(ctx context.Context, input FederatedProfi
 	}
 	// Final verification.
 	statements = append(statements, rhiza.SQLStatement{
-		SQL:  "SELECT subject FROM identity_users WHERE subject=? AND disabled=0",
-		Args: []any{old.Subject},
+		SQL:      "SELECT subject FROM identity_users WHERE subject=? AND disabled=0",
+		Args:     []any{old.Subject},
 		WantRows: true, ExpectedReturnedRows: &one,
 	})
 	resp, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: requestID, Statements: statements})
@@ -287,5 +295,3 @@ func (s *Store) UpdateFederatedProfile(ctx context.Context, input FederatedProfi
 	}
 	return FederatedProfileUpdateResult{Subject: old.Subject, EmailChanged: emailChanged, AdminChanged: adminChanged}, nil
 }
-
-

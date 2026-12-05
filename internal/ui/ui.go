@@ -4,7 +4,7 @@ package ui
 import (
 	"bytes"
 	"crypto/sha256"
-	_ "embed"
+	"embed"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -20,8 +20,14 @@ const AssetPath = "/auth/v1/ui/"
 //go:embed brand.css
 var brandCSS []byte
 
+//go:embed provider-buttons.css providers/*.svg providers/*.png providers/LICENSE-PocketBase.txt
+var providerAssets embed.FS
+
+//go:embed provider_buttons.html
+var providerTemplates string
+
 var stylesheets = []string{
-	"app.css", "ely-controls.css", "ely-patterns.css", "brand.css",
+	"app.css", "ely-controls.css", "ely-patterns.css", "brand.css", "provider-buttons.css",
 }
 
 var stylesheetVersions = computeStylesheetVersions()
@@ -29,13 +35,9 @@ var stylesheetVersions = computeStylesheetVersions()
 func computeStylesheetVersions() map[string]string {
 	versions := make(map[string]string, len(stylesheets))
 	for _, name := range stylesheets {
-		body := brandCSS
-		if name != "brand.css" {
-			var err error
-			body, err = ely.Files.ReadFile("assets/" + name)
-			if err != nil {
-				continue
-			}
+		body, err := readAsset(name)
+		if err != nil {
+			continue
 		}
 		body = bytes.ReplaceAll(body, []byte("/assets/"), nil)
 		versions[name] = fmt.Sprintf("%x", sha256.Sum256(body))[:12]
@@ -62,7 +64,40 @@ func NewTemplates(name string) (*template.Template, error) {
 			return ""
 		},
 	}).Parse(`{{define "goauthy-head"}}{{$base := uiAssetBase .}}{{range uiStylesheets}}<link rel="stylesheet" href="{{$base}}{{.}}{{uiAssetQuery .}}">
-{{end}}{{end}}{{define "goauthy-brand"}}{{$name := "GoAuthy"}}{{if .Name}}{{$name = .Name}}{{end}}{{if .LogoURL}}<img class="client-login-logo" src="{{.Base}}{{.LogoURL}}" alt="{{$name}}">{{else}}<span class="brand-symbol" aria-hidden="true"></span><span>{{$name}}</span>{{end}}{{end}}`)
+{{end}}{{end}}{{define "goauthy-brand"}}{{$name := "GoAuthy"}}{{if .Name}}{{$name = .Name}}{{end}}{{if .LogoURL}}<img class="client-login-logo" src="{{.Base}}{{.LogoURL}}" alt="{{$name}}">{{else}}<span class="brand-symbol" aria-hidden="true"></span><span>{{$name}}</span>{{end}}{{end}}` + providerTemplates)
+}
+
+func readAsset(name string) ([]byte, error) {
+	if name == "brand.css" {
+		return brandCSS, nil
+	}
+	if name == "provider-buttons.css" || strings.HasPrefix(name, "providers/") {
+		return providerAssets.ReadFile(name)
+	}
+	return ely.Files.ReadFile("assets/" + name)
+}
+
+// ProviderLogoURL returns only bundled artwork; unknown authorities use the
+// template's neutral icon instead of fetching third-party images at sign-in.
+func ProviderLogoURL(prefix, presetID string) string {
+	if presetID == "vkid" {
+		presetID = "vk"
+	}
+	if presetID == "" || strings.ContainsAny(presetID, "/\\.") {
+		return ""
+	}
+	file := presetID + ".svg"
+	if presetID == "naver" {
+		file = "naver.png"
+	}
+	if _, err := providerAssets.ReadFile("providers/" + file); err != nil {
+		return ""
+	}
+	base, err := assetBase(prefix)
+	if err != nil {
+		return ""
+	}
+	return base + "providers/" + file
 }
 
 func assetBase(prefix string) (string, error) {
@@ -91,6 +126,11 @@ func BindAssets(mux *http.ServeMux) error {
 		"ely/fonts/Inter-SemiBold.ttf", "ely/fonts/Inter-Italic.ttf",
 		"ely/fonts/JetBrainsMono-Regular.ttf", "ely/fonts/JetBrainsMono-Medium.ttf",
 	)
+	if icons, err := providerAssets.ReadDir("providers"); err == nil {
+		for _, icon := range icons {
+			names = append(names, "providers/"+icon.Name())
+		}
+	}
 	if icons, err := ely.Files.ReadDir("assets/ely/icons"); err == nil {
 		for _, entry := range icons {
 			if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".svg") {
@@ -99,19 +139,19 @@ func BindAssets(mux *http.ServeMux) error {
 		}
 	}
 	for _, name := range names {
-		body := brandCSS
-		if name != "brand.css" {
-			var err error
-			body, err = ely.Files.ReadFile("assets/" + name)
-			if err != nil {
-				return fmt.Errorf("read Ely asset %s: %w", name, err)
-			}
+		body, err := readAsset(name)
+		if err != nil {
+			return fmt.Errorf("read UI asset %s: %w", name, err)
 		}
 		contentType := "font/woff2"
 		if strings.HasSuffix(name, ".ttf") {
 			contentType = "font/ttf"
 		} else if strings.HasSuffix(name, ".svg") {
 			contentType = "image/svg+xml"
+		} else if strings.HasSuffix(name, ".txt") {
+			contentType = "text/plain; charset=utf-8"
+		} else if strings.HasSuffix(name, ".png") {
+			contentType = "image/png"
 		} else if strings.HasSuffix(name, ".js") {
 			contentType = "text/javascript; charset=utf-8"
 		} else if strings.HasSuffix(name, ".css") {

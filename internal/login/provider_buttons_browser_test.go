@@ -1,0 +1,222 @@
+package login
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strconv"
+	"testing"
+
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/input"
+	"github.com/chromedp/chromedp"
+	"github.com/mrchypark/goauthy/internal/branding"
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+	"github.com/mrchypark/goauthy/internal/ui"
+)
+
+func TestProviderButtonsBrowser(t *testing.T) {
+	providers := []UpstreamProvider{
+		{ID: "google", Name: "Google", LogoURL: ui.ProviderLogoURL("", "google"), CallbackURI: "https://issuer.example/upstream/google/callback"},
+		{ID: "vkid", Name: "VK ID", LogoURL: ui.ProviderLogoURL("", "vkid"), CallbackURI: "https://issuer.example/upstream/vkid/callback"},
+		{ID: "github", Name: "GitHub", LogoURL: ui.ProviderLogoURL("", "github"), CallbackURI: "https://issuer.example/upstream/github/callback"},
+		{ID: "apple", Name: "Apple", LogoURL: ui.ProviderLogoURL("", "apple"), CallbackURI: "https://issuer.example/upstream/apple/callback"},
+		{ID: "unknown", Name: "Independent Provider", CallbackURI: "https://issuer.example/upstream/unknown/callback"},
+		{ID: "long", Name: "A provider with a deliberately long sign-in name for narrow screens", CallbackURI: "https://issuer.example/upstream/long/callback"},
+	}
+
+	for _, tc := range []struct {
+		name      string
+		providers []UpstreamProvider
+	}{
+		{name: "two providers", providers: providers[:2]},
+		{name: "six providers with long name", providers: providers},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := providerButtonsBrowserServer(t, tc.providers)
+			defer server.Close()
+			ctx := testbrowser.Start(t)
+
+			for _, scheme := range []string{"light", "dark"} {
+				for _, viewport := range []struct{ width, height int64 }{{1280, 900}, {390, 844}, {320, 640}} {
+					providerButtonsNavigate(t, ctx, server.URL, scheme, viewport.width, viewport.height)
+					providerButtonsAssertLayout(t, ctx, len(tc.providers), len(tc.providers) > 4)
+				}
+			}
+
+			providerButtonsNavigate(t, ctx, server.URL, "light", 390, 844)
+			providerButtonsAssertKeyboard(t, ctx, len(tc.providers) > 4)
+			providerButtonsAssertInPlaceLocale(t, ctx, len(tc.providers))
+
+			if len(tc.providers) == 2 {
+				providerButtonsCapture(t, ctx, server.URL)
+			}
+		})
+	}
+}
+
+func providerButtonsBrowserServer(t *testing.T, providers []UpstreamProvider) *httptest.Server {
+	t.Helper()
+	h := testHandler(t)
+	h.SetUpstreamProviderCatalog(func(_ context.Context) ([]UpstreamProvider, error) { return providers, nil })
+	mux := http.NewServeMux()
+	mux.Handle("/account/login", h.AccountLoginHandler(false))
+	mux.Handle("/auth/v1/theme/global.css", branding.GlobalCSSHandler())
+	mux.Handle("/auth/v1/branding/{name}", branding.BrandAssetHandler())
+	if err := ui.BindAssets(mux); err != nil {
+		t.Fatal(err)
+	}
+	return httptest.NewServer(mux)
+}
+
+func providerButtonsNavigate(t *testing.T, ctx context.Context, baseURL, scheme string, width, height int64) {
+	t.Helper()
+	var luminance float64
+	if err := chromedp.Run(ctx,
+		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}}),
+		chromedp.EmulateViewport(width, height),
+		chromedp.Navigate(baseURL+"/account/login"),
+		chromedp.WaitVisible(`.provider-button`),
+		chromedp.Poll(`document.readyState === 'complete' && !!globalThis.GoAuthyI18n`, nil),
+		chromedp.Evaluate(`(() => {
+			const rgb = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number);
+			return rgb && rgb.length === 3 ? (rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722) / 255 : -1;
+		})()`, &luminance),
+	); err != nil {
+		t.Fatalf("navigate %s %dx%d: %v", scheme, width, height, err)
+	}
+	if (scheme == "light" && luminance < .65) || (scheme == "dark" && luminance > .25) {
+		t.Fatalf("theme %s %dx%d background luminance=%0.3f", scheme, width, height, luminance)
+	}
+}
+
+func providerButtonsAssertLayout(t *testing.T, ctx context.Context, total int, expectMore bool) {
+	t.Helper()
+	var state struct {
+		Overflow       bool
+		Visible        int
+		Total          int
+		Icons20        bool
+		LabelsCentered bool
+		LabelsFit      bool
+		More           bool
+	}
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		const buttons = [...document.querySelectorAll('.provider-button')];
+		const visible = buttons.filter(button => !button.closest('details') || button.closest('details').open);
+		const icons = visible.map(button => button.querySelector('.provider-button__icon > :is(img,svg)'));
+		return {
+			overflow: document.documentElement.scrollWidth > innerWidth + 1,
+			visible: visible.length,
+			total: buttons.length,
+			icons20: icons.every(icon => icon && Math.abs(icon.getBoundingClientRect().width - 20) < .1 && Math.abs(icon.getBoundingClientRect().height - 20) < .1 && (icon.tagName !== 'IMG' || (icon.complete && icon.naturalWidth > 0 && icon.naturalHeight > 0))),
+			labelsCentered: visible.every(button => {
+				const label = button.querySelector('.provider-button__label');
+				const row = button.getBoundingClientRect();
+				const text = label.getBoundingClientRect();
+				return row.height >= 44 && Math.abs((text.left + text.width / 2) - (row.left + row.width / 2)) <= 1;
+			}),
+			labelsFit: buttons.every(button => {
+				const label = button.querySelector('.provider-button__label');
+				return label.scrollWidth <= label.clientWidth + 1;
+			}),
+			more: !!document.querySelector('.provider-more')
+		};
+	})()`, &state)); err != nil {
+		t.Fatal(err)
+	}
+	wantVisible := total
+	if expectMore {
+		wantVisible = 4
+	}
+	if state.Overflow || state.Total != total || state.Visible != wantVisible || !state.Icons20 || !state.LabelsCentered || !state.LabelsFit || state.More != expectMore {
+		t.Fatalf("provider layout=%+v total=%d expectMore=%v", state, total, expectMore)
+	}
+}
+
+func providerButtonsAssertKeyboard(t *testing.T, ctx context.Context, expectMore bool) {
+	t.Helper()
+	if expectMore {
+		var closed bool
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('.provider-more').open`, &closed)); err != nil || !closed {
+			t.Fatalf("provider disclosure closed=%v err=%v", closed, err)
+		}
+		if err := chromedp.Run(ctx, chromedp.Click(`.provider-more > summary`, chromedp.ByQuery), chromedp.WaitVisible(`.provider-more[open] .provider-button`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := chromedp.Run(ctx, chromedp.Click(`input[name=username]`, chromedp.ByQuery)); err != nil {
+		t.Fatal(err)
+	}
+	var focused bool
+	for range 10 {
+		if err := chromedp.Run(ctx,
+			input.DispatchKeyEvent(input.KeyDown).WithKey("Tab").WithCode("Tab"),
+			input.DispatchKeyEvent(input.KeyUp).WithKey("Tab").WithCode("Tab"),
+			chromedp.Evaluate(`document.activeElement?.matches('.provider-button') && getComputedStyle(document.activeElement).outlineStyle !== 'none'`, &focused),
+		); err != nil {
+			t.Fatal(err)
+		}
+		if focused {
+			break
+		}
+	}
+	var reachable bool
+	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		const buttons = [...document.querySelectorAll('.provider-button')];
+		return buttons.length > 0 && buttons.every(button => button.tabIndex === 0 && button.hasAttribute('href'));
+	})()`, &reachable)); err != nil || !focused || !reachable {
+		t.Fatalf("provider keyboard focus=%v reachable=%v err=%v", focused, reachable, err)
+	}
+}
+
+func providerButtonsAssertInPlaceLocale(t *testing.T, ctx context.Context, total int) {
+	t.Helper()
+	for _, tc := range []struct{ language, prefix string }{{"ko", "Google 계정으로 계속하기"}, {"en", "Continue with Google"}} {
+		var valid bool
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+			const select = document.querySelector('[data-language-select]');
+			select.value = '`+tc.language+`';
+			select.dispatchEvent(new Event('change', {bubbles: true}));
+			return document.documentElement.lang === '`+tc.language+`' &&
+				document.querySelector('.provider-button__label')?.textContent.trim() === '`+tc.prefix+`' &&
+				document.querySelectorAll('.provider-button__icon > :is(img,svg)').length === `+strconv.Itoa(total)+`;
+		})()`, &valid)); err != nil || !valid {
+			t.Fatalf("locale %s valid=%v err=%v", tc.language, valid, err)
+		}
+	}
+}
+
+func providerButtonsCapture(t *testing.T, ctx context.Context, baseURL string) {
+	t.Helper()
+	directory := os.Getenv("GOAUTHY_PROVIDER_CAPTURE_DIR")
+	if directory == "" {
+		return
+	}
+	if err := os.MkdirAll(directory, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, capture := range []struct {
+		name          string
+		scheme        string
+		width, height int64
+	}{
+		{name: "desktop.png", scheme: "light", width: 1280, height: 900},
+		{name: "mobile.png", scheme: "light", width: 390, height: 844},
+		{name: "dark.png", scheme: "dark", width: 1280, height: 900},
+	} {
+		providerButtonsNavigate(t, ctx, baseURL, capture.scheme, capture.width, capture.height)
+		var image []byte
+		if err := chromedp.Run(ctx,
+			chromedp.Evaluate(`(() => { const select = document.querySelector('[data-language-select]'); select.value = 'ko'; select.dispatchEvent(new Event('change', {bubbles:true})); })()`, nil),
+			chromedp.Poll(`document.querySelector('.provider-button__label').textContent.trim() === 'Google 계정으로 계속하기'`, nil),
+			chromedp.FullScreenshot(&image, 90)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(directory, capture.name), image, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

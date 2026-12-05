@@ -119,8 +119,8 @@ func GenerateAuthorizationURL(
 		ClientID:             cfg.ClientID,
 		Scopes:               params.Scopes,
 		CallbackURI:          params.CallbackURI,
-			ProviderSource:      params.ProviderSource,
-			RuntimeVersion:     params.RuntimeVersion,
+		ProviderSource:       params.ProviderSource,
+		RuntimeVersion:       params.RuntimeVersion,
 		ExpiresAt:            now.Add(10 * time.Minute),
 		CreatedAt:            now,
 	}
@@ -147,6 +147,9 @@ func GenerateAuthorizationURL(
 	if cfg.EffectiveProtocol().UsePKCE {
 		q.Set("code_challenge", challenge)
 		q.Set("code_challenge_method", "S256")
+		if isVKID(cfg) {
+			q.Set("code_challenge_method", "s256")
+		}
 	} else {
 		q.Del("code_challenge")
 		q.Del("code_challenge_method")

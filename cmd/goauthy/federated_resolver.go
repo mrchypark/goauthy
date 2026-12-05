@@ -93,6 +93,22 @@ func (r *FederatedIdentityResolver) resolveVerified(ctx context.Context, vi upst
 	}
 
 	// 4. Onboarding: create a new federated identity.
+	// OAuth profile email is deliberately unverified. It can create an account
+	// under the existing uniqueness fence, but cannot auto-link or grant roles.
+	if vi.Config.NormalizedKind() == upstreamprovider.ProviderKindOAuthUserInfo &&
+		vi.Config.ProviderSource == "registry" && vi.Config.AutoOnboarding &&
+		vi.OAuthProfile != nil && vi.OAuthProfile.Email != "" {
+		result, err := r.IdentityStore.CreateFederatedIdentity(ctx, identity.FederatedCreationInput{
+			Subject: vi.Subject,
+			Config: identity.FederatedConfigSnapshot{Source: vi.Config.ProviderSource, Version: vi.Config.RuntimeVersion,
+				Issuer: vi.Config.Issuer, ClientID: vi.Config.ClientID, Kind: string(vi.Config.NormalizedKind()), AutoOnboarding: true},
+			Email: vi.OAuthProfile.Email,
+		})
+		if err != nil {
+			return "", err
+		}
+		return result.Subject, nil
+	}
 	if vi.Config.AutoOnboarding && vi.IDTokenClaims != nil && vi.IDTokenClaims.Email != nil && *vi.IDTokenClaims.Email != "" {
 		emailVerified := vi.IDTokenClaims.EmailVerified != nil && *vi.IDTokenClaims.EmailVerified
 		result, createErr := r.IdentityStore.CreateFederatedIdentity(ctx, identity.FederatedCreationInput{

@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/storage"
@@ -14,6 +15,10 @@ import (
 
 // ErrProviderExists indicates the provider ID is already taken during create.
 var ErrProviderExists = errors.New("upstream provider: already exists")
+
+// ErrProviderAuthorityLinked indicates that linked identities prevent an
+// authority change. Create a new provider and relink identities instead.
+var ErrProviderAuthorityLinked = errors.New("upstream provider: authority is linked")
 
 // authProvidersGroup is the exact apikey authorization group for auth-provider
 // mutations. It must match the valid group string in apikey.validGroup.
@@ -59,7 +64,7 @@ func (s *RegistryStore) CreateAuthorized(ctx context.Context, providerID, reques
 		return ProviderDocument{}, err
 	}
 	stmt := providerInsertStatement(providerID, req, encryptedSecret, requestID)
-	version, err := generateRuntimeVersion()
+	version, err := providerRuntimeVersion(req)
 	if err != nil {
 		return ProviderDocument{}, fmt.Errorf("generate runtime version: %w", err)
 	}
@@ -125,11 +130,11 @@ func (s *RegistryStore) UpdateAuthorized(ctx context.Context, providerID, reques
 		return ProviderDocument{}, err
 	}
 	stmt := providerUpdateStatement(providerID, req, encryptedSecret, requestID)
-	version, err := generateRuntimeVersion()
+	version, err := providerRuntimeVersion(req)
 	if err != nil {
 		return ProviderDocument{}, fmt.Errorf("generate runtime version: %w", err)
 	}
-	versionStmt := providerVersionUpsertStatement(providerID, version, requestID)
+	versionStmt := providerVersionUpsertStatement(providerID, version, requestID, req)
 
 	if writerKeyID != "" {
 		response, authorized, err := keys.RunEnvelopeMutation(ctx, writerKeyID, principal, authProvidersGroup, apikey.Update, requestID, []rhiza.SQLStatement{stmt, versionStmt})
@@ -140,7 +145,7 @@ func (s *RegistryStore) UpdateAuthorized(ctx context.Context, providerID, reques
 			return ProviderDocument{}, apikey.ErrForbidden
 		}
 		if response.RowsAffected < 4 {
-			return ProviderDocument{}, ErrProviderNotFound
+			return ProviderDocument{}, s.updateFailure(ctx, providerID)
 		}
 	} else {
 		response, authorized, err := keys.RunMutation(ctx, principal, authProvidersGroup, apikey.Update, requestID, []rhiza.SQLStatement{stmt, versionStmt})
@@ -151,7 +156,7 @@ func (s *RegistryStore) UpdateAuthorized(ctx context.Context, providerID, reques
 			return ProviderDocument{}, apikey.ErrForbidden
 		}
 		if response.RowsAffected < 4 {
-			return ProviderDocument{}, ErrProviderNotFound
+			return ProviderDocument{}, s.updateFailure(ctx, providerID)
 		}
 	}
 
@@ -196,7 +201,7 @@ func providerInsertStatement(providerID string, req ProviderRequest, encryptedSe
 // authorization guard. Secret is set to NULL when encryptedSecret is nil.
 func providerUpdateStatement(providerID string, req ProviderRequest, encryptedSecret []byte, requestID string) rhiza.SQLStatement {
 	return rhiza.SQLStatement{
-		SQL: `UPDATE auth_providers SET enabled=?,name=?,typ=?,issuer=?,authorization_endpoint=?,token_endpoint=?,userinfo_endpoint=?,client_id=?,secret=?,scope=?,admin_claim_path=?,admin_claim_value=?,mfa_claim_path=?,mfa_claim_value=?,use_pkce=?,client_secret_basic=?,client_secret_post=?,jwks_endpoint=?,auto_onboarding=?,auto_link=? WHERE id=? AND EXISTS (SELECT 1 FROM auth_providers WHERE id=?) AND ` + apikey.GuardExistsSQL(),
+		SQL: `UPDATE auth_providers SET enabled=?,name=?,typ=?,issuer=?,authorization_endpoint=?,token_endpoint=?,userinfo_endpoint=?,client_id=?,secret=?,scope=?,admin_claim_path=?,admin_claim_value=?,mfa_claim_path=?,mfa_claim_value=?,use_pkce=?,client_secret_basic=?,client_secret_post=?,jwks_endpoint=?,auto_onboarding=?,auto_link=? WHERE id=? AND (NOT EXISTS (SELECT 1 FROM identity_external_links WHERE provider_id=?) OR (` + providerAuthorityUnchangedSQL() + `)) AND ` + apikey.GuardExistsSQL(),
 		Args: []any{
 			boolInt64(req.Enabled),
 			req.Name,
@@ -220,15 +225,62 @@ func providerUpdateStatement(providerID string, req ProviderRequest, encryptedSe
 			boolInt64(req.AutoLink),
 			providerID,
 			providerID,
+			string(req.Typ),
+			req.Issuer,
+			req.AuthorizationEndpoint,
+			req.TokenEndpoint,
+			req.UserinfoEndpoint,
+			req.ClientID,
+			optionalArg(req.JWKS),
 			requestID,
 		},
 	}
+}
+
+func providerAuthorityUnchangedSQL() string {
+	return `typ IS ? AND issuer IS ? AND authorization_endpoint IS ? AND token_endpoint IS ? AND userinfo_endpoint IS ? AND client_id IS ? AND jwks_endpoint IS ?`
+}
+
+func providerAuthorityArgs(req ProviderRequest) []any {
+	return []any{string(req.Typ), req.Issuer, req.AuthorizationEndpoint, req.TokenEndpoint, req.UserinfoEndpoint, req.ClientID, optionalArg(req.JWKS)}
+}
+
+// updateFailure classifies a guarded update failure after authorization has
+// succeeded. The SQL guard itself makes the decision atomically.
+func (s *RegistryStore) updateFailure(ctx context.Context, providerID string) error {
+	exists, err := providerRowExists(ctx, s.db, providerID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return ErrProviderNotFound
+	}
+	linked, err := providerHasExternalLinks(ctx, s.db, providerID)
+	if err != nil {
+		return err
+	}
+	if linked {
+		return ErrProviderAuthorityLinked
+	}
+	return ErrProviderNotFound
 }
 
 func providerRowExists(ctx context.Context, db storage.Database, id string) (bool, error) {
 	result, err := db.Query(ctx, rhiza.QueryRequest{
 		SQL:         `SELECT 1 FROM auth_providers WHERE id=?`,
 		Args:        []any{id},
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return false, err
+	}
+	return len(result.Rows) > 0, nil
+}
+
+func providerHasExternalLinks(ctx context.Context, db storage.Database, providerID string) (bool, error) {
+	result, err := db.Query(ctx, rhiza.QueryRequest{
+		SQL:         `SELECT 1 FROM identity_external_links WHERE provider_id=?`,
+		Args:        []any{providerID},
 		Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -295,11 +347,11 @@ func providerVersionInsertStatement(providerID, version, requestID string) rhiza
 // authorization guard fences the mutation. This replaces a plain UPDATE
 // so that UpdateAuthorized succeeds even when seeded providers lack a
 // version row.
-func providerVersionUpsertStatement(providerID, version, requestID string) rhiza.SQLStatement {
+func providerVersionUpsertStatement(providerID, version, requestID string, req ProviderRequest) rhiza.SQLStatement {
 	return rhiza.SQLStatement{
 		SQL: "INSERT INTO auth_provider_runtime_versions(provider_id,version) SELECT ?,? " +
-			"WHERE EXISTS (SELECT 1 FROM auth_providers WHERE id=?) AND " + apikey.GuardExistsSQL() +
-			" ON CONFLICT(provider_id) DO UPDATE SET version=excluded.version",
-		Args: []any{providerID, version, providerID, requestID},
+			"WHERE EXISTS (SELECT 1 FROM auth_providers WHERE id=? AND (NOT EXISTS (SELECT 1 FROM identity_external_links WHERE provider_id=?) OR (" + providerAuthorityUnchangedSQL() + "))) AND " + apikey.GuardExistsSQL() +
+			" ON CONFLICT(provider_id) DO UPDATE SET version=CASE WHEN auth_provider_runtime_versions.version LIKE 'profile-v1/%' THEN ? ELSE excluded.version END",
+		Args: append([]any{providerID, version[strings.LastIndex(version, "/")+1:], providerID, providerID}, append(providerAuthorityArgs(req), requestID, version)...),
 	}
 }

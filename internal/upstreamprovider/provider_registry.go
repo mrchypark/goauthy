@@ -64,7 +64,7 @@ func (s *RegistryStore) List(ctx context.Context) ([]ProviderDocument, error) {
 		return nil, ErrInvalidConfig
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:         `SELECT ` + providerRegistryColumns + ` FROM auth_providers ORDER BY name,id`,
+		SQL:         `SELECT p.` + providerRegistryColumns + ` FROM auth_providers p LEFT JOIN auth_provider_display_order o ON o.provider_id=p.id ORDER BY o.position IS NULL,o.position,p.name,p.id`,
 		Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {

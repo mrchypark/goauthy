@@ -1,7 +1,7 @@
 async function dashboard() {
   const areas = [
     ['Identity', [['users', 'Users'], ['roles', 'Roles'], ['groups', 'Groups']]],
-    ['Applications', [['clients', 'OAuth clients'], ['collections', 'Collections'], ['providers', 'SaaS providers']]],
+    ['Applications', [['clients', 'OAuth clients'], ['login-providers', 'Login providers'], ['collections', 'Collections'], ['providers', 'SaaS providers']]],
     ['Operations', [['sessions', 'Sessions'], ['events', 'Events'], ['api-keys', 'API keys']]]
   ];
   shell('Overview', '', '<div class="overview-account ui-card"><div><p class="eyebrow">' + t('Signed in as') + '</p><p id="overview-identity" role="status">' + t('Loading account…') + '</p></div><a data-slot="button" data-variant="secondary" href="/account">' + t('Account settings ↗') + '</a></div>' +

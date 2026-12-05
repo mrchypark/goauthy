@@ -162,6 +162,7 @@ func addAccountOperations(doc *openapi3.T, features Features) error {
 		for _, suffix := range []string{"start", "callback"} {
 			add("/upstream/{providerID}/"+suffix, "get", "upstream"+suffix, "Upstream provider "+suffix, 302)
 		}
+		add("/upstream/{providerID}/callback", "post", "upstreamAppleCallbackFormPost", "Receive Apple's upstream form_post callback", 303)
 	}
 	if features.WebID {
 		add("/auth/{subject}/profile", "get", "webIDProfile", "Get a WebID profile", 200)
@@ -309,6 +310,10 @@ func addAccountOperations(doc *openapi3.T, features Features) error {
 		for _, field := range []string{"state", "code", "error"} {
 			doc.Paths.Value("/upstream/{providerID}/callback").Get.AddParameter(openapi3.NewQueryParameter(field).WithSchema(str))
 		}
+		appleCallback := doc.Paths.Value("/upstream/{providerID}/callback").Post
+		appleCallback.Security = &openapi3.SecurityRequirements{}
+		appleCallback.Description = "Apple OIDC form_post callback only. The request must have exactly one application/x-www-form-urlencoded Content-Type, no query string, and non-empty state and code form fields exactly once; error is rejected. The form body is limited to 16 KiB. A valid request redirects with 303 to the registered GET callback, which performs the normal state, session, nonce, code-exchange, and identity checks. Invalid Apple form posts return 400; POST callbacks for other providers return 405."
+		appleCallback.RequestBody = &openapi3.RequestBodyRef{Value: openapi3.NewRequestBody().WithRequired(true).WithSchema(openapi3.NewObjectSchema().WithProperty("state", str).WithProperty("code", str).WithRequired([]string{"state", "code"}), []string{"application/x-www-form-urlencoded"})}
 	}
 	for _, item := range doc.Paths.Map() {
 		for _, op := range item.Operations() {

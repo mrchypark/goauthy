@@ -24,6 +24,7 @@ GoAuthy runs as a single binary (`cmd/goauthy`) with no external database server
 ## Subdirectories & System Boundaries
 
 - `cmd`: [./cmd/README.md](./cmd/README.md) — Executable entrypoints for GoAuthy server, backup/secrets/password CLIs, `goauthy-rhiza-init`, demo RP, and E2E test fixtures.
+- `examples`: [GOID and ORBIT](./examples/goid-orbit/README.md) — Branded identity-provider and product examples, separate from the production server.
 - `internal`: [./internal/README.md](./internal/README.md) — Core GoAuthy domain, OAuth/OIDC protocol, Rhiza persistence, cryptography, security middleware, and UI packages.
 - `deploy`: [./deploy/README.md](./deploy/README.md) — Kubernetes/Kustomize deployment profiles, Kind cluster configs, E2E fixture overlays, and Dockerfiles.
 - `scripts`: [./scripts/README.md](./scripts/README.md) — Operational, standalone/Kind E2E orchestration, backup/restore, chaos, and qualification scripts.

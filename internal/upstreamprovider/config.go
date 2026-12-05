@@ -94,11 +94,11 @@ type Config struct {
 	// AllowPrivate permits outbound token-exchange and JWKS requests to private
 	// or loopback IP addresses (e.g. internal enterprise IdPs); link-local/metadata
 	// addresses remain blocked.
-	AllowPrivate          bool
-	AdminClaimPath        *string
-	AdminClaimValue       *string
-	MFAClaimPath          *string
-	MFAClaimValue         *string
+	AllowPrivate    bool
+	AdminClaimPath  *string
+	AdminClaimValue *string
+	MFAClaimPath    *string
+	MFAClaimValue   *string
 }
 
 // NormalizedKind returns the configured provider kind. Empty and oidc values
@@ -216,8 +216,17 @@ func (c *Config) Validate() error {
 		if err := validateURL(c.UserInfoEndpoint, false); err != nil {
 			return err
 		}
-		if !c.EffectiveProtocol().UsePKCE {
+		if strings.HasPrefix(c.RuntimeVersion, "profile-v1/") && catalogProfile(*c) == nil {
 			return ErrInvalidConfig
+		}
+		if !c.EffectiveProtocol().UsePKCE && catalogProfile(*c) == nil {
+			return ErrInvalidConfig
+		}
+		if preset := catalogProfile(*c); preset != nil && preset.PublicClient {
+			protocol := c.EffectiveProtocol()
+			if !protocol.UsePKCE || protocol.ClientSecretBasic || protocol.ClientSecretPost {
+				return ErrInvalidConfig
+			}
 		}
 		// JWKS is not required; presence is rejected.
 		if c.JWKSURI != "" {

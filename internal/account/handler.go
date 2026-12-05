@@ -691,6 +691,13 @@ func (h *Handler) LinkExternalWithSession(ctx context.Context, proof upstreampro
 		return upstreamprovider.LinkDecisionNone, ErrExternalLinkSession
 	}
 	guard, args := h.browser.SessionAuthorizationGuard(proof.Session, proof.PeerIP)
+	if external.IdentityNamespace != "" {
+		if proof.ProviderVersion == "" {
+			return upstreamprovider.LinkDecisionNone, ErrExternalLinkSession
+		}
+		guard = "(" + guard + ") AND EXISTS (SELECT 1 FROM auth_providers p JOIN auth_provider_runtime_versions rv ON rv.provider_id=p.id WHERE p.id=? AND p.enabled=1 AND rv.version=?)"
+		args = append(args, external.ProviderID, proof.ProviderVersion)
+	}
 	return h.identity.LinkExternalWithGuard(ctx, proof.Session.Subject, external, guard, args, now)
 }
 

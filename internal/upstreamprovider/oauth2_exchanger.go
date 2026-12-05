@@ -47,6 +47,12 @@ type OAuth2TokenExchanger struct {
 	client  *http.Client
 }
 
+type authorizationStateKey struct{}
+
+func authorizationCodeContext(ctx context.Context, state string) context.Context {
+	return context.WithValue(ctx, authorizationStateKey{}, state)
+}
+
 // NewOAuth2TokenExchanger creates an exchanger for the configured providers.
 // It copies caller-owned maps and deep-copies Protocol pointer fields so the
 // caller can safely mutate its data after construction.
@@ -75,6 +81,13 @@ func NewOAuth2TokenExchanger(configs map[string]Config, secrets map[string]strin
 	// Legacy path: nil Protocol fields require a non-empty secret.
 	for id, cfg := range clonedConfigs {
 		if cfg.Protocol.isZero() && clonedSecrets[id] == "" {
+			return nil, ErrInvalidConfig
+		}
+		if preset := catalogProfile(cfg); preset != nil && !preset.PublicClient && (clonedSecrets[id] == "" || !(cfg.EffectiveProtocol().ClientSecretBasic || cfg.EffectiveProtocol().ClientSecretPost)) {
+			return nil, ErrInvalidConfig
+		}
+		if cfg.NormalizedKind() == ProviderKindOAuthUserInfo && !cfg.EffectiveProtocol().UsePKCE &&
+			(clonedSecrets[id] == "" || !(cfg.EffectiveProtocol().ClientSecretBasic || cfg.EffectiveProtocol().ClientSecretPost)) {
 			return nil, ErrInvalidConfig
 		}
 	}
@@ -165,6 +178,22 @@ func (e *OAuth2TokenExchanger) exchangeCodeExplicit(ctx context.Context, provide
 	form.Set("code", code)
 	form.Set("client_id", cfg.ClientID)
 	form.Set("redirect_uri", callbackURI)
+	if isVKID(cfg) {
+		state, _ := ctx.Value(authorizationStateKey{}).(string)
+		deviceID, _ := ctx.Value(vkidDeviceIDKey{}).(string)
+		if state == "" || !validVKIDDeviceID(deviceID) {
+			return nil, errTokenExchange
+		}
+		form.Set("state", state)
+		form.Set("device_id", deviceID)
+	}
+	if preset := catalogProfile(cfg); preset != nil && preset.ID == "naver" {
+		state, _ := ctx.Value(authorizationStateKey{}).(string)
+		if state == "" {
+			return nil, errTokenExchange
+		}
+		form.Set("state", state)
+	}
 	if proto.UsePKCE {
 		form.Set("code_verifier", pkceVerifier)
 	}
@@ -172,6 +201,8 @@ func (e *OAuth2TokenExchanger) exchangeCodeExplicit(ctx context.Context, provide
 		form.Set("client_secret", secret)
 	}
 
+	// VK ID also accepts the complete POST form (official Android SDK),
+	// which keeps the PKCE verifier and device ID out of request URLs.
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cfg.TokenEndpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, errTokenExchange
@@ -205,6 +236,9 @@ func (e *OAuth2TokenExchanger) exchangeCodeExplicit(ctx context.Context, provide
 		return nil, errTokenExchange
 	}
 	// Decode exactly one JSON object; reject trailing non-whitespace.
+	if isVKID(cfg) {
+		return e.exchangeVKIDToken(ctx, providerID, cfg, data)
+	}
 	var tokenResp tokenResponse
 	if err := json.Unmarshal(data, &tokenResp); err != nil {
 		return nil, errTokenExchange
@@ -230,10 +264,26 @@ func (e *OAuth2TokenExchanger) exchangeCodeExplicit(ctx context.Context, provide
 		if tokenResp.AccessToken == "" {
 			return nil, errTokenExchange
 		}
-		if !strings.EqualFold(tokenResp.TokenType, "bearer") {
+		if !strings.EqualFold(tokenResp.TokenType, "bearer") && !(tokenResp.TokenType == "" && catalogProfile(cfg) != nil) {
 			return nil, errTokenExchange
 		}
-		return e.exchangeOAuthUserInfo(ctx, providerID, cfg, tokenResp.AccessToken)
+		// VK's legacy API supplies the optional email in the token response,
+		// not users.get. It can only supply an unverified onboarding profile.
+		var vkEmail string
+		if preset := catalogProfile(cfg); preset != nil && preset.ID == "vk" {
+			var extras struct {
+				Email string `json:"email"`
+			}
+			if strictProviderJSON(data, &extras) != nil {
+				return nil, errTokenExchange
+			}
+			vkEmail = extras.Email
+		}
+		result, err := e.exchangeOAuthUserInfo(ctx, providerID, cfg, tokenResp.AccessToken)
+		if err == nil && vkEmail != "" {
+			result.OAuthProfile = &OAuthProfile{Email: vkEmail}
+		}
+		return result, err
 	}
 
 	// OIDC requires an id_token; userinfo-only is only valid for

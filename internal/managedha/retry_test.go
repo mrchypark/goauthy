@@ -2,7 +2,10 @@ package managedha
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -11,6 +14,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 	"github.com/mrchypark/rhiza/pkg/managedsql"
+	"github.com/mrchypark/rhiza/pkg/network"
 	"github.com/mrchypark/rhiza/pkg/quepaxa"
 )
 
@@ -33,12 +37,15 @@ type retryStubHost struct {
 	statusErrs  []error
 	recoverErrs []error
 
-	executeCalls int
-	queryCalls   int
-	kvGetCalls   int
-	kvCASCalls   int
-	statusCalls  int
-	recoverCalls int
+	executeCalls   int
+	queryCalls     int
+	queryReqs      []rhiza.QueryRequest
+	queryContexts  []context.Context
+	queryResponses []rhiza.QueryResponse
+	kvGetCalls     int
+	kvCASCalls     int
+	statusCalls    int
+	recoverCalls   int
 }
 
 func popErr(errs *[]error) error {
@@ -60,14 +67,40 @@ func (h *retryStubHost) Execute(_ context.Context, _ rhiza.ExecuteRequest) (rhiz
 	return rhiza.ExecuteResponse{MutationReceipt: rhiza.MutationReceipt{Status: rhiza.MutationCommitted, Slot: 1}}, nil
 }
 
-func (h *retryStubHost) Query(_ context.Context, _ rhiza.QueryRequest) (rhiza.QueryResponse, error) {
+func (h *retryStubHost) Query(ctx context.Context, req rhiza.QueryRequest) (rhiza.QueryResponse, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.queryCalls++
-	if err := popErr(&h.queryErrs); err != nil {
-		return rhiza.QueryResponse{}, err
+	h.queryReqs = append(h.queryReqs, req)
+	h.queryContexts = append(h.queryContexts, ctx)
+	response := rhiza.QueryResponse{Rows: [][]any{{int64(1)}}}
+	if len(h.queryResponses) > 0 {
+		response = h.queryResponses[0]
+		h.queryResponses = h.queryResponses[1:]
 	}
-	return rhiza.QueryResponse{Rows: [][]any{{int64(1)}}}, nil
+	if err := popErr(&h.queryErrs); err != nil {
+		return response, err
+	}
+	return response, nil
+}
+
+type expiringRetryContext struct {
+	done chan struct{}
+	err  error
+}
+
+func newExpiringRetryContext() *expiringRetryContext {
+	return &expiringRetryContext{done: make(chan struct{})}
+}
+
+func (c *expiringRetryContext) Deadline() (time.Time, bool) { return time.Time{}, false }
+func (c *expiringRetryContext) Done() <-chan struct{}       { return c.done }
+func (c *expiringRetryContext) Err() error                  { return c.err }
+func (c *expiringRetryContext) Value(any) any               { return nil }
+
+func (c *expiringRetryContext) expire() {
+	c.err = context.DeadlineExceeded
+	close(c.done)
 }
 
 func (h *retryStubHost) KVGet(_ context.Context, _ rhiza.KVGetRequest) (rhiza.KVGetResponse, error) {
@@ -270,8 +303,10 @@ func TestRetryingDatabaseSafetyBoundariesNeverRetry(t *testing.T) {
 			if _, err := db.Execute(t.Context(), rhiza.ExecuteRequest{RequestID: "no-retry", SQL: "INSERT INTO t VALUES (1)"}); !errors.Is(err, tc.err) || h.executeCalls != 1 {
 				t.Fatalf("Execute err=%v calls=%d, want 1 call with %v", err, h.executeCalls, tc.err)
 			}
-			if _, err := db.Query(t.Context(), rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable}); !errors.Is(err, tc.err) || h.queryCalls != 1 {
-				t.Fatalf("Query err=%v calls=%d, want 1 call with %v", err, h.queryCalls, tc.err)
+			if !errors.Is(tc.err, context.DeadlineExceeded) {
+				if _, err := db.Query(t.Context(), rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable}); !errors.Is(err, tc.err) || h.queryCalls != 1 {
+					t.Fatalf("Query err=%v calls=%d, want 1 call with %v", err, h.queryCalls, tc.err)
+				}
 			}
 			if _, err := db.KVGet(t.Context(), rhiza.KVGetRequest{Key: "k", Consistency: rhiza.ConsistencyLinearizable}); !errors.Is(err, tc.err) || h.kvGetCalls != 1 {
 				t.Fatalf("KVGet err=%v calls=%d, want 1 call with %v", err, h.kvGetCalls, tc.err)
@@ -323,4 +358,160 @@ func TestRetryingDatabaseSafetyBoundariesNeverRetry(t *testing.T) {
 			t.Fatalf("canceled Execute err=%v calls=%d, want 1 call", err, h.executeCalls)
 		}
 	})
+}
+
+func TestRetryingDatabaseRetriesLiveLinearizableQueryDeadline(t *testing.T) {
+	t.Run("identical request and successful snapshot only", func(t *testing.T) {
+		h := &retryStubHost{queryErrs: []error{errors.Join(context.DeadlineExceeded)}, queryResponses: []rhiza.QueryResponse{
+			{Rows: [][]any{{int64(999)}}, AppliedSlot: 4}, {Rows: [][]any{{int64(7)}}, AppliedSlot: 8},
+		}}
+		req := rhiza.QueryRequest{SQL: "SELECT value FROM fixture WHERE id=?", Args: []any{int64(7)}, Consistency: rhiza.ConsistencyLinearizable}
+		ctx := t.Context()
+		resp, err := fastRetryingDB(h).Query(ctx, req)
+		if err != nil || !reflect.DeepEqual(resp.Rows, [][]any{{int64(7)}}) || resp.AppliedSlot != 8 || h.queryCalls != 2 {
+			t.Fatalf("resp=%+v err=%v calls=%d", resp, err, h.queryCalls)
+		}
+		for i := range h.queryReqs {
+			if !reflect.DeepEqual(h.queryReqs[i], req) || h.queryContexts[i] != ctx {
+				t.Fatalf("attempt %d changed request or caller", i)
+			}
+		}
+	})
+	t.Run("two deadlines exhaust allowance", func(t *testing.T) {
+		h := &retryStubHost{queryErrs: []error{context.DeadlineExceeded, context.DeadlineExceeded, nil}}
+		_, err := fastRetryingDB(h).Query(t.Context(), rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable})
+		if !errors.Is(err, context.DeadlineExceeded) || h.queryCalls != 2 {
+			t.Fatalf("err=%v calls=%d", err, h.queryCalls)
+		}
+	})
+	t.Run("cancellation racing backoff wakeup prevents reissue", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		h := &retryStubHost{queryErrs: []error{context.DeadlineExceeded, nil}}
+		db := fastRetryingDB(h)
+		db.sleep = func(context.Context, time.Duration) error { cancel(); return nil }
+		_, err := db.Query(ctx, rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable})
+		if !errors.Is(err, context.Canceled) || h.queryCalls != 1 {
+			t.Fatalf("err=%v calls=%d", err, h.queryCalls)
+		}
+	})
+	t.Run("caller expiration during backoff prevents reissue", func(t *testing.T) {
+		ctx := newExpiringRetryContext()
+		h := &retryStubHost{queryErrs: []error{context.DeadlineExceeded, nil}}
+		db := fastRetryingDB(h)
+		db.sleep = func(context.Context, time.Duration) error { ctx.expire(); return nil }
+		_, err := db.Query(ctx, rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable})
+		if !errors.Is(err, context.DeadlineExceeded) || h.queryCalls != 1 {
+			t.Fatalf("err=%v calls=%d", err, h.queryCalls)
+		}
+	})
+}
+
+type deadlineIsOnly struct{}
+
+func (deadlineIsOnly) Error() string        { return "context deadline exceeded" }
+func (deadlineIsOnly) Is(target error) bool { return target == context.DeadlineExceeded }
+
+func TestRetryingDatabaseQueryDeadlineSafetyBoundariesNeverRetry(t *testing.T) {
+	hardErrors := []error{
+		context.Canceled, rhiza.ErrCommitUnknown, rhiza.ErrVoterStateLost,
+		rhiza.ErrVoterEnrollmentRequired, rhiza.ErrRequestConflict, rhiza.ErrInvalidRequest,
+		quepaxa.ErrReconfigurationDrain, rhiza.ErrNotReady, rhiza.ErrQuorumUnavailable,
+		rhiza.ErrDurabilityUnavailable, sql.ErrConnDone, errors.New("unclassified WAL failure"),
+		&network.CommitUnknownError{RequestID: "original", Slot: 7, Cause: context.DeadlineExceeded},
+	}
+	for _, hardErr := range hardErrors {
+		for order := 0; order < 2; order++ {
+			t.Run(fmt.Sprintf("%s/order-%d", hardErr, order), func(t *testing.T) {
+				blocked := errors.Join(context.DeadlineExceeded, hardErr)
+				if order == 1 {
+					blocked = errors.Join(hardErr, fmt.Errorf("nested: %w", errors.Join(context.DeadlineExceeded)))
+				}
+				h := &retryStubHost{queryErrs: []error{blocked, nil}}
+				_, err := fastRetryingDB(h).Query(t.Context(), rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable})
+				if err != blocked || h.queryCalls != 1 {
+					t.Fatalf("err=%v calls=%d want unchanged error after one call", err, h.queryCalls)
+				}
+			})
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		err   error
+		calls int
+	}{
+		{"nested pure deadline", fmt.Errorf("inspection: %w", errors.Join(context.DeadlineExceeded, fmt.Errorf("health: %w", context.DeadlineExceeded))), 2},
+		{"text only", errors.New("context deadline exceeded"), 1},
+		{"custom Is only", deadlineIsOnly{}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &retryStubHost{queryErrs: []error{tc.err, nil}}
+			_, err := fastRetryingDB(h).Query(t.Context(), rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable})
+			if h.queryCalls != tc.calls || (tc.calls == 2 && err != nil) || (tc.calls == 1 && err == nil) {
+				t.Fatalf("err=%v calls=%d want=%d", err, h.queryCalls, tc.calls)
+			}
+		})
+	}
+	t.Run("nil caller context", func(t *testing.T) {
+		h := &retryStubHost{queryErrs: []error{context.DeadlineExceeded, nil}}
+		_, err := fastRetryingDB(h).Query(nil, rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable})
+		if !errors.Is(err, context.DeadlineExceeded) || h.queryCalls != 1 {
+			t.Fatalf("err=%v calls=%d", err, h.queryCalls)
+		}
+	})
+	t.Run("expired caller context", func(t *testing.T) {
+		ctx := newExpiringRetryContext()
+		ctx.expire()
+		h := &retryStubHost{queryErrs: []error{context.DeadlineExceeded, nil}}
+		_, err := fastRetryingDB(h).Query(ctx, rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable})
+		if !errors.Is(err, context.DeadlineExceeded) || h.queryCalls != 1 {
+			t.Fatalf("err=%v calls=%d", err, h.queryCalls)
+		}
+	})
+}
+
+func TestRetryingDatabaseQueryDeadlineSharesAttemptBudget(t *testing.T) {
+	admission := errors.New("internal application has unresolved certified history")
+	for _, tc := range []struct {
+		name       string
+		errs       []error
+		max, calls int
+	}{
+		{"interleaved admission does not reset deadline allowance", []error{admission, context.DeadlineExceeded, admission, context.DeadlineExceeded, nil}, 6, 4},
+		{"deadline shares total cap", []error{admission, context.DeadlineExceeded, nil}, 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &retryStubHost{queryErrs: tc.errs}
+			db := fastRetryingDB(h)
+			db.maxAttempts = tc.max
+			_, err := db.Query(t.Context(), rhiza.QueryRequest{SQL: "SELECT 1", Consistency: rhiza.ConsistencyLinearizable})
+			if !errors.Is(err, context.DeadlineExceeded) || h.queryCalls != tc.calls {
+				t.Fatalf("err=%v calls=%d want=%d", err, h.queryCalls, tc.calls)
+			}
+		})
+	}
+}
+
+func TestRetryingDatabaseJoinedDeadlineOperationIsolation(t *testing.T) {
+	deadline := errors.Join(context.DeadlineExceeded)
+	h := &retryStubHost{executeErrs: []error{deadline}, kvCASErrs: []error{deadline}, kvGetErrs: []error{deadline}, statusErrs: []error{deadline}, recoverErrs: []error{deadline}}
+	db := fastRetryingDB(h)
+	ctx := t.Context()
+	db.Execute(ctx, rhiza.ExecuteRequest{RequestID: "deadline-write", SQL: "INSERT INTO t VALUES (1)"})
+	db.KVCAS(ctx, rhiza.KVMutationRequest{RequestID: "deadline-cas", Key: "key"})
+	db.KVGet(ctx, rhiza.KVGetRequest{Key: "key", Consistency: rhiza.ConsistencyLinearizable})
+	db.RequestStatus(ctx, rhiza.RequestStatusRequest{Kind: rhiza.RequestKindSQL, RequestID: "deadline-status"})
+	db.ResolveExecute(ctx, rhiza.ExecuteRequest{RequestID: "deadline-recover", SQL: "SELECT 1"})
+	if h.executeCalls != 1 || h.kvCASCalls != 1 || h.kvGetCalls != 1 || h.statusCalls != 1 || h.recoverCalls != 1 {
+		t.Fatalf("deadline retried outside Query: %+v", h)
+	}
+	for _, consistency := range []string{"", rhiza.ConsistencyLocal} {
+		t.Run("query/"+consistency, func(t *testing.T) {
+			q := &retryStubHost{queryErrs: []error{deadline, nil}}
+			_, err := fastRetryingDB(q).Query(ctx, rhiza.QueryRequest{SQL: "SELECT 1", Consistency: consistency})
+			if !errors.Is(err, context.DeadlineExceeded) || q.queryCalls != 1 {
+				t.Fatalf("err=%v calls=%d", err, q.queryCalls)
+			}
+		})
+	}
 }

@@ -27,9 +27,11 @@
     'Sign-in is temporarily unavailable. Please try again shortly.': '로그인 서비스를 일시적으로 사용할 수 없습니다. 잠시 후 다시 시도하세요.',
     'Password change outcome is unknown. Check the current state before retrying.': '비밀번호 변경 결과를 확인할 수 없습니다. 현재 상태를 확인한 뒤 다시 시도하세요.',
     'Request outcome is unknown. Check the current state before retrying.': '요청 결과를 확인할 수 없습니다. 현재 상태를 확인한 뒤 다시 시도하세요.',
+    'Account and management sign-in': '계정·관리용 로그인', 'Service sign-in': '서비스 로그인',
     'Continue to': '연결 서비스:', 'Sign in with a passkey': '패스키로 로그인',
     'Complete the security key verification to continue.': '계속하려면 등록된 보안 키로 본인을 확인하세요.',
     'Continue with security key': '보안 키로 계속', 'or continue with': '또는',
+    'Continue with {provider}': '{provider} 계정으로 계속하기', 'Other sign-in options': '다른 계정으로 로그인', 'More sign-in options': '다른 로그인 방법',
     'Forgot password?': '비밀번호를 잊으셨나요?', 'Create an account': '계정 만들기',
     'Sign in to manage your account.': '내 계정을 관리하려면 로그인하세요.',
     'Sign in to review the code from your device. Signing in does not approve it.': '기기에 표시된 코드를 확인하려면 로그인하세요. 로그인만으로 접근이 승인되지는 않습니다.',
@@ -41,7 +43,7 @@
     return text.replace(/\{(\w+)\}/g, (match, name) => Object.hasOwn(values, name) ? String(values[name]) : match);
   }
   function translate(root = document) {
-    root.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = el.getAttribute('data-brand-' + language) || el.getAttribute('data-brand-en') || t(el.getAttribute('data-i18n')); });
+    root.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = el.getAttribute('data-brand-' + language) || el.getAttribute('data-brand-en') || t(el.getAttribute('data-i18n'), {provider: el.getAttribute('data-i18n-provider') || ''}); });
     root.querySelectorAll('[data-i18n-label]').forEach(el => { el.setAttribute('aria-label', t(el.getAttribute('data-i18n-label'))); });
   }
   let pending = 0;
