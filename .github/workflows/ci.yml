@@ -39,6 +39,8 @@ jobs:
         run: |
           sh -n scripts/test-object-store-contract.sh
           sh -n scripts/test-rhiza-local-upgrade.sh
+          sh -n scripts/test-container-startup.sh scripts/test-container-startup-test.sh
+          sh scripts/test-container-startup-test.sh
           sh scripts/test-object-store-contract.sh --check-platform linux arm64 linux arm64
           if sh scripts/test-object-store-contract.sh --check-platform linux amd64 linux arm64; then
             echo 'platform guard accepted the CI failure configuration' >&2
