@@ -56,7 +56,7 @@ jobs:
         run: sh scripts/test-object-store-contract.sh
 
       # Synthetic filesystem archive proof; does not qualify app init on clouds.
-      - name: Local archive v0.27.6-0.20261125120454-c43ee9b34bc1 to v0.27.6 compatibility
+      - name: Local archive v0.27.6 to v0.28.0 compatibility
         timeout-minutes: 20
         run: sh scripts/test-rhiza-local-upgrade.sh
 

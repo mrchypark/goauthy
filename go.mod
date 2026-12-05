@@ -18,7 +18,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.0
 	github.com/minio/minio-go/v7 v7.0.95
 	github.com/mrchypark/elysdui v0.22.3
-	github.com/mrchypark/rhiza v0.27.6
+	github.com/mrchypark/rhiza v0.28.0
 	github.com/ncruces/go-sqlite3 v0.35.3
 	github.com/ory/fosite v0.49.0
 	github.com/oschwald/maxminddb-golang v1.13.1
@@ -126,7 +126,7 @@ require (
 	github.com/minio/md5-simd v1.1.2 // indirect
 	github.com/mitchellh/mapstructure v1.5.0 // indirect
 	github.com/mohae/deepcopy v0.0.0-20170929034955-c48cc78d4826 // indirect
-	github.com/mrchypark/latticedb-go v0.13.0 // indirect
+	github.com/mrchypark/latticedb-go v0.17.0 // indirect
 	github.com/ncruces/go-sqlite3-wasm/v3 v3.2.35304 // indirect
 	github.com/ncruces/julianday v1.0.0 // indirect
 	github.com/oasdiff/yaml v0.1.1 // indirect

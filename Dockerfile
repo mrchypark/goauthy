@@ -23,6 +23,7 @@ RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-smtp-sink ./cm
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-scim-fixture ./cmd/goauthy-scim-fixture
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-upstream-fixture ./cmd/goauthy-upstream-fixture
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-saas-oauth-fixture ./cmd/goauthy-saas-oauth-fixture
+RUN mkdir -m 1777 /runtime-tmp
 
 FROM scratch AS backchannel-sink
 
@@ -98,6 +99,7 @@ ENTRYPOINT ["/bin/sh", "/e2e-journal-entrypoint.sh"]
 
 FROM scratch
 
+COPY --from=build --chown=65532:65532 --chmod=1777 /runtime-tmp /tmp
 COPY --from=build /goauthy /goauthy
 COPY --from=build /goauthy-rhiza-init /goauthy-rhiza-init
 COPY --from=build /goauthy-managed-bootstrap /goauthy-managed-bootstrap

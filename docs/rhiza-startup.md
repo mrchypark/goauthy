@@ -1,11 +1,11 @@
 # Rhiza startup close guard
 
-The current integration candidate uses official Rhiza `v0.27.6`,
+The current integration candidate uses official Rhiza `v0.28.0`,
 resolving to upstream commit
-[`07da163b72ab81c3d7e2199e3cdc930210a08155`](https://github.com/mrchypark/rhiza/commit/07da163b72ab81c3d7e2199e3cdc930210a08155).
+[`e37e70f0a5011bd258f1fe7e9402e5a3e374854e`](https://github.com/mrchypark/rhiza/commit/e37e70f0a5011bd258f1fe7e9402e5a3e374854e).
 The bounded integration scope is single-node `standalone-local` object-store
 recovery without an operator; it does not qualify managed HA. See the
-[verification scope and reproduction commands](no-pvc-dr.md#current-v0276-integration).
+[verification scope and reproduction commands](no-pvc-dr.md#current-v0280-integration).
 The earlier v0.21.2 release reconciled a lost Local maintenance-release acknowledgement only
 after stable readback proves the exact expected free control at a changed
 object version. Work errors and cancellation remain errors; this does not
@@ -17,9 +17,17 @@ Older documentation cited the official Rhiza `v0.19.0` release (commit
 [`abb87a0336cba8fee3fd1d9e5a0bf797de5b25b8`](https://github.com/mrchypark/rhiza/commit/abb87a0336cba8fee3fd1d9e5a0bf797de5b25b8),
 [release tag](https://github.com/mrchypark/rhiza/releases/tag/v0.19.0)); that citation
 and the related v0.19.1 pseudo-version describe an earlier build.
-This build uses `github.com/mrchypark/latticedb-go v0.13.0` with a fresh `DataDir`,
+This build uses `github.com/mrchypark/latticedb-go v0.17.0` with a fresh `DataDir`,
 unused cluster ID, and unused object-store namespace. Existing-data migration is
-out of scope and unsupported.
+out of scope and unsupported. Before an upgrade, create and retain a backup: a
+Graph catalog written by LatticeDB Go v0.17.0 cannot be reopened by v0.16.1.
+No in-place downgrade is supported, including for SQL/KV workloads, because
+Graph siblings can share storage. Mixed-version HA and rolling upgrades are not
+qualified. The HA manifests' default `RollingUpdate` is not a qualified upgrade
+procedure. Quiesce writes and verify a restorable pre-upgrade backup before
+terminating `emptyDir` pods. Old and new versions must not coexist. For rollback,
+use fresh storage restored from the pre-upgrade backup. Writes after the recovery
+point are lost.
 Rhiza's SQL execution policy changes from 4 to 7; earlier materializers,
 checkpoints and history are rejected. Mixed-version peers and downgrade are
 unsupported. The earlier citation links to the
@@ -46,5 +54,7 @@ fixture completed its scheduled IAM/API and drain checks on first startup
 without GoAuthy restarts. See the [Run 25 evidence](measurements/saas-isolation-113-local/README.md).
 That historical run does not qualify the current pinned Rhiza revision, data
 integrity after an early close and cold reopen, physical host failure tolerance,
-production qualification, or existing-data migration.
+production qualification, or existing-data migration. The current isolated
+Local archive launcher fixes both producer dependencies at Rhiza v0.27.6 and
+LatticeDB Go v0.13.0, and checks both dependency versions in each built binary.
 See [the no-PVC recovery and upgrade contract](no-pvc-dr.md).
