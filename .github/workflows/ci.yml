@@ -161,6 +161,13 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Race orchestration controls
+        run: |
+          sh scripts/test-race-shards.sh
+          sh scripts/test-race-result.sh
+          python3 -B scripts/test-race-evidence.py
+          sh scripts/race-shards.sh 1 > /dev/null
+
       - name: go vet
         run: go vet -p=3 ./...
 
@@ -193,54 +200,154 @@ jobs:
       - name: test
         run: go test -timeout=60m -p 3 ./...
 
-  tests-race:
-    name: Race tests
+  race-plan:
+    name: Race plan
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run: ${{ steps.gate.outputs.run }}
+      mode: ${{ steps.evidence.outputs.mode || 'off' }}
+      source_run_id: ${{ steps.evidence.outputs.source_run_id }}
+      source_sha: ${{ steps.evidence.outputs.source_sha }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        name: Checkout
-
-      - name: Check race test trigger
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Select race coverage
         id: gate
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_RUN_RACE: ${{ inputs.run_race }}
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
           run_race=false
           commit_msg=$(git log -1 --pretty=%B HEAD^2 2>/dev/null || git log -1 --pretty=%B)
-          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_RUN_RACE" = "true" ]; then
+          if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$INPUT_RUN_RACE" = true ]; then
             run_race=true
           elif printf '%s\n%s' "$commit_msg" "$PR_TITLE" | grep -qiE '\[(run-)?race\]'; then
             run_race=true
           elif printf '%s' "$PR_LABELS" | tr ',' '\n' | grep -qiE '^(run-)?race$'; then
             run_race=true
           fi
-          echo "run=$run_race" >> "$GITHUB_OUTPUT"
-          if [ "$run_race" = "true" ]; then
-            echo "Race tests triggered."
-          else
-            echo "Race tests skipped (default off; add [race] or [run-race] to commit message/PR title, label 'race', or dispatch with run_race=true)."
+          # A storage SDK update always requests full race coverage.
+          if [ -n "$BASE_SHA" ] && git cat-file -e "$BASE_SHA:go.mod" 2>/dev/null; then
+            old=$(git show "$BASE_SHA:go.mod" | awk '$1 == "github.com/mrchypark/rhiza" || $1 == "github.com/mrchypark/latticedb-go" {print $1, $2}')
+            current=$(awk '$1 == "github.com/mrchypark/rhiza" || $1 == "github.com/mrchypark/latticedb-go" {print $1, $2}' go.mod)
+            if [ "$old" != "$current" ]; then run_race=true; fi
+          elif [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = push ]; then
+            run_race=true
           fi
-
-      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
-        name: Setup Go
+          echo "run=$run_race" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
         if: steps.gate.outputs.run == 'true'
         with:
           go-version-file: go.mod
-
-      - name: Standalone Local S3 init recovery -race
+      - name: Check prior full-race evidence
+        id: evidence
         if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RACE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          RACE_FORCE_FULL: ${{ github.event_name == 'workflow_dispatch' }}
+        run: python3 scripts/race-evidence.py plan
+
+  race-shards:
+    name: Race shard ${{ matrix.shard }}
+    needs: race-plan
+    if: needs.race-plan.outputs.run == 'true' && needs.race-plan.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+      - name: Validate complete package partition
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: sh scripts/race-shards.sh "$SHARD" > "$RUNNER_TEMP/race-packages.txt"
+      - name: Run race shard
+        shell: bash
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -euo pipefail
+          set -f
+          set -- $(cat "$RUNNER_TEMP/race-packages.txt")
+          [ "$#" -gt 0 ]
+          go test -json -race -short -timeout=90m -p 3 "$@" | tee "$RUNNER_TEMP/race-shard-$SHARD.json"
+      - name: Upload race timings
+        if: always()
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
+        with:
+          name: race-timings-${{ matrix.shard }}
+          path: ${{ runner.temp }}/race-shard-*.json
+          retention-days: 14
+          if-no-files-found: warn
+
+  race-integration:
+    name: Race integration
+    needs: race-plan
+    if: needs.race-plan.outputs.run == 'true' && needs.race-plan.outputs.mode == 'full'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        with:
+          go-version-file: go.mod
+      - name: Standalone Local S3 init recovery -race
         timeout-minutes: 15
         run: sh scripts/test-init-local-s3.sh
-
-      - name: test -race
-        if: steps.gate.outputs.run == 'true'
-        run: go test -race -timeout=90m -p 3 ./...
-        # Known passing race suite (OAuth) takes ~56m; 60m timeout has too little headroom.
-
       - name: Registered refresh shutdown integration -race
-        if: steps.gate.outputs.run == 'true'
         run: go test -race -tags=goauthy_integration ./cmd/goauthy -run '^TestRuntimeShutdownRegisteredRefresh$' -count=1 -timeout=120s
+
+  tests-race:
+    name: Race tests
+    needs: [race-plan, race-shards, race-integration]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require complete race result
+        env:
+          PLAN_RESULT: ${{ needs.race-plan.result }}
+          RACE_RUN: ${{ needs.race-plan.outputs.run }}
+          RACE_MODE: ${{ needs.race-plan.outputs.mode }}
+          SHARDS_RESULT: ${{ needs.race-shards.result }}
+          INTEGRATION_RESULT: ${{ needs.race-integration.result }}
+          SOURCE_RUN_ID: ${{ needs.race-plan.outputs.source_run_id }}
+          SOURCE_SHA: ${{ needs.race-plan.outputs.source_sha }}
+        run: sh scripts/race-result.sh
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
+        if: needs.race-plan.outputs.mode == 'full'
+        with:
+          go-version-file: go.mod
+      - name: Record successful full-race evidence
+        if: needs.race-plan.outputs.mode == 'full'
+        env:
+          RACE_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/race-evidence"
+          python3 scripts/race-evidence.py record "$RUNNER_TEMP/race-evidence/race-evidence.json"
+      - name: Upload full-race evidence
+        if: needs.race-plan.outputs.mode == 'full'
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
+        with:
+          name: race-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/race-evidence/race-evidence.json
+          retention-days: 30
+          if-no-files-found: error

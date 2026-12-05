@@ -17,6 +17,40 @@ import (
 	"github.com/mrchypark/rhiza/pkg/managedsql"
 )
 
+// Keep failed startup evidence specific without logging SQL arguments.
+type migrationProbeDatabase struct {
+	storage.Database
+	t    *testing.T
+	host int
+}
+
+func (db migrationProbeDatabase) report(ctx context.Context, operation string, elapsed time.Duration, err error) {
+	if err == nil {
+		return
+	}
+	_, mutation := managedsql.MutationErrorContext(err)
+	remaining := "none"
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining = time.Until(deadline).String()
+	}
+	db.t.Logf("migration host=%d operation=%s elapsed=%s caller_error=%v caller_remaining=%s deadline=%t mutation_context=%t error_type=%T error=%v",
+		db.host, operation, elapsed, ctx.Err(), remaining, errors.Is(err, context.DeadlineExceeded), mutation, err, err)
+}
+
+func (db migrationProbeDatabase) Query(ctx context.Context, req rhiza.QueryRequest) (rhiza.QueryResponse, error) {
+	started := time.Now()
+	response, err := db.Database.Query(ctx, req)
+	db.report(ctx, "query", time.Since(started), err)
+	return response, err
+}
+
+func (db migrationProbeDatabase) Execute(ctx context.Context, req rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
+	started := time.Now()
+	response, err := db.Database.Execute(ctx, req)
+	db.report(ctx, "execute", time.Since(started), err)
+	return response, err
+}
+
 func TestManagedHostFreshMigration(t *testing.T) {
 	started := time.Now()
 	hosts := hostFixture(t, "rhiza-managed-request-append-only/v1")
@@ -39,11 +73,11 @@ func TestManagedHostFreshMigration(t *testing.T) {
 	if err := (&Runtime{Host: hosts[0]}).Ready(ctx); err == nil {
 		t.Fatal("empty schema reported ready")
 	}
-	if err := storage.Migrate(ctx, db); err != nil {
+	if err := storage.Migrate(ctx, migrationProbeDatabase{Database: db, t: t}); err != nil {
 		t.Fatalf("managed migration: %v", err)
 	}
 	t.Logf("initial migration completed after %s", time.Since(started))
-	if err := storage.Migrate(ctx, db); err != nil {
+	if err := storage.Migrate(ctx, migrationProbeDatabase{Database: db, t: t}); err != nil {
 		t.Fatalf("managed migration replay: %v", err)
 	}
 	if err := (&Runtime{Host: hosts[0]}).Ready(ctx); err != nil {
@@ -126,7 +160,7 @@ func TestManagedHostStaggeredConcurrentStartupMigration(t *testing.T) {
 					errs[idx] = fmt.Errorf("host %d db: %w", idx, err)
 					return
 				}
-				if err := storage.Migrate(ctx, db); err != nil {
+				if err := storage.Migrate(ctx, migrationProbeDatabase{Database: db, t: t, host: idx}); err != nil {
 					errs[idx] = fmt.Errorf("host %d migrate: %w", idx, err)
 					return
 				}
@@ -196,7 +230,7 @@ func TestManagedHostStaggeredConcurrentStartupMigration(t *testing.T) {
 					}
 					if cas.Applied {
 						migrateWinners.Add(1)
-						if err := storage.Migrate(ctx, db); err != nil {
+						if err := storage.Migrate(ctx, migrationProbeDatabase{Database: db, t: t, host: idx}); err != nil {
 							errs[idx] = fmt.Errorf("host %d migrate: %w", idx, err)
 							return
 						}
