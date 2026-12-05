@@ -121,7 +121,7 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 	runLoginFormStep("wait-submit", chromedp.WaitVisible(`#login-submit`, chromedp.ByQuery))
 	runLoginFormStep("wait-document-and-i18n", chromedp.Poll(`document.readyState === 'complete' && !!globalThis.GoAuthyI18n`, nil))
 	var before loginJourneyPresentation
-	if err := runLoginJourney(browser, 10*time.Second, chromedp.Evaluate(loginJourneyPresentationJS, &before)); err != nil || before.Brand != "Login Journey Brand" || before.Heading == "" || before.Context != "Continue to login-journey-demo" || before.PanelRadius != "19px" || before.Interaction == "" || !hasLoginJourneyThemeLink(before.ThemeLinks) {
+	if err := runLoginJourney(browser, 10*time.Second, chromedp.Evaluate(loginJourneyPresentationJS, &before)); err != nil || before.Brand != "Login Journey Brand" || before.Heading == "" || before.Context != "Service sign-in · Continue to login-journey-demo" || before.PanelRadius != "19px" || before.Interaction == "" || !hasLoginJourneyThemeLink(before.ThemeLinks) {
 		t.Fatal("stage login-brand failed")
 	}
 

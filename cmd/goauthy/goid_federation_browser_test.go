@@ -373,7 +373,7 @@ func TestGOIDFederationBrowser(t *testing.T) {
 	defer stop()
 	chrome := os.Getenv("GOAUTHY_E2E_CHROME_BIN")
 	if chrome == "" {
-		for _, name := range []string{"chromium", "google-chrome", "google-chrome-stable"} {
+		for _, name := range []string{"google-chrome", "google-chrome-stable", "chromium"} {
 			if path, err := exec.LookPath(name); err == nil {
 				chrome = path
 				break
