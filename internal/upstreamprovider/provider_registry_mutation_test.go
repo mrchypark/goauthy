@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -25,12 +26,12 @@ import (
 // envelope-mutation path so that SealEnvelope and PurposeEnvelopeKeyID are
 // consistent.
 type mutationFixture struct {
-	t        *testing.T
-	ctx      context.Context
-	db       *rhiza.DB
-	keyring  EnvelopeKeyring
-	store    *RegistryStore
-	keys     *apikey.Store
+	t         *testing.T
+	ctx       context.Context
+	db        *rhiza.DB
+	keyring   EnvelopeKeyring
+	store     *RegistryStore
+	keys      *apikey.Store
 	principal *apikey.Principal
 }
 
@@ -564,7 +565,6 @@ func TestProviderCreateAuthorizedCrossProviderSecretBinding(t *testing.T) {
 	}
 }
 
-
 func TestProviderCreateScopeOpenidProfile(t *testing.T) {
 	t.Parallel()
 	f := newMutationFixture(t)
@@ -654,6 +654,7 @@ func TestProviderUpdateInvalidRequestLeavesDBUnchanged(t *testing.T) {
 		t.Fatalf("DB name changed from %v to %v after invalid update", origName, row[2])
 	}
 }
+
 // --- helpers ---
 
 func validProviderMutationRequest() ProviderRequest {
@@ -677,8 +678,94 @@ func validProviderMutationRequest() ProviderRequest {
 
 func strPtr(s string) *string { return &s }
 
+func TestProviderUpdateAuthorizedRejectsLinkedAuthorityChanges(t *testing.T) {
+	changes := []struct {
+		name  string
+		apply func(*ProviderRequest)
+	}{
+		{"authorization endpoint", func(req *ProviderRequest) { req.AuthorizationEndpoint += "/new" }},
+		{"type", func(req *ProviderRequest) { req.Typ = AuthProviderTypeGoogle }},
+		{"client ID", func(req *ProviderRequest) { req.ClientID = "new-client" }},
+		{"JWKS", func(req *ProviderRequest) { req.JWKS = strPtr("https://jwks.example.test/new") }},
+	}
+	for _, tc := range changes {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newMutationFixture(t)
+			id := "linked-" + strings.ReplaceAll(tc.name, " ", "-")
+			f.seedProvider(id)
+			f.seedLink(id)
+			f.seedRuntimeVersion(id, "runtime-before")
+			before := f.readProvider(id)
+			req := seededProviderMutationRequest(id)
+			tc.apply(&req)
 
+			_, err := f.store.UpdateAuthorized(f.ctx, id, f.newRequestID("update"), req, f.keys, f.principal)
+			if !errors.Is(err, ErrProviderAuthorityLinked) {
+				t.Fatalf("UpdateAuthorized error = %v, want ErrProviderAuthorityLinked", err)
+			}
+			if after := f.readProvider(id); !reflect.DeepEqual(after, before) {
+				t.Fatalf("provider row changed: before=%v after=%v", before, after)
+			}
+			if version := f.readRuntimeVersion(id); version != "runtime-before" {
+				t.Fatalf("runtime version = %q, want runtime-before", version)
+			}
+		})
+	}
+}
 
+func TestProviderUpdateAuthorizedAllowsLinkedOperationalChanges(t *testing.T) {
+	t.Parallel()
+	f := newMutationFixture(t)
+	const id = "linked-operational"
+	f.seedProvider(id)
+	f.seedLink(id)
+	req := seededProviderMutationRequest(id)
+	secret := "rotated-secret"
+	req.Name = "renamed provider"
+	req.Enabled = false
+	req.Scope = "openid profile"
+	req.ClientSecret = &secret
 
+	doc, err := f.store.UpdateAuthorized(f.ctx, id, f.newRequestID("update"), req, f.keys, f.principal)
+	if err != nil {
+		t.Fatalf("UpdateAuthorized: %v", err)
+	}
+	if doc.Name != req.Name || doc.Enabled || doc.Scope != "openid+profile" || doc.Secret == nil {
+		t.Fatalf("unexpected operational update result: %+v", doc)
+	}
+}
 
+func TestProviderUpdateAuthorizedAllowsAuthorityChangesWithoutLinks(t *testing.T) {
+	t.Parallel()
+	f := newMutationFixture(t)
+	const id = "unlinked-authority"
+	f.seedProvider(id)
+	req := seededProviderMutationRequest(id)
+	req.AuthorizationEndpoint += "/new"
 
+	doc, err := f.store.UpdateAuthorized(f.ctx, id, f.newRequestID("update"), req, f.keys, f.principal)
+	if err != nil {
+		t.Fatalf("UpdateAuthorized: %v", err)
+	}
+	if doc.AuthorizationEndpoint != req.AuthorizationEndpoint {
+		t.Fatalf("authorization endpoint = %q, want %q", doc.AuthorizationEndpoint, req.AuthorizationEndpoint)
+	}
+}
+
+func seededProviderMutationRequest(id string) ProviderRequest {
+	return ProviderRequest{
+		Name:                  "seed-" + id,
+		Typ:                   AuthProviderTypeOIDC,
+		Enabled:               true,
+		Issuer:                "https://issuer-" + id + ".test",
+		AuthorizationEndpoint: "https://auth-" + id + ".test",
+		TokenEndpoint:         "https://token-" + id + ".test",
+		UserinfoEndpoint:      "https://userinfo-" + id + ".test",
+		ClientID:              "cid-" + id,
+		Scope:                 "openid",
+		AdminClaimPath:        strPtr("$.admin"),
+		AdminClaimValue:       strPtr("true"),
+		UsePKCE:               true,
+		ClientSecretBasic:     true,
+	}
+}

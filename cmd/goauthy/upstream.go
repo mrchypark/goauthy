@@ -22,6 +22,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/oauth"
 	"github.com/mrchypark/goauthy/internal/securefile"
 	"github.com/mrchypark/goauthy/internal/storage"
+	sharedUI "github.com/mrchypark/goauthy/internal/ui"
 	"github.com/mrchypark/goauthy/internal/upstreamprovider"
 )
 
@@ -59,6 +60,7 @@ type configuredUpstreamProvider struct {
 type upstreamRuntime struct {
 	handler      *upstreamprovider.Handler
 	callbacks    map[string]string
+	logos        map[string]string
 	providerIDs_ []string
 	localHooks   upstreamprovider.LocalLoginHooks
 	linkHooks    upstreamprovider.LinkHooks
@@ -79,11 +81,13 @@ func upstreamHandlerFromEnv(getenv func(string) string, db storage.Database, key
 	secrets := make(map[string]string, len(providers))
 	allowedCallbacks := make(map[string]bool, len(providers))
 	callbacks := make(map[string]string, len(providers))
+	logos := make(map[string]string, len(providers))
 	providerIDs := make([]string, 0, len(providers))
 	for id, provider := range providers {
 		configs[id] = provider.config
 		allowedCallbacks[provider.callbackURI] = true
 		callbacks[id] = provider.callbackURI
+		logos[id] = loginProviderLogo(issuer, provider.config)
 		if provider.secret != "" {
 			secrets[id] = provider.secret
 		}
@@ -132,7 +136,7 @@ func upstreamHandlerFromEnv(getenv func(string) string, db storage.Database, key
 	if err != nil {
 		return nil, fmt.Errorf("configure upstream local login: %w", err)
 	}
-	return &upstreamRuntime{handler: handler, callbacks: callbacks, providerIDs_: providerIDs, localHooks: localHooks, linkHooks: linkHooks}, nil
+	return &upstreamRuntime{handler: handler, callbacks: callbacks, logos: logos, providerIDs_: providerIDs, localHooks: localHooks, linkHooks: linkHooks}, nil
 }
 func loadUpstreamProviders(path, issuer string) (map[string]configuredUpstreamProvider, error) {
 	f, err := os.Open(path)
@@ -397,6 +401,7 @@ func mountUpstreamRoutes(mux *http.ServeMux, runtime *upstreamRuntime, accountHa
 		start, callback := runtime.handler.LocalStartHandler(), runtime.handler.CombinedCallbackHandler()
 		mux.Handle("GET /upstream/"+id+"/start", upstreamStartRoute(id, callbackURI, start))
 		mux.Handle("GET /upstream/"+id+"/callback", upstreamCallbackRoute(id, callback))
+		mux.Handle("POST /upstream/"+id+"/callback", upstreamCallbackRoute(id, callback))
 		mux.Handle("POST /upstream/"+id+"/backchannel-logout", upstreamCallbackRoute(id, logout))
 	}
 	mux.HandleFunc("POST /auth/v1/providers/{providerID}/link", accountHandler.StartExternalLink)
@@ -409,6 +414,7 @@ func mountDynamicUpstreamRoutes(mux *http.ServeMux, dynamic *dynamicUpstreamDisp
 	}
 	mux.Handle("GET /upstream/{providerID}/start", dynamic)
 	mux.Handle("GET /upstream/{providerID}/callback", dynamic)
+	mux.Handle("POST /upstream/{providerID}/callback", dynamic)
 	mux.Handle("POST /upstream/{providerID}/backchannel-logout", dynamic)
 	if accountHandler != nil {
 		mux.HandleFunc("POST /auth/v1/providers/{providerID}/link", accountHandler.StartExternalLink)
@@ -643,4 +649,42 @@ func (d *dynamicUpstreamDispatcher) exists(ctx context.Context, providerID strin
 		return false, err
 	}
 	return true, nil
+}
+
+func loginProviderCatalog(ctx context.Context, registry *upstreamprovider.RegistryStore, upstreamRuntime *upstreamRuntime, issuer string) ([]login.UpstreamProvider, error) {
+	var providers []login.UpstreamProvider
+	if upstreamRuntime != nil {
+		for _, id := range upstreamRuntime.providerIDs() {
+			providers = append(providers, login.UpstreamProvider{
+				ID:          id,
+				Name:        id,
+				LogoURL:     upstreamRuntime.logos[id],
+				CallbackURI: upstreamRuntime.callbacks[id],
+			})
+		}
+	}
+	docs, err := registry.List(ctx)
+	if err != nil {
+		return providers, err
+	}
+	for _, doc := range docs {
+		if !doc.Enabled {
+			continue
+		}
+		providers = append(providers, login.UpstreamProvider{
+			ID:          doc.ID,
+			Name:        doc.Name,
+			LogoURL:     loginProviderLogo(issuer, upstreamprovider.Config{Issuer: doc.Issuer, AuthorizationEndpoint: doc.AuthorizationEndpoint, TokenEndpoint: doc.TokenEndpoint, UserInfoEndpoint: doc.UserinfoEndpoint}),
+			CallbackURI: issuer + "/upstream/" + doc.ID + "/callback",
+		})
+	}
+	return providers, nil
+}
+
+func loginProviderLogo(issuer string, cfg upstreamprovider.Config) string {
+	issuerURL, err := url.Parse(issuer)
+	if err != nil {
+		return ""
+	}
+	return sharedUI.ProviderLogoURL(strings.TrimRight(issuerURL.Path, "/"), upstreamprovider.DisplayPresetID(cfg))
 }

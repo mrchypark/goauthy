@@ -49,14 +49,9 @@ func (h *Handler) accountLoginGet(w http.ResponseWriter, r *http.Request, forceM
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
 	}
-	themeURL, err := h.resolveThemeURL(r.Context(), "")
-	if err != nil {
-		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
-		return
-	}
 	http.SetCookie(w, cookie)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	h.renderApprovalLoginPage(w, r, payload, "/account/login", "Sign in to manage your account.", interaction.Token, csrf, themeURL)
+	h.renderApprovalLoginPage(w, r, payload, "/account/login", "Sign in to manage your account.", interaction.Token, csrf, "")
 }
 
 func (h *Handler) accountLoginPost(w http.ResponseWriter, r *http.Request, forceMFA bool) {

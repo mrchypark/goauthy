@@ -64,6 +64,10 @@ func decodeProviderBody(w http.ResponseWriter, r *http.Request) (ProviderRequest
 		http.Error(w, "Bad Request", http.StatusBadRequest)
 		return ProviderRequest{}, false
 	}
+	if err := validateCatalogProviderRequest(req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return ProviderRequest{}, false
+	}
 	return req, true
 }
 
@@ -172,6 +176,10 @@ func (h *RegistryHandler) UpdateProvider(w http.ResponseWriter, r *http.Request)
 
 	_, err = h.store.UpdateAuthorized(r.Context(), id, requestID, req, h.keys, principal)
 	if err != nil {
+		if errors.Is(err, ErrProviderAuthorityLinked) {
+			http.Error(w, "Provider authority has linked identities. Create a new provider and relink identities.", http.StatusConflict)
+			return
+		}
 		if errors.Is(err, ErrProviderNotFound) {
 			http.Error(w, "Not Found", http.StatusNotFound)
 			return

@@ -847,6 +847,7 @@ func run() (err error) {
 		{Label: "Manage roles", Path: "/auth/v1/admin/roles"},
 		{Label: "Manage groups", Path: "/auth/v1/admin/groups"},
 		{Label: "Manage authentication collections", Path: "/auth/v1/admin/collections"},
+		{Label: "Manage login providers", Path: "/auth/v1/admin/login-providers"},
 		{Label: "Manage OAuth clients", Path: "/auth/v1/admin/clients"},
 		{Label: "Roles", Path: "/auth/v1/roles"},
 		{Label: "Groups", Path: "/auth/v1/groups"},
@@ -1170,31 +1171,7 @@ func run() (err error) {
 		return err
 	}
 	loginHandler.SetUpstreamProviderCatalog(func(ctx context.Context) ([]login.UpstreamProvider, error) {
-		var providers []login.UpstreamProvider
-		if upstreamRuntime != nil {
-			for _, id := range upstreamRuntime.providerIDs() {
-				providers = append(providers, login.UpstreamProvider{
-					ID:          id,
-					Name:        id,
-					CallbackURI: upstreamRuntime.callbacks[id],
-				})
-			}
-		}
-		docs, err := providerRegistryStore.List(ctx)
-		if err != nil {
-			return providers, err
-		}
-		for _, doc := range docs {
-			if !doc.Enabled {
-				continue
-			}
-			providers = append(providers, login.UpstreamProvider{
-				ID:          doc.ID,
-				Name:        doc.Name,
-				CallbackURI: issuer + "/upstream/" + doc.ID + "/callback",
-			})
-		}
-		return providers, nil
+		return loginProviderCatalog(ctx, providerRegistryStore, upstreamRuntime, issuer)
 	})
 	// Build static provider ID set for the dynamic dispatcher.
 	var staticIDs []string

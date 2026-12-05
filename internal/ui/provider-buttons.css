@@ -1,0 +1,49 @@
+/* Hallmark · component: provider sign-in · genre: modern-minimal · theme: existing GoAuthy · v2.0.0 */
+/* Replaces ambiguous name-only buttons and repeated margins with explicit actions and one spacing rhythm. */
+:root {
+  --provider-row-height: 44px;
+  --provider-row-gap: 8px;
+  --provider-icon-paper: #faf9f5;
+}
+.auth-panel .provider-options { margin-block-start: 20px; }
+.provider-options .auth-divider { gap: 12px; margin: 0 0 16px; color: var(--color-muted); font-size: 12px; line-height: 20px; }
+.auth-panel .provider-list { display: grid; gap: var(--provider-row-gap); min-width: 0; }
+.auth-panel a.provider-button {
+  display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px;
+  align-items: center; column-gap: 8px; width: 100%; min-width: 0; box-sizing: border-box;
+  min-height: var(--provider-row-height); height: auto; margin: 0; padding: 8px 12px;
+  border: 1px solid var(--color-line); border-radius: var(--border-radius);
+  background: var(--color-paper); color: var(--color-ink);
+  font-family: inherit; font-size: 14px; font-weight: 500; line-height: 20px;
+  text-align: center; text-decoration: none;
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 100ms ease-out;
+}
+.provider-button__icon { display: grid; place-items: center; width: 24px; height: 24px; }
+.provider-button__icon:has(img) { padding: 2px; border-radius: 4px; background: var(--provider-icon-paper); }
+.provider-button__icon img, .provider-button__icon svg { display: block; width: 20px; height: 20px; object-fit: contain; }
+/* The official Naver tile includes padding: preserve its 20px mark inside the slot. */
+.provider-button__icon:has(img[src$="/naver.png"]) { overflow: hidden; }
+.provider-button__icon img[src$="/naver.png"] { width: 48px; height: 48px; max-width: none; }
+.provider-button__label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.auth-panel a.provider-button::after { content: ""; width: 24px; }
+@media (hover: hover) {
+  .auth-panel a.provider-button:hover { background: var(--accent-tint); border-color: var(--color-muted); text-decoration: none; }
+}
+.auth-panel a.provider-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.auth-panel a.provider-button:active { background: var(--accent-tint); transform: translateY(1px); }
+.auth-panel details.provider-more { margin-top: var(--provider-row-gap); padding: 0; border: 0; }
+.auth-panel .provider-more > summary {
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: var(--provider-row-height); margin: 0; padding: 12px; list-style: none;
+  border-radius: var(--border-radius); color: var(--color-muted); font-size: 13px; font-weight: 500;
+}
+.provider-more > summary::-webkit-details-marker { display: none; }
+.provider-more > summary svg { width: 16px; height: 16px; flex: none; }
+.provider-more[open] > summary svg { transform: rotate(180deg); }
+.provider-more[open] > .provider-list { margin-top: var(--provider-row-gap); }
+.provider-more > summary:hover { background: var(--accent-tint); color: var(--color-ink); }
+.provider-more > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) {
+  .auth-panel a.provider-button { transition: none; }
+  .auth-panel a.provider-button:active { transform: none; }
+}

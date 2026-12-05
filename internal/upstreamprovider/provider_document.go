@@ -49,9 +49,10 @@ var (
 	// ProviderRequest annotations. RE_URI is deliberately used for client_id
 	// too; the source annotation does not use RE_CLIENT_ID there. Rust's
 	// regex crate makes \s Unicode-aware, so Go spells that class explicitly.
-	providerNamePattern  = regexp.MustCompile(`^[a-zA-Z0-9À-ɏ()\-\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{3041}-\x{3096}\x{30A0}-\x{30FF}\x{3400}-\x{4DB5}\x{4E00}-\x{9FCB}\x{F900}-\x{FA6A}\x{2E80}-\x{2FD5}\x{FF66}-\x{FF9F}\x{FFA1}-\x{FFDC}\x{31F0}-\x{31FF}]{2,128}$`)
+	// Display names additionally permit a dot for services such as monday.com.
+	providerNamePattern  = regexp.MustCompile(`^[a-zA-Z0-9À-ɏ().\-\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{3041}-\x{3096}\x{30A0}-\x{30FF}\x{3400}-\x{4DB5}\x{4E00}-\x{9FCB}\x{F900}-\x{FA6A}\x{2E80}-\x{2FD5}\x{FF66}-\x{FF9F}\x{FFA1}-\x{FFDC}\x{31F0}-\x{31FF}]{2,128}$`)
 	providerURIpattern   = regexp.MustCompile(`^[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%@]+$`)
-	providerScopePattern = regexp.MustCompile(`^[a-zA-Z0-9-_/:\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}*.]{0,512}$`)
+	providerScopePattern = regexp.MustCompile(`^[a-zA-Z0-9_/:\[\]\-\x{0009}-\x{000D}\x{0020}\x{0085}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}*.]{0,512}$`)
 )
 
 // ProviderRequest is the pinned v0.36.2 create/update DTO. ID is generated
@@ -123,6 +124,9 @@ func (r ProviderRequest) Validate() error {
 		"userinfo_endpoint":      r.UserinfoEndpoint,
 		"client_id":              r.ClientID,
 	} {
+		if name == "userinfo_endpoint" && value == "" && r.Issuer == "https://appleid.apple.com" && (r.Typ == AuthProviderTypeOIDC || r.Typ == AuthProviderTypeCustom) {
+			continue
+		}
 		if !providerURIpattern.MatchString(value) {
 			return invalidProviderField(name)
 		}
@@ -130,7 +134,11 @@ func (r ProviderRequest) Validate() error {
 	if r.JWKS != nil && !providerURIpattern.MatchString(*r.JWKS) {
 		return invalidProviderField("jwks_endpoint")
 	}
-	if r.ClientSecret != nil && utf8.RuneCountInString(*r.ClientSecret) > 256 {
+	secretLimit := 256
+	if r.Issuer == "https://appleid.apple.com" && (r.Typ == AuthProviderTypeOIDC || r.Typ == AuthProviderTypeCustom) {
+		secretLimit = 4096 // Apple's client_secret is a pre-generated ES256 JWT.
+	}
+	if r.ClientSecret != nil && utf8.RuneCountInString(*r.ClientSecret) > secretLimit {
 		return invalidProviderField("client_secret")
 	}
 	if !providerScopePattern.MatchString(r.Scope) {

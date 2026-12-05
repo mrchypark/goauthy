@@ -16,7 +16,7 @@ import (
 	"strings"
 )
 
-//go:embed admin.html admin.css locale.js module_locale.js elysdui.js admin.js dashboard.js catalog.js sessions.js collections.js clients.js themes.js providers.js blacklist.js events.js templates.js
+//go:embed admin.html admin.css locale.js module_locale.js elysdui.js admin.js dashboard.js catalog.js sessions.js collections.js clients.js themes.js providers.js login_providers.js blacklist.js events.js templates.js
 var uiFS embed.FS
 
 var adminShellMessages = map[string]string{
@@ -34,6 +34,7 @@ var adminShellMessages = map[string]string{
 	"Attributes":                      "속성",
 	"Collections":                     "컬렉션",
 	"Providers":                       "공급자",
+	"Login providers":                 "로그인 제공자",
 	"Sessions":                        "세션",
 	"Events":                          "이벤트",
 	"Blacklist":                       "차단 목록",
@@ -165,7 +166,7 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/auth/v1/admin/app.js" {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-		for _, name := range []string{"locale.js", "module_locale.js", "elysdui.js", "dashboard.js", "catalog.js", "sessions.js", "collections.js", "clients.js", "themes.js", "providers.js", "blacklist.js", "events.js", "templates.js", "admin.js"} {
+		for _, name := range []string{"locale.js", "module_locale.js", "elysdui.js", "dashboard.js", "catalog.js", "sessions.js", "collections.js", "clients.js", "themes.js", "providers.js", "login_providers.js", "blacklist.js", "events.js", "templates.js", "admin.js"} {
 			data, _ := uiFS.ReadFile(name)
 			_, _ = w.Write(u.localPaths(data))
 			_, _ = w.Write([]byte("\n;\n"))

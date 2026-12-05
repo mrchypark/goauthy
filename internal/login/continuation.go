@@ -134,10 +134,14 @@ func (h *Handler) startApprovalReauthentication(w http.ResponseWriter, r *http.R
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
 	}
-	theme, err := h.resolveThemeURL(r.Context(), "")
-	if err != nil {
-		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
-		return
+	theme := ""
+	if !saved.Account {
+		var themeErr error
+		theme, themeErr = h.resolveThemeURL(r.Context(), "")
+		if themeErr != nil {
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			return
+		}
 	}
 	http.SetCookie(w, cookie)
 	h.renderApprovalLoginPage(w, r, payload, path, "Authenticate again with the same account to review this request. Signing in does not approve it.", interaction.Token, csrf, theme)

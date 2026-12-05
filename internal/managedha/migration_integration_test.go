@@ -68,7 +68,7 @@ func TestManagedHostFreshMigration(t *testing.T) {
 	if _, err := users.Authenticate(ctx, "alice", []byte("wrong password")); !errors.Is(err, identity.ErrInvalidCredentials) {
 		t.Fatalf("wrong password err=%v", err)
 	}
-	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: "SELECT COUNT(*) FROM goauthy_schema_migrations WHERE version=116", Consistency: rhiza.ConsistencyLinearizable})
+	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: "SELECT COUNT(*) FROM goauthy_schema_migrations WHERE version=117", Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(result.Rows) != 1 || len(result.Rows[0]) != 1 || result.Rows[0][0] != int64(1) {
 		t.Fatalf("migration version=%+v err=%v", result, err)
 	}
