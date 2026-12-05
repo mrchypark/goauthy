@@ -1,0 +1,20 @@
+:root { color-scheme: light; }
+body { margin: 0; background: #f2f8f7; color: #173c39; font-family: ui-sans-serif, system-ui, sans-serif; }
+.orbit { max-width: 64rem; margin: auto; padding: 2rem; }
+.orbit-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; border-bottom: 1px solid #cbdedb; padding-bottom: 1.5rem; margin-bottom: 2rem; }
+.orbit-brand { display: flex; align-items: center; gap: .75rem; color: #0f766e; font-size: 1.35rem; font-weight: 700; letter-spacing: .05em; }
+.orbit-logo { width: 2.75rem; height: 2.75rem; }
+.orbit-head > span, #orbit-account { color: #53716d; font-size: .9rem; }
+.orbit-card { background: #fff; border: 1px solid #cbdedb; border-radius: .75rem; padding: 2rem; margin-top: 1rem; }
+.orbit h1 { margin: .5rem 0 1.5rem; font-size: clamp(1.75rem, 4vw, 2.5rem); line-height: 1.2; letter-spacing: -.025em; }
+.orbit-card > form { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: 1.5rem 0 2rem; }
+.orbit label { flex-basis: 100%; font-size: .875rem; font-weight: 600; }
+.orbit input:not([type=hidden]) { flex: 1; min-width: 12rem; min-height: 2.75rem; padding: .5rem .75rem; border: 1px solid #91b3ae; border-radius: .375rem; font: inherit; }
+.orbit button, #orbit-product-login { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; padding: .5rem 1rem; border: 1px solid #0f766e; border-radius: .375rem; background: #0f766e; color: #fff; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
+.orbit button:hover, #orbit-product-login:hover { background: #115e59; }
+.orbit :focus-visible { outline: 3px solid #5eead4; outline-offset: 3px; }
+.orbit-task { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 1rem 0; border-top: 1px solid #dfebe9; }
+.orbit-task button { background: #fff; color: #0f766e; min-width: 7rem; font-size: .875rem; }
+.orbit-task button:hover { background: #effaf7; }
+.orbit-task[data-orbit-task-completed="true"] > span { opacity: .6; text-decoration: line-through; }
+@media (max-width: 600px) { .orbit { padding: 1rem; } .orbit-card { padding: 1.25rem; } .orbit-card > form > input, .orbit-card > form > button { width: 100%; } }

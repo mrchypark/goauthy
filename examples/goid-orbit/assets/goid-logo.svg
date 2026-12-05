@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-labelledby="title desc">
+  <title id="title">GOID violet shield</title>
+  <desc id="desc">A rounded violet shield with a distinctive letter G.</desc>
+  <defs>
+    <linearGradient id="violet" x1="180" y1="112" x2="844" y2="912" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#A78BFA"/>
+      <stop offset=".48" stop-color="#7048E8"/>
+      <stop offset="1" stop-color="#3B1A8C"/>
+    </linearGradient>
+    <linearGradient id="edge" x1="252" y1="190" x2="762" y2="844" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#EDE9FE" stop-opacity=".82"/>
+      <stop offset="1" stop-color="#DDD6FE" stop-opacity=".18"/>
+    </linearGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="224" fill="#24104F"/>
+  <path d="M512 116c118 92 245 122 360 137v234c0 223-143 340-360 421C295 827 152 710 152 487V253c115-15 242-45 360-137Z" fill="url(#violet)"/>
+  <path d="M512 158c104 79 214 108 315 125v204c0 190-118 290-315 371-197-81-315-181-315-371V283c101-17 211-46 315-125Z" fill="none" stroke="url(#edge)" stroke-width="28"/>
+  <path d="M662 388c-34-43-82-67-141-67-100 0-179 79-179 191s75 191 183 191c57 0 107-21 144-58V531H520v91h52v-29c-15 10-31 15-49 15-47 0-80-38-80-96 0-59 35-97 81-97 31 0 57 14 77 40l61-67Z" fill="#FFF"/>
+  <circle cx="682" cy="332" r="31" fill="#DDD6FE"/>
+</svg>

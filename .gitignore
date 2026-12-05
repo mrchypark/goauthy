@@ -53,3 +53,6 @@ go.work.sum
 # .idea/
 # .vscode/
 /internal/upstreamprovider/config.go.new
+
+# Local ORBIT example product data
+/.orbit/
