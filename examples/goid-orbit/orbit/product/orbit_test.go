@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func taskRequest(t *testing.T, p *product, path, sessionID, csrf string, form ur
 }
 
 func TestTaskOwnerIsolationAndPersistence(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "orbit.json")
+	path := filepath.Join(t.TempDir(), ".orbit", "data.json")
 	p := testProduct(t, "https://orbit.example.test", path)
 	p.sessions["alice"] = session{subject: "same-subject", csrf: "alice-csrf", expires: time.Now().Add(time.Hour)}
 	p.sessions["bob"] = session{subject: "bob", csrf: "bob-csrf", expires: time.Now().Add(time.Hour)}
@@ -39,6 +40,16 @@ func TestTaskOwnerIsolationAndPersistence(t *testing.T) {
 	p.boards[bobKey] = board{Project: "Bob"}
 	if err := p.saveLocked(); err != nil {
 		t.Fatal(err)
+	}
+
+	for _, entry := range []struct {
+		path string
+		mode os.FileMode
+	}{{filepath.Dir(path), 0700}, {path, 0600}} {
+		info, err := os.Stat(entry.path)
+		if err != nil || info.Mode().Perm() != entry.mode {
+			t.Fatalf("persistence permissions %s: info=%v err=%v", entry.path, info, err)
+		}
 	}
 
 	create := httptest.NewRecorder()
@@ -79,7 +90,11 @@ func TestTaskOwnerIsolationAndPersistence(t *testing.T) {
 }
 
 func TestTaskMutationsRequireOriginCSRFAndRollback(t *testing.T) {
-	p := testProduct(t, "https://orbit.example.test", filepath.Join(t.TempDir(), "missing", "orbit.json"))
+	blocked := filepath.Join(t.TempDir(), "blocked")
+	if err := os.WriteFile(blocked, []byte("not a directory"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p := testProduct(t, "https://orbit.example.test", filepath.Join(blocked, "orbit.json"))
 	p.sessions["alice"] = session{subject: "alice", csrf: "csrf", expires: time.Now().Add(time.Hour)}
 	key := p.subjectKey("alice")
 	p.boards[key] = board{Project: "Alice", Tasks: []task{{ID: "task", Title: "Keep me"}}}

@@ -458,6 +458,9 @@ func (p *product) saveLocked() error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(filepath.Dir(p.dataPath), 0700); err != nil {
+		return err
+	}
 	temp, err := os.CreateTemp(filepath.Dir(p.dataPath), ".orbit-*")
 	if err != nil {
 		return err
