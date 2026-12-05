@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"embed"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"net/http"
@@ -20,8 +21,20 @@ const AssetPath = "/auth/v1/ui/"
 //go:embed brand.css
 var brandCSS []byte
 
-//go:embed provider-buttons.css providers/*.svg providers/*.png providers/LICENSE-PocketBase.txt
+//go:embed provider-buttons.css providers/*.svg providers/*.png providers/*.woff2 providers/LICENSE-*.txt providers/sources.json
 var providerAssets embed.FS
+
+var providerArtwork = func() map[string]struct{ Name, File string } {
+	body, err := providerAssets.ReadFile("providers/sources.json")
+	if err != nil {
+		panic(err)
+	}
+	var artwork map[string]struct{ Name, File string }
+	if err := json.Unmarshal(body, &artwork); err != nil {
+		panic(err)
+	}
+	return artwork
+}()
 
 //go:embed provider_buttons.html
 var providerTemplates string
@@ -55,8 +68,9 @@ func NewTemplates(name string) (*template.Template, error) {
 		return nil, err
 	}
 	return t.New(name).Funcs(template.FuncMap{
-		"uiStylesheets": func() []string { return stylesheets },
-		"uiAssetBase":   assetBase,
+		"uiStylesheets":        func() []string { return stylesheets },
+		"uiAssetBase":          assetBase,
+		"providerPresentation": providerPresentation,
 		"providerInitial": func(name string) string {
 			for _, r := range strings.TrimSpace(name) {
 				return strings.ToUpper(string(r))
@@ -73,6 +87,37 @@ func NewTemplates(name string) (*template.Template, error) {
 {{end}}{{end}}{{define "goauthy-brand"}}{{$name := "GoAuthy"}}{{if .Name}}{{$name = .Name}}{{end}}{{if .LogoURL}}<img class="client-login-logo" src="{{.Base}}{{.LogoURL}}" alt="{{$name}}">{{else}}<span class="brand-symbol" aria-hidden="true"></span><span>{{$name}}</span>{{end}}{{end}}` + providerTemplates)
 }
 
+// Presentation affects button artwork only; it never selects an authentication contract.
+func providerPresentation(name, logoURL, prefix string) map[string]any {
+	demo := strings.HasSuffix(name, " (Demo)")
+	name = strings.TrimSuffix(name, " (Demo)")
+	brand := ""
+	// A configured display name may select artwork, never an identity parser.
+	for id, artwork := range providerArtwork {
+		if name == artwork.Name || name == id || (id == "microsoft-entra" && name == "Microsoft") {
+			brand = id
+			if logoURL == "" {
+				logoURL = ProviderLogoURL(prefix, id)
+			}
+			break
+		}
+	}
+	if logoURL != "" {
+		switch name {
+		case "Google":
+			brand = "google"
+			logoURL = ProviderLogoURL(prefix, "google")
+		case "Apple":
+			brand = "apple"
+			logoURL = ProviderLogoURL(prefix, "apple")
+		case "Naver":
+			brand = "naver"
+			logoURL = ProviderLogoURL(prefix, "naver")
+		}
+	}
+	return map[string]any{"Name": name, "Demo": demo, "Brand": brand, "LogoURL": logoURL}
+}
+
 func readAsset(name string) ([]byte, error) {
 	if name == "brand.css" {
 		return brandCSS, nil
@@ -86,15 +131,12 @@ func readAsset(name string) ([]byte, error) {
 // ProviderLogoURL returns only bundled artwork; unknown authorities use the
 // template's monogram instead of fetching third-party images at sign-in.
 func ProviderLogoURL(prefix, presetID string) string {
-	if presetID == "vkid" {
-		presetID = "vk"
-	}
 	if presetID == "" || strings.ContainsAny(presetID, "/\\.") {
 		return ""
 	}
 	file := presetID + ".svg"
-	if presetID == "naver" {
-		file = "naver.png"
+	if artwork, ok := providerArtwork[presetID]; ok {
+		file = artwork.File
 	}
 	if _, err := providerAssets.ReadFile("providers/" + file); err != nil {
 		return ""

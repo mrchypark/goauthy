@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/account"
+	"github.com/mrchypark/goauthy/internal/branding"
 	"github.com/mrchypark/goauthy/internal/browser"
 	"github.com/mrchypark/goauthy/internal/identity"
 	"github.com/mrchypark/goauthy/internal/jsonstrict"
@@ -651,7 +652,7 @@ func (d *dynamicUpstreamDispatcher) exists(ctx context.Context, providerID strin
 	return true, nil
 }
 
-func loginProviderCatalog(ctx context.Context, registry *upstreamprovider.RegistryStore, upstreamRuntime *upstreamRuntime, issuer string) ([]login.UpstreamProvider, error) {
+func loginProviderCatalog(ctx context.Context, registry *upstreamprovider.RegistryStore, logos *branding.ProviderLogoStore, upstreamRuntime *upstreamRuntime, issuer string) ([]login.UpstreamProvider, error) {
 	var providers []login.UpstreamProvider
 	if upstreamRuntime != nil {
 		for _, id := range upstreamRuntime.providerIDs() {
@@ -671,10 +672,23 @@ func loginProviderCatalog(ctx context.Context, registry *upstreamprovider.Regist
 		if !doc.Enabled {
 			continue
 		}
+		logoURL := loginProviderLogo(issuer, upstreamprovider.Config{Issuer: doc.Issuer, AuthorizationEndpoint: doc.AuthorizationEndpoint, TokenEndpoint: doc.TokenEndpoint, UserInfoEndpoint: doc.UserinfoEndpoint})
+		if logos != nil {
+			logo, err := logos.Find(ctx, doc.ID, "small")
+			if err == nil {
+				u, err := url.Parse(issuer)
+				if err != nil {
+					return nil, err
+				}
+				logoURL = fmt.Sprintf("%s/auth/v1/providers/%s/img?updated=%d", strings.TrimRight(u.Path, "/"), url.PathEscape(doc.ID), logo.Updated)
+			} else if !errors.Is(err, branding.ErrLogoNotFound) {
+				return nil, err
+			}
+		}
 		providers = append(providers, login.UpstreamProvider{
 			ID:          doc.ID,
 			Name:        doc.Name,
-			LogoURL:     loginProviderLogo(issuer, upstreamprovider.Config{Issuer: doc.Issuer, AuthorizationEndpoint: doc.AuthorizationEndpoint, TokenEndpoint: doc.TokenEndpoint, UserInfoEndpoint: doc.UserinfoEndpoint}),
+			LogoURL:     logoURL,
 			CallbackURI: issuer + "/upstream/" + doc.ID + "/callback",
 		})
 	}

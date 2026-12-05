@@ -1,0 +1,405 @@
+{
+  "google": {
+    "name": "Google",
+    "file": "google-signin.png",
+    "source": "https://developers.google.com/static/identity/images/g-logo.png",
+    "origin_url": "https://developers.google.com/identity/branding-guidelines",
+    "sha256": "d1ce9c2af0b10a7333abc99bc706f9a6a199e5b65bf3e3009624f076b8638e6a",
+    "license": "Google Identity branding terms"
+  },
+  "github": {
+    "name": "GitHub",
+    "file": "github.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/github.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "b21edbd015518004cf5f704da6d0a16f329b7a02ec81705f1442cddb6af8a973",
+    "license": "ISC"
+  },
+  "kakao": {
+    "name": "Kakao",
+    "file": "kakao.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/kakao.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "983674555a801f92d64f1226b275d9c89379d75fbec6a2c18c04368a2db8c507",
+    "license": "ISC"
+  },
+  "naver": {
+    "name": "Naver",
+    "file": "naver.png",
+    "source": "https://developers.naver.com/inc/devcenter/downloads/bi/NAVER_login_KR.zip",
+    "origin_url": "https://developers.naver.com/docs/login/bi/bi.md",
+    "sha256": "54486dc8d6fdfd253173e35708462247bc6ca23b47ce5111f4537c5c90839a72",
+    "license": "Naver Login brand guide"
+  },
+  "discord": {
+    "name": "Discord",
+    "file": "discord.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/discord.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "3b649fcb4cdb64fe7ba8a1dc67650990a5e9f46b01829b3aebbc98e70958cb1b",
+    "license": "ISC"
+  },
+  "facebook": {
+    "name": "Facebook",
+    "file": "facebook.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/facebook.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "59b8ca382db40c06899262bdde37ae2cb35ed46403cb66e32df10be2695a1791",
+    "license": "ISC"
+  },
+  "gitlab": {
+    "name": "GitLab",
+    "file": "gitlab.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/gitlab.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "feb5b8f123c96ee30565a0eebad02d796ff042616b42e17186e8159d5f01b40e",
+    "license": "ISC"
+  },
+  "gitea": {
+    "name": "Gitea",
+    "file": "gitea.svg",
+    "source": "https://raw.githubusercontent.com/selfhst/icons/3d0a4184d02474ade9e2a4ee1748288874f35c3d/svg/gitea.svg",
+    "origin_url": "https://github.com/selfhst/icons",
+    "commit": "3d0a4184d02474ade9e2a4ee1748288874f35c3d",
+    "sha256": "88ca72e144b2ed1c3e59aa18a66062ca6a134fd21cffef9c9d8a47579e5ac03e",
+    "license": "CC-BY-4.0"
+  },
+  "gitee": {
+    "name": "Gitee",
+    "file": "gitee.svg",
+    "source": "https://raw.githubusercontent.com/pocketbase/pocketbase/7f2773ec234b62d0b80ca47c508397cb3d0da3ea/ui/public/images/oauth2/gitee.svg",
+    "origin_url": "https://github.com/pocketbase/pocketbase",
+    "commit": "7f2773ec234b62d0b80ca47c508397cb3d0da3ea",
+    "sha256": "37323e003d31ee18a1ec49b7e1f9fc341358117990322599fd723d5f95bdba2e",
+    "license": "MIT"
+  },
+  "bitbucket": {
+    "name": "Bitbucket",
+    "file": "bitbucket.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/bitbucket.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "5c490a693c4ff3e000112d97f637bbb96459467679d228f86e35ceca672d71cf",
+    "license": "ISC"
+  },
+  "box": {
+    "name": "Box",
+    "file": "box.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/box.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "2755d334abbe49d54130c3c1229f419ae3b7b95055b783c03438942daed40670",
+    "license": "ISC"
+  },
+  "instagram": {
+    "name": "Instagram",
+    "file": "instagram.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/instagram.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "0dc6f42ec4c1472f5acf61a41053bdec26c8205237d31e42e4db64a5377f033a",
+    "license": "ISC"
+  },
+  "lark": {
+    "name": "Lark",
+    "file": "lark.svg",
+    "source": "https://raw.githubusercontent.com/pocketbase/pocketbase/7f2773ec234b62d0b80ca47c508397cb3d0da3ea/ui/public/images/oauth2/lark.svg",
+    "origin_url": "https://github.com/pocketbase/pocketbase",
+    "commit": "7f2773ec234b62d0b80ca47c508397cb3d0da3ea",
+    "sha256": "feb468e4f070a45ed54a745ded635cb8c54fab74ae9e1f0beb423ea20ccbfbf0",
+    "license": "MIT"
+  },
+  "livechat": {
+    "name": "LiveChat",
+    "file": "livechat.svg",
+    "source": "https://raw.githubusercontent.com/pocketbase/pocketbase/7f2773ec234b62d0b80ca47c508397cb3d0da3ea/ui/public/images/oauth2/livechat.svg",
+    "origin_url": "https://github.com/pocketbase/pocketbase",
+    "commit": "7f2773ec234b62d0b80ca47c508397cb3d0da3ea",
+    "sha256": "a1c279b439a417effbdbf4d3a92a0a276b3d6a19138a908084a372ac7dbfa107",
+    "license": "MIT"
+  },
+  "notion": {
+    "name": "Notion",
+    "file": "notion.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/notion.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "cdc1d55648a0534aa25ac82eeb9381aa8693737d9f0971c85270aa646c190aa9",
+    "license": "ISC"
+  },
+  "planningcenter": {
+    "name": "Planning Center",
+    "file": "planningcenter.svg",
+    "source": "https://raw.githubusercontent.com/selfhst/icons/3d0a4184d02474ade9e2a4ee1748288874f35c3d/svg/planning-center.svg",
+    "origin_url": "https://github.com/selfhst/icons",
+    "commit": "3d0a4184d02474ade9e2a4ee1748288874f35c3d",
+    "sha256": "5d7d0aad639d23ee7438742c3c4882cdc67c8b95df776ac59fbb51fbfb218d98",
+    "license": "CC-BY-4.0"
+  },
+  "spotify": {
+    "name": "Spotify",
+    "file": "spotify.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/spotify.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "bef1fc45df3c88b50ba80c0d5f602a5dcddc32c9f1104469850e5c1a4e741550",
+    "license": "ISC"
+  },
+  "strava": {
+    "name": "Strava",
+    "file": "strava.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/strava.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "a8be7ba0abf891d67005be92207ce4749b59fa8ab5448fa2741af52b99a36e5c",
+    "license": "ISC"
+  },
+  "trakt": {
+    "name": "Trakt",
+    "file": "trakt.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/trakt.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "9d07e162d8002c330ba01c9d1196f4f0559c03f58699859c76d409392c3d2a11",
+    "license": "ISC"
+  },
+  "twitter": {
+    "name": "X (Twitter)",
+    "file": "twitter.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/twitter.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "d4ba9bcd943bf05587be9ee5e206a7f94666e6f9a571c91245970a03ebd183df",
+    "license": "ISC"
+  },
+  "wakatime": {
+    "name": "WakaTime",
+    "file": "wakatime.svg",
+    "source": "https://raw.githubusercontent.com/pocketbase/pocketbase/7f2773ec234b62d0b80ca47c508397cb3d0da3ea/ui/public/images/oauth2/wakatime.svg",
+    "origin_url": "https://github.com/pocketbase/pocketbase",
+    "commit": "7f2773ec234b62d0b80ca47c508397cb3d0da3ea",
+    "sha256": "a25a14412c7bd9bc75589f14dcba916c76eb30cde701fe763533712ad8342747",
+    "license": "MIT"
+  },
+  "yandex": {
+    "name": "Yandex",
+    "file": "yandex.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/yandex.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "046362882edcb2030450f5bd57cc96e6b50ea65427790eacfeab001506a57829",
+    "license": "ISC"
+  },
+  "apple": {
+    "name": "Apple",
+    "file": "apple.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/apple.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "b16eaef75d7543b2365addb2d5d501be246c03fb0a5bde857ad66aae8472eaa4",
+    "license": "ISC"
+  },
+  "linear": {
+    "name": "Linear",
+    "file": "linear.svg",
+    "source": "https://raw.githubusercontent.com/pocketbase/pocketbase/7f2773ec234b62d0b80ca47c508397cb3d0da3ea/ui/public/images/oauth2/linear.svg",
+    "origin_url": "https://github.com/pocketbase/pocketbase",
+    "commit": "7f2773ec234b62d0b80ca47c508397cb3d0da3ea",
+    "sha256": "a28c938275b0d2643559c7e27d0f53731603a57b0149856521e484e115696942",
+    "license": "MIT"
+  },
+  "monday": {
+    "name": "monday.com",
+    "file": "monday.svg",
+    "source": "https://raw.githubusercontent.com/pocketbase/pocketbase/7f2773ec234b62d0b80ca47c508397cb3d0da3ea/ui/public/images/oauth2/monday.svg",
+    "origin_url": "https://github.com/pocketbase/pocketbase",
+    "commit": "7f2773ec234b62d0b80ca47c508397cb3d0da3ea",
+    "sha256": "3276a7fde26f5ee4fe0bb93b84ae3b3f13621d839ed9ae16bd405dd295c8094a",
+    "license": "MIT"
+  },
+  "twitch": {
+    "name": "Twitch",
+    "file": "twitch.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/twitch.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "a4508c46133737ab59d4b9f5bb481e39b5545d843554e70751b74e50049bed31",
+    "license": "ISC"
+  },
+  "vk": {
+    "name": "VK",
+    "file": "vk.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/vk.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "691876988ee12b7c9814d2280134b9bc4ae677fd3dbcee6b773d02d895e1f840",
+    "license": "ISC"
+  },
+  "vkid": {
+    "name": "VK ID",
+    "file": "vkid.svg",
+    "source": "https://unpkg.com/@vkid/sdk@0.0.1-alpha/logo.svg",
+    "origin_url": "https://github.com/VKCOM/vkid-web-sdk/blob/8ff76cfe59ea72e370c4c6c3b40712ecfd43aadd/README.md#L3",
+    "commit": "8ff76cfe59ea72e370c4c6c3b40712ecfd43aadd",
+    "sha256": "cfc84f9bc4cc0c2aa5a313117e80246a45cd3dec47f9433b6fb186648ad94f1d",
+    "license": "ISC (SDK package); VK ID trademark artwork"
+  },
+  "microsoft-entra": {
+    "name": "Microsoft Entra ID",
+    "file": "microsoft-entra.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/microsoft-entra-id.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "f9772451293d675018847bfbf1f4a8ba8d44c35e64aa4f9ea8cb44bbed574e64",
+    "license": "ISC"
+  },
+  "auth0": {
+    "name": "Auth0",
+    "file": "auth0.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/auth0.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "fcbee4d97c17e044001d934eb30093d477f2e84dcb97a423bf45a28dcc9d928e",
+    "license": "ISC"
+  },
+  "keycloak": {
+    "name": "Keycloak",
+    "file": "keycloak.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/keycloak.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "3121460f33df91fdb1d78340efd0565ff43f463bcffcf998b2543decbc329d10",
+    "license": "ISC"
+  },
+  "okta": {
+    "name": "Okta",
+    "file": "okta.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/okta.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "ea6c469a85fd403b1e2ec88bc8314c858c0f6e0d1977a0d87d92172e18e589c9",
+    "license": "ISC"
+  },
+  "authentik": {
+    "name": "Authentik",
+    "file": "authentik.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/authentik.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "0e3973fbae9c3f1abdb05a24865ef54f4e4e7dea53f6f5361e97308512c97ab4",
+    "license": "ISC"
+  },
+  "zitadel": {
+    "name": "ZITADEL",
+    "file": "zitadel.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/zitadel.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "4fdfc34c7340d6fb62b6b10ece426dbc6d850db3b1e17a3e508e14aa3ba77403",
+    "license": "ISC"
+  },
+  "cognito": {
+    "name": "Amazon Cognito",
+    "file": "cognito.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/cognito.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "34f8660ea35669039041e6b5c304ca72ab6667d64ecfec1940513e54e2c13685",
+    "license": "ISC"
+  },
+  "oidc": {
+    "name": "Generic OpenID Connect",
+    "file": "oidc.svg",
+    "source": "https://raw.githubusercontent.com/pocketbase/pocketbase/7f2773ec234b62d0b80ca47c508397cb3d0da3ea/ui/public/images/oauth2/oidc.svg",
+    "origin_url": "https://github.com/pocketbase/pocketbase",
+    "commit": "7f2773ec234b62d0b80ca47c508397cb3d0da3ea",
+    "sha256": "9e680f950af4d7f5faee720d0cf88bb0d37df4f7a60bd0c954a265ffa57799e3",
+    "license": "MIT"
+  },
+  "rauthy": {
+    "name": "Rauthy",
+    "file": "rauthy.svg",
+    "source": "https://raw.githubusercontent.com/selfhst/icons/3d0a4184d02474ade9e2a4ee1748288874f35c3d/svg/rauthy.svg",
+    "origin_url": "https://github.com/selfhst/icons",
+    "commit": "3d0a4184d02474ade9e2a4ee1748288874f35c3d",
+    "sha256": "0a1064360b9761c2a26fcfd4463bedb34de7b239d7052c4d75b0bd370ec21f34",
+    "license": "CC-BY-4.0"
+  },
+  "pocket-id": {
+    "name": "Pocket ID",
+    "file": "pocket-id.svg",
+    "source": "https://raw.githubusercontent.com/selfhst/icons/3d0a4184d02474ade9e2a4ee1748288874f35c3d/svg/pocket-id.svg",
+    "origin_url": "https://github.com/selfhst/icons",
+    "commit": "3d0a4184d02474ade9e2a4ee1748288874f35c3d",
+    "sha256": "617dd18cf283825a8eb01b2de216c039ee4a7599a95928443c2a32f5e16dea50",
+    "license": "CC-BY-4.0"
+  },
+  "casdoor": {
+    "name": "Casdoor",
+    "file": "casdoor.png",
+    "source": "https://raw.githubusercontent.com/selfhst/icons/3d0a4184d02474ade9e2a4ee1748288874f35c3d/png/casdoor.png",
+    "origin_url": "https://github.com/selfhst/icons",
+    "commit": "3d0a4184d02474ade9e2a4ee1748288874f35c3d",
+    "sha256": "708946828401ef738b4a10cc63029d94e835307c094974b129ead5f4dc48d6ec",
+    "license": "CC-BY-4.0"
+  },
+  "duende": {
+    "name": "Duende IdentityServer",
+    "file": "duende.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/duende-identityserver-6.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "f93c554e19a523bbd11debd688639f5bad9f0833d2e0ad2191008056330a7db2",
+    "license": "ISC"
+  },
+  "forgejo": {
+    "name": "Forgejo",
+    "file": "forgejo.svg",
+    "source": "https://raw.githubusercontent.com/selfhst/icons/3d0a4184d02474ade9e2a4ee1748288874f35c3d/svg/forgejo.svg",
+    "origin_url": "https://github.com/selfhst/icons",
+    "commit": "3d0a4184d02474ade9e2a4ee1748288874f35c3d",
+    "sha256": "9f4a51a8d193266a865597d47bb5b6bfc6e9b84813b1e048ccd1ff0bf58bcd5b",
+    "license": "CC-BY-4.0"
+  },
+  "slack": {
+    "name": "Slack",
+    "file": "slack.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/slack.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "467a0a75e4e5699c1e4f08bbb88a2cd40c98a9a63d9a5cedc60637dd9c9911c4",
+    "license": "ISC"
+  },
+  "linkedin": {
+    "name": "LinkedIn",
+    "file": "linkedin.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/linkedin.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "c386efc0df3a0499f9d46099a7c329f2ec4ac5ce99b8f6cf2337c15ca98dadb9",
+    "license": "ISC"
+  },
+  "patreon": {
+    "name": "Patreon",
+    "file": "patreon.svg",
+    "source": "https://raw.githubusercontent.com/nextauthjs/next-auth/a1a16a5a7780488c7449feece410033f445d0b31/docs/public/img/providers/patreon.svg",
+    "origin_url": "https://github.com/nextauthjs/next-auth",
+    "commit": "a1a16a5a7780488c7449feece410033f445d0b31",
+    "sha256": "a5cb396f481ef49fdf423c38b52ff48d4cde7e1618edcec39deb7c90805f74c7",
+    "license": "ISC"
+  },
+  "mailcow": {
+    "name": "mailcow",
+    "file": "mailcow.svg",
+    "source": "https://raw.githubusercontent.com/selfhst/icons/3d0a4184d02474ade9e2a4ee1748288874f35c3d/svg/mailcow.svg",
+    "origin_url": "https://github.com/selfhst/icons",
+    "commit": "3d0a4184d02474ade9e2a4ee1748288874f35c3d",
+    "sha256": "b1d5e31c0101eaf2a9ace1acae7e7eaafee66c776ddfd971ea032dd17b9fa22c",
+    "license": "CC-BY-4.0"
+  }
+}
