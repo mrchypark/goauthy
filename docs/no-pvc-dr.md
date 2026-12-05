@@ -38,7 +38,7 @@ For durable single-node operation, GoAuthy provides two distinct profiles config
 
 ### Init and Main Process (`/goauthy-rhiza-init`)
 
-Rhiza `v0.27.6` uses an application-owned `Open`/`Close` init-container flow ([tagged Rhiza guide](https://github.com/mrchypark/rhiza/blob/v0.27.6/docs/local-init-container-recovery.md)):
+Rhiza `v0.28.0` uses an application-owned `Open`/`Close` init-container flow ([tagged Rhiza guide](https://github.com/mrchypark/rhiza/blob/v0.28.0/docs/local-init-container-recovery.md)):
 
 1. **Init container (`/goauthy-rhiza-init`)**: Built into the GoAuthy image (`deploy/standalone-local/statefulset-patch.yaml`). It opens the Local database with the same `ClusterID`, `NodeID`, `DataDir`, and object-store configuration as `main`, using a context bounded by `GOAUTHY_RHIZA_STARTUP_TIMEOUT` (default 10 minutes; accepted range 1 second to 1 hour), and calls `Close` without running application SQL, migrations, or HTTP listeners. Any nonzero error blocks `main` from starting.
 2. **Main container (`goauthy`)**: Mounts the same `DataDir` (`emptyDir`) read/write with identical object-store credentials. Rhiza validates the **local binding** (the local identity/history marker persisted inside `DataDir`, which survives container restarts in the same Pod but is lost when the Pod is deleted) and **archive binding** (remote `local/v1` archive identity), reconciling any uncheckpointed tail without a blind checkpoint redownload when histories match.
@@ -48,9 +48,11 @@ Rhiza `v0.27.6` uses an application-owned `Open`/`Close` init-container flow ([t
 
 ---
 
-## Current v0.27.6 Integration
+## Current Rhiza Integration
 
-GoAuthy pins Rhiza `v0.27.6` at [`07da163b72ab81c3d7e2199e3cdc930210a08155`](https://github.com/mrchypark/rhiza/commit/07da163b72ab81c3d7e2199e3cdc930210a08155) (Go `1.27.4+`).
+GoAuthy pins Rhiza `v0.28.1-0.20261205133928-67f1935bcff5` at [`67f1935bcff50827ba72f48755c396e906e378fc`](https://github.com/mrchypark/rhiza/commit/67f1935bcff50827ba72f48755c396e906e378fc) (Go `1.27.4+`). This pins the [Health lock-budget fix](https://github.com/mrchypark/rhiza/pull/422) on top of v0.28.0 and retains `github.com/mrchypark/latticedb-go v0.17.0`. The pseudo-version is an exact public source pin, not a v0.28.1 stable release.
+
+Before an upgrade, create and retain a backup. A Graph catalog written by LatticeDB Go v0.17.0 cannot be reopened by v0.16.1. No in-place downgrade is supported, including for SQL/KV workloads, because Graph siblings can share storage. Mixed-version HA and rolling upgrades are not qualified. The HA manifests' default `RollingUpdate` is not a qualified upgrade procedure. Quiesce writes and verify a restorable pre-upgrade backup before terminating `emptyDir` pods. Old and new versions must not coexist. For rollback, use fresh storage restored from the pre-upgrade backup. Writes after the recovery point are lost.
 
 ### Verification Commands
 
@@ -67,7 +69,7 @@ Historically, on macOS arm64, `scripts/test-rhiza-local-upgrade.sh` passed both 
 
 - **Historical `v0.27.3` evidence**: Single-node synthetic filesystem `Open`/`Close` recovery and `v0.24.0 -> v0.27.3` Local upgrade on macOS arm64, in normal and race runs.
 - **`v0.27.4` evidence**: Single-node synthetic filesystem `v0.27.3 -> v0.27.4` Local upgrade and recovery on macOS arm64, in normal and race runs.
-- **`v0.27.6` qualification**: Earlier results do not qualify this version. Packaged S3/GCS application recovery, Kubernetes deployment (`deploy/standalone-local`), managed HA, writer fencing, real account/token continuity, arbitrary production-data migration, and production-cloud parity remain unqualified.
+- **Current qualification boundary**: The isolated Local archive contract uses an exact Rhiza `v0.27.6` / LatticeDB Go `v0.13.0` producer and verifies both dependency versions in each built binary. Earlier results do not qualify this version. Packaged S3/GCS application recovery, Kubernetes deployment (`deploy/standalone-local`), managed HA, writer fencing, real account/token continuity, arbitrary production-data migration, and production-cloud parity require separate qualification.
 
 ---
 
@@ -98,4 +100,4 @@ Historically, on macOS arm64, `scripts/test-rhiza-local-upgrade.sh` passed both 
 
 - **Kubernetes deployment & fixtures**: Current Kustomize overlays live in [`deploy/standalone`](../deploy/standalone/README.md) (`Local: false`) and [`deploy/standalone-local`](../deploy/standalone-local/README.md) (`Local: true`), both using **VersityGW** as the local Kubernetes S3 fixture (historical 2026-09 `v0.12.3` E2E runs used MinIO).
 - **Backup & scheduling contracts**: Offline `age`/Ed25519 backup/restore is specified in [docs/backup-operator.md](backup-operator.md) and scheduled KV-lease backups in [docs/backup-scheduling.md](backup-scheduling.md).
-- **Historical qualification ledger**: Earlier Rhiza `v0.21.2` (`8acb6da35a4c6fc83fa14ecec2fe2b64370fa4bd`), `v0.21.1`, `v0.19.0`, and `v0.12.3` (schema 86/87 Kind/MinIO crash, corruption, and `tc` partition) runs are recorded in [docs/status.md](status.md) and do not qualify `v0.27.6`.
+- **Historical qualification ledger**: Earlier Rhiza `v0.21.2` (`8acb6da35a4c6fc83fa14ecec2fe2b64370fa4bd`), `v0.21.1`, `v0.19.0`, and `v0.12.3` (schema 86/87 Kind/MinIO crash, corruption, and `tc` partition) runs are recorded in [docs/status.md](status.md) and do not qualify `v0.28.0`.

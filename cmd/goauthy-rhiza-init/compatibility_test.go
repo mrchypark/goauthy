@@ -181,22 +181,34 @@ func TestLocalArchiveVersionCompatibilityPhases(t *testing.T) {
 	if phase == "" {
 		t.Skip("requires the isolated cross-version launcher")
 	}
-	expected := os.Getenv("GOAUTHY_LOCAL_COMPAT_VERSION")
+	expected := map[string]string{
+		"github.com/mrchypark/rhiza":        os.Getenv("GOAUTHY_LOCAL_COMPAT_RHIZA_VERSION"),
+		"github.com/mrchypark/latticedb-go": os.Getenv("GOAUTHY_LOCAL_COMPAT_LATTICEDB_VERSION"),
+	}
+	for module, version := range expected {
+		if version == "" {
+			t.Fatalf("missing expected %s version", module)
+		}
+	}
 	info, ok := debug.ReadBuildInfo()
 	if !ok {
 		t.Fatal("missing build info")
 	}
-	matched := false
+	matched := make(map[string]bool, len(expected))
 	for _, dep := range info.Deps {
-		if dep.Path == "github.com/mrchypark/rhiza" {
-			if dep.Version != expected || dep.Replace != nil {
-				t.Fatalf("SDK=%+v want %s without replacement", dep, expected)
-			}
-			matched = true
+		want, tracked := expected[dep.Path]
+		if !tracked {
+			continue
 		}
+		if dep.Version != want || dep.Replace != nil {
+			t.Fatalf("SDK=%+v want %s without replacement", dep, want)
+		}
+		matched[dep.Path] = true
 	}
-	if !matched {
-		t.Fatal("SDK build info missing")
+	for module := range expected {
+		if !matched[module] {
+			t.Fatalf("SDK build info missing %s", module)
+		}
 	}
 	root := os.Getenv("GOAUTHY_INIT_LIFECYCLE_TEST_ROOT")
 	if root == "" {
@@ -282,7 +294,7 @@ func TestLocalArchiveVersionCompatibilityPhases(t *testing.T) {
 	if err != nil || !bytes.Equal(opened, plaintext) {
 		t.Fatal("synthetic sealed blob decryption mismatch")
 	}
-	t.Logf("SDK=%s phase=%s synthetic encrypted blob verified; key outside DataDir", expected, phase)
+	t.Logf("Rhiza=%s LatticeDB=%s phase=%s synthetic encrypted blob verified; key outside DataDir", expected["github.com/mrchypark/rhiza"], expected["github.com/mrchypark/latticedb-go"], phase)
 	if phase == "write" {
 		response, err := storage.Execute(ctx, db, request)
 		if err != nil || response.Status != rhiza.MutationCommitted || response.RowsAffected != 1 {
@@ -310,7 +322,7 @@ func TestLocalArchiveVersionCompatibilityPhases(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(root, "compat-receipt.json"), data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		t.Logf("SDK=%s nonempty snapshot=%d ACK tail=%d", expected, snapshot.Seal.Index, response.Slot)
+		t.Logf("Rhiza=%s LatticeDB=%s nonempty snapshot=%d ACK tail=%d", expected["github.com/mrchypark/rhiza"], expected["github.com/mrchypark/latticedb-go"], snapshot.Seal.Index, response.Slot)
 		fmt.Println("COMPAT-WRITER-ACK-COMPLETE")
 		os.Exit(0) // No Close: the receipt must already have remote durability.
 	}
@@ -349,5 +361,5 @@ func TestLocalArchiveVersionCompatibilityPhases(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	t.Logf("SDK=%s phase=%s snapshot+tail, receipt, no duplicates verified", expected, phase)
+	t.Logf("Rhiza=%s LatticeDB=%s phase=%s snapshot+tail, receipt, no duplicates verified", expected["github.com/mrchypark/rhiza"], expected["github.com/mrchypark/latticedb-go"], phase)
 }

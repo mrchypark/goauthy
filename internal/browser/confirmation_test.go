@@ -171,10 +171,16 @@ func confirmationMatchingCount(t *testing.T, s *Store, query string, args ...any
 }
 
 func TestAuthorizationInteractionCleanupScaling(t *testing.T) {
-	const liveRows = 2048
-	const samples = 5
+	liveRows := 2048
+	samples := 5
+	candidateCounts := []int{0, 32, 256, 2048}
+	if testing.Short() {
+		liveRows = 64
+		samples = 1
+		candidateCounts = []int{0, expiredInteractionCleanupBatchSize, expiredInteractionCleanupBatchSize + 1}
+	}
 	now := time.Date(2030, time.January, 2, 3, 4, 5, 0, time.UTC)
-	for _, candidates := range []int{0, 32, 256, 2048} {
+	for _, candidates := range candidateCounts {
 		t.Run(fmt.Sprintf("expired_%d", candidates), func(t *testing.T) {
 			s := testStore(t)
 			s.now = func() time.Time { return now }
