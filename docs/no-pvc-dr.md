@@ -28,7 +28,7 @@ For durable single-node operation, GoAuthy provides two distinct profiles config
 
 ## Opt-in `standalone-local` Profile
 
-`GOAUTHY_RHIZA_PROFILE=standalone-local` runs a single GoAuthy process using Rhiza `Local: true` (`local/v1` archive format), required S3 or GCS object storage, and `before-ack` durability (`EnsureDurable` + archive `SyncThrough` before acknowledging writes; `Async` is unsupported because it introduces a data-loss window).
+`GOAUTHY_RHIZA_PROFILE=standalone-local` runs a single GoAuthy process using Rhiza `Local: true` (`local/v1` archive format), required S3 or GCS object storage, and default `before-ack` durability (`EnsureDurable` + archive `SyncThrough` before acknowledging writes). S3 deployments can explicitly select async archival as described in the [standalone-local guide](../deploy/standalone-local/README.md#async-local-s3). Async introduces a data-loss window and does not meet the acknowledged-write recovery guarantee below. The restore init container still completes recovery with `before-ack` before starting the application.
 
 - **Configuration constraints (`internal/storage/config.go`)**:
   - Rejects `GOAUTHY_RHIZA_CHECKPOINT_INTERVAL` overrides and uses Rhiza's 15-minute default (a `1s` override caused `node is not ready` during schema migration).

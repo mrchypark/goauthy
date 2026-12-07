@@ -40,6 +40,10 @@ func TestRestoreInitMainAbruptDataLoss(t *testing.T) {
 	initMainAbruptDataLoss(t, false)
 }
 
+func TestRestoreInitAsyncConfiguration(t *testing.T) {
+	initMainAbruptDataLoss(t, false)
+}
+
 func TestRestoreInitMainAbruptDataLossS3(t *testing.T) {
 	endpoint := os.Getenv("GOAUTHY_INIT_TEST_S3_ENDPOINT")
 	if endpoint == "" {
@@ -122,6 +126,10 @@ func initMainAbruptDataLoss(t *testing.T, s3 bool) {
 	}
 	phase := os.Getenv("GOAUTHY_INIT_LIFECYCLE_TEST_PHASE")
 	if phase == "init-fresh" || phase == "init-recover" {
+		if t.Name() == "TestRestoreInitAsyncConfiguration" {
+			config.ObjStoreDurability = rhiza.ObjectStoreDurabilityAsync
+			config.ObjStoreSyncInterval = time.Second
+		}
 		if _, err := os.Stat(config.DataDir); !os.IsNotExist(err) {
 			t.Fatalf("init expected absent DataDir: %v", err)
 		}
@@ -271,13 +279,13 @@ func TestRestoreInitRefusesChangedBoundHistory(t *testing.T) {
 }
 
 func TestRestoreInitRejectsUnsupportedConfiguration(t *testing.T) {
-	for _, name := range []string{"non-local", "async"} {
+	for _, name := range []string{"non-local", "unknown-durability"} {
 		t.Run(name, func(t *testing.T) {
 			config := initTestConfig(initTestRoot(t))
 			if name == "non-local" {
 				config.Local = false
 			} else {
-				config.ObjStoreDurability = rhiza.ObjectStoreDurabilityAsync
+				config.ObjStoreDurability = "unsupported"
 			}
 			if err := run(t.Context(), config); err == nil {
 				t.Fatal("init accepted an unsupported recovery configuration")
