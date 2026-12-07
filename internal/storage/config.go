@@ -58,11 +58,18 @@ var rhizaClusterEnv = []string{
 }
 
 const (
-	rhizaCheckpointIntervalEnv = "GOAUTHY_RHIZA_CHECKPOINT_INTERVAL"
+	rhizaCheckpointIntervalEnv      = "GOAUTHY_RHIZA_CHECKPOINT_INTERVAL"
+	rhizaObjectStoreDurabilityEnv   = "GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY"
+	rhizaObjectStoreSyncIntervalEnv = "GOAUTHY_RHIZA_OBJECT_STORE_SYNC_INTERVAL"
 	// One second matches the deterministic HA backup E2E polling cadence;
 	// 24 hours prevents an accidental interval from disabling useful checkpoints.
 	rhizaCheckpointIntervalMin = time.Second
 	rhizaCheckpointIntervalMax = 24 * time.Hour
+	// Async Local archival is an explicit S3-only opt-in. A one-second default
+	// limits normal operation lag without presenting an outage as an RPO bound.
+	rhizaAsyncSyncIntervalDefault = time.Second
+	rhizaAsyncSyncIntervalMin     = time.Second
+	rhizaAsyncSyncIntervalMax     = 24 * time.Hour
 )
 
 var unsupportedClusterObjectStoreEnv = []string{
@@ -191,10 +198,15 @@ func RhizaConfigFromEnv(getenv func(string) string) (rhiza.Config, error) {
 	return withObjectStore(config, getenv)
 }
 
-// withObjectStore keeps durable standalone and HA on the same before-ack path.
-// DataDir is a disposable cache; encryption keys must be supplied separately.
+// withObjectStore keeps durable standalone and HA on the before-ack path.
+// standalone-local S3 may explicitly opt into async archival. Before-ack
+// treats DataDir as a disposable cache. Async needs local DataDir until a
+// later archive sync completes. Encryption keys must be supplied separately.
 func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Config, error) {
 	for _, name := range unsupportedClusterObjectStoreEnv {
+		if config.Local && (name == rhizaObjectStoreDurabilityEnv || name == rhizaObjectStoreSyncIntervalEnv) {
+			continue
+		}
 		if getenv(name) != "" {
 			return rhiza.Config{}, fmt.Errorf("Rhiza profile does not support %s; before-ack durability is fixed", name)
 		}
@@ -215,6 +227,12 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 		return rhiza.Config{}, fmt.Errorf("GOAUTHY_RHIZA_OBJECT_STORE_PROVIDER must be %q or %q", "s3", "gcs")
 	}
 	if provider == "gcs" {
+		if config.Local && getenv(rhizaObjectStoreDurabilityEnv) != "" {
+			return rhiza.Config{}, fmt.Errorf("%s is supported only for standalone-local S3", rhizaObjectStoreDurabilityEnv)
+		}
+		if config.Local && getenv(rhizaObjectStoreSyncIntervalEnv) != "" {
+			return rhiza.Config{}, fmt.Errorf("%s is supported only for standalone-local S3 async durability", rhizaObjectStoreSyncIntervalEnv)
+		}
 		for _, name := range s3OnlyObjectStoreEnv {
 			if getenv(name) != "" {
 				return rhiza.Config{}, fmt.Errorf("GOAUTHY_RHIZA_OBJECT_STORE_PROVIDER=gcs does not support %s; use workload identity ADC", name)
@@ -244,6 +262,10 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 	if getenv("GOAUTHY_RHIZA_OBJECT_STORE_SESSION_TOKEN") != "" && accessKey == "" {
 		return rhiza.Config{}, fmt.Errorf("GOAUTHY_RHIZA_OBJECT_STORE_SESSION_TOKEN requires static access credentials")
 	}
+	durability, syncInterval, err := localS3Durability(getenv)
+	if err != nil {
+		return rhiza.Config{}, err
+	}
 
 	config.ObjStoreProvider = provider
 	config.ObjStoreEndpoint = endpoint
@@ -254,9 +276,40 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 	config.ObjStoreAccessKey = accessKey
 	config.ObjStoreSecretKey = secretKey
 	config.ObjStoreSessionToken = getenv("GOAUTHY_RHIZA_OBJECT_STORE_SESSION_TOKEN")
-	config.ObjStoreDurability = rhiza.ObjectStoreDurabilityBeforeAck
+	config.ObjStoreDurability = durability
+	config.ObjStoreSyncInterval = syncInterval
 	config.CheckpointInterval = checkpointInterval
 	return config, nil
+}
+
+func localS3Durability(getenv func(string) string) (rhiza.ObjectStoreDurability, time.Duration, error) {
+	durability := getenv(rhizaObjectStoreDurabilityEnv)
+	switch durability {
+	case "", string(rhiza.ObjectStoreDurabilityBeforeAck):
+		if getenv(rhizaObjectStoreSyncIntervalEnv) != "" {
+			return "", 0, fmt.Errorf("%s requires %s=async", rhizaObjectStoreSyncIntervalEnv, rhizaObjectStoreDurabilityEnv)
+		}
+		return rhiza.ObjectStoreDurabilityBeforeAck, 0, nil
+	case string(rhiza.ObjectStoreDurabilityAsync):
+		interval, err := parseAsyncSyncInterval(getenv(rhizaObjectStoreSyncIntervalEnv))
+		if err != nil {
+			return "", 0, err
+		}
+		return rhiza.ObjectStoreDurabilityAsync, interval, nil
+	default:
+		return "", 0, fmt.Errorf("%s must be %q or %q", rhizaObjectStoreDurabilityEnv, rhiza.ObjectStoreDurabilityBeforeAck, rhiza.ObjectStoreDurabilityAsync)
+	}
+}
+
+func parseAsyncSyncInterval(raw string) (time.Duration, error) {
+	if raw == "" {
+		return rhizaAsyncSyncIntervalDefault, nil
+	}
+	interval, err := time.ParseDuration(raw)
+	if err != nil || interval < rhizaAsyncSyncIntervalMin || interval > rhizaAsyncSyncIntervalMax {
+		return 0, fmt.Errorf("%s must be a duration between %s and %s", rhizaObjectStoreSyncIntervalEnv, rhizaAsyncSyncIntervalMin, rhizaAsyncSyncIntervalMax)
+	}
+	return interval, nil
 }
 
 func parseCheckpointInterval(raw string) (time.Duration, error) {

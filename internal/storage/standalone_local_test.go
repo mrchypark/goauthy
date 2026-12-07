@@ -52,11 +52,10 @@ func TestStandaloneLocalConfigurationBoundaries(t *testing.T) {
 		t.Fatalf("GCS Local configuration=%+v err=%v", configured, err)
 	}
 	for name, value := range map[string]string{
-		"GOAUTHY_RHIZA_CHECKPOINT_INTERVAL":     "1s",
-		"GOAUTHY_RHIZA_PEER_ADDR":               ":8444",
-		"GOAUTHY_RHIZA_MEMBERS":                 "[]",
-		"GOAUTHY_RHIZA_ADMIN_TOKEN":             "test-admin",
-		"GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY": "async",
+		"GOAUTHY_RHIZA_CHECKPOINT_INTERVAL": "1s",
+		"GOAUTHY_RHIZA_PEER_ADDR":           ":8444",
+		"GOAUTHY_RHIZA_MEMBERS":             "[]",
+		"GOAUTHY_RHIZA_ADMIN_TOKEN":         "test-admin",
 	} {
 		t.Run(name, func(t *testing.T) {
 			invalid := copyEnv(env)
@@ -72,6 +71,57 @@ func TestStandaloneLocalConfigurationBoundaries(t *testing.T) {
 		if _, err := RhizaConfigFromEnv(envMap(invalid)); err == nil {
 			t.Fatalf("accepted incomplete Local object storage without %s", name)
 		}
+	}
+	for _, test := range []struct {
+		name     string
+		mutate   func(map[string]string)
+		want     rhiza.ObjectStoreDurability
+		wantSync time.Duration
+		wantErr  bool
+	}{
+		{name: "default before-ack", want: rhiza.ObjectStoreDurabilityBeforeAck},
+		{name: "explicit before-ack", mutate: func(env map[string]string) { env[rhizaObjectStoreDurabilityEnv] = "before-ack" }, want: rhiza.ObjectStoreDurabilityBeforeAck},
+		{name: "async default interval", mutate: func(env map[string]string) { env[rhizaObjectStoreDurabilityEnv] = "async" }, want: rhiza.ObjectStoreDurabilityAsync, wantSync: time.Second},
+		{name: "async configured interval", mutate: func(env map[string]string) {
+			env[rhizaObjectStoreDurabilityEnv], env[rhizaObjectStoreSyncIntervalEnv] = "async", "5s"
+		}, want: rhiza.ObjectStoreDurabilityAsync, wantSync: 5 * time.Second},
+		{name: "sync requires async", mutate: func(env map[string]string) { env[rhizaObjectStoreSyncIntervalEnv] = "5s" }, wantErr: true},
+		{name: "invalid durability", mutate: func(env map[string]string) { env[rhizaObjectStoreDurabilityEnv] = "other" }, wantErr: true},
+		{name: "zero async interval", mutate: func(env map[string]string) {
+			env[rhizaObjectStoreDurabilityEnv], env[rhizaObjectStoreSyncIntervalEnv] = "async", "0s"
+		}, wantErr: true},
+		{name: "unsafe async interval", mutate: func(env map[string]string) {
+			env[rhizaObjectStoreDurabilityEnv], env[rhizaObjectStoreSyncIntervalEnv] = "async", "999ms"
+		}, wantErr: true},
+		{name: "oversized async interval", mutate: func(env map[string]string) {
+			env[rhizaObjectStoreDurabilityEnv], env[rhizaObjectStoreSyncIntervalEnv] = "async", "24h1s"
+		}, wantErr: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			configured := copyEnv(env)
+			if test.mutate != nil {
+				test.mutate(configured)
+			}
+			got, err := RhizaConfigFromEnv(envMap(configured))
+			if test.wantErr {
+				if err == nil {
+					t.Fatal("accepted unsupported Local S3 durability configuration")
+				}
+				return
+			}
+			if err != nil || got.ObjStoreDurability != test.want || got.ObjStoreSyncInterval != test.wantSync {
+				t.Fatalf("durability=%q sync=%s err=%v", got.ObjStoreDurability, got.ObjStoreSyncInterval, err)
+			}
+		})
+	}
+	for _, name := range []string{rhizaObjectStoreDurabilityEnv, rhizaObjectStoreSyncIntervalEnv} {
+		t.Run("GCS rejects "+name, func(t *testing.T) {
+			invalid := copyEnv(gcs)
+			invalid[name] = "async"
+			if _, err := RhizaConfigFromEnv(envMap(invalid)); err == nil {
+				t.Fatalf("accepted Local GCS %s", name)
+			}
+		})
 	}
 	for _, interval := range []string{"15m", "1h"} {
 		invalid := copyEnv(env)

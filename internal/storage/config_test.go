@@ -117,7 +117,7 @@ func TestRhizaConfigFromEnvDurableStandalone(t *testing.T) {
 			t.Fatalf("partial object storage accepted without %s", name)
 		}
 	}
-	for _, name := range []string{"GOAUTHY_RHIZA_PEER_ADDR", "GOAUTHY_RHIZA_MEMBERS", "GOAUTHY_RHIZA_ADMIN_TOKEN", "GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY", "GOAUTHY_RHIZA_OBJECT_STORE_ACCESS_KEY"} {
+	for _, name := range []string{"GOAUTHY_RHIZA_PEER_ADDR", "GOAUTHY_RHIZA_MEMBERS", "GOAUTHY_RHIZA_ADMIN_TOKEN", "GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY", "GOAUTHY_RHIZA_OBJECT_STORE_SYNC_INTERVAL", "GOAUTHY_RHIZA_OBJECT_STORE_ACCESS_KEY"} {
 		invalid := copyEnv(env)
 		invalid[name] = "unexpected"
 		if _, err := RhizaConfigFromEnv(envMap(invalid)); err == nil {

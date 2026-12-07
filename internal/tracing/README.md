@@ -20,3 +20,18 @@ Configures OpenTelemetry OTLP/HTTP tracing, provides HTTP request tracing middle
 
 ## Verification
 - Run: `go test ./internal/tracing`
+
+## Slow authentication diagnostics
+
+`ObserveAuthStage` writes a structured `slow auth stage` warning for allowlisted
+stages lasting at least 250ms, even when no OTLP exporter is configured. Fields
+are `stage`, `duration`, and a valid `trace_id` when one already exists. It does
+not log SQL, request IDs, URLs, credentials, user identities, or error text.
+Stages include credential lookup, password verification, session operations,
+and storage submission/reconciliation. Stage durations can be nested; do not
+add them to calculate total request latency. `storage_submit` includes any
+configured before-ack object-store wait, rather than only local SQL work.
+
+HTTP slow-request logs are provided by `internal/metrics` independently of the
+optional authenticated metrics listener. These logs use a bounded operation
+name to distinguish login, authorization and token requests.

@@ -121,13 +121,17 @@ for provider in s3 gcs azure; do
     azure) set -- -e 'GOAUTHY_OBJECT_AZURE_CONNECTION_STRING=DefaultEndpointsProtocol=http;AccountName=devstoreaccount1;AccountKey=Eby8vdM02xNOcqFeqCnb4Q==;BlobEndpoint=http://127.0.0.1:4577/devstoreaccount1;' ;;
   esac
   status=0
+  contract_pattern='^TestObjectStoreDependencyContract$'
+  if [ "$provider" = s3 ]; then
+    contract_pattern='^Test(ObjectStoreDependencyContract|StandaloneLocalAsyncDurability)$'
+  fi
   # The owned Go test validates the loopback URL and waits up to 60s for TCP
   # readiness inside this container before any SDK call. SDK operations then
   # establish service readiness; no curl/shell tooling in the image is needed.
   timeout -k 5s 7m docker exec --user 0 \
     -e GOAUTHY_OBJECT_CONTRACT=1 -e "GOAUTHY_OBJECT_PROVIDER=$provider" \
     -e "GOAUTHY_OBJECT_ENDPOINT=http://127.0.0.1:$port" "$@" \
-    "$owned_id" /storage.test -test.run '^TestObjectStoreDependencyContract$' -test.v -test.count=1 -test.timeout=6m \
+    "$owned_id" /storage.test -test.run "$contract_pattern" -test.v -test.count=1 -test.timeout=6m \
     > "$logs/$provider-test.log" 2>&1 || status=$?
   printf '%s\n' "$status" > "$logs/$provider.exit"
   cat "$logs/$provider-test.log"
