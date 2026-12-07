@@ -181,6 +181,10 @@ func run() (err error) {
 
 	managedHA := appConfig.ManagedHA
 	rhizaConfig := appConfig.Rhiza
+	slog.Info("storage durability configured", "local", rhizaConfig.Local, "provider", rhizaConfig.ObjStoreProvider, "durability", rhizaConfig.ObjStoreDurability, "sync_interval", rhizaConfig.ObjStoreSyncInterval)
+	if rhizaConfig.Local && rhizaConfig.ObjStoreDurability == rhiza.ObjectStoreDurabilityAsync {
+		slog.Warn("async storage acknowledges before remote backup; local data loss can lose acknowledged authentication changes", "required_termination_grace", asyncTerminationGracePeriod)
+	}
 	if err := configureGCSMutationGate(os.Getenv, rhizaConfig); err != nil {
 		return err
 	}
@@ -1565,6 +1569,11 @@ func run() (err error) {
 	appHandler = tracing.Middleware(appHandler)
 	appHandler = admissionBypass(appHandler, handler)
 	appHandler = secureTransportHeaders(appHandler)
+	// Latency diagnostics remain available without an exposed metrics listener.
+	oauthServer.SetMetrics(registry)
+	loginHandler.SetMetrics(registry)
+	identityStore.SetMetrics(registry)
+	appHandler = registry.Instrument(appHandler)
 	var metricsErrCh chan error
 	metricsAddr, metricsAddrErr := metricsListenAddrFromEnv(os.Getenv)
 	if metricsAddrErr != nil {
@@ -1575,11 +1584,6 @@ func run() (err error) {
 		if tokErr != nil {
 			return tokErr
 		}
-		oauthServer.SetMetrics(registry)
-		loginHandler.SetMetrics(registry)
-		identityStore.SetMetrics(registry)
-		appHandler = registry.Instrument(appHandler)
-
 		metricsMux := newMetricsMux(registry, metricsToken, backend.metrics, newArchiveStatsHandler())
 		metricsServer = &http.Server{
 			Addr:              metricsAddr,

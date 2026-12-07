@@ -16,6 +16,7 @@
 
 ## Side Effects
 - Mutates in-memory Prometheus counters, gauges, and histograms; `Handler` serves text-format metrics over HTTP.
+- `Instrument` writes a `slog` warning for requests that take at least 250 ms. This is the fixed default and does not require Prometheus scraping or OTLP export. The fixed log fields are `operation` (`login`, `authorize`, `token`, or `other`), `method`, `route_class`, `status_class`, and `duration`. `operation` maps only `/auth/login`, `/account/login`, `/oidc/device/login`, `/account/connection-login`, `/oidc/authorize`, and `/oidc/token`; it is log-only and does not change the Prometheus label contract. The logger does not receive raw routes, queries, headers, identities, SQL, errors, or credentials.
 
 ## Verification
 - Run: `go test ./internal/metrics`

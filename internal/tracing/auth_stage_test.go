@@ -1,7 +1,10 @@
 package tracing
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,7 +36,7 @@ func TestObserveAuthStageCorrelatesWithParentAndTimesPastStart(t *testing.T) {
 
 	parentCtx, parent := tracer.Start(t.Context(), "request")
 	parentTrace := parent.SpanContext()
-	start := time.Now().Add(-250 * time.Millisecond)
+	start := time.Now().Add(-200 * time.Millisecond)
 
 	ObserveAuthStage(parentCtx, "password_verify", start)
 	parent.End()
@@ -59,7 +62,7 @@ func TestObserveAuthStageCorrelatesWithParentAndTimesPastStart(t *testing.T) {
 		t.Fatalf("end time %s not after start %s", stage.EndTime(), stage.StartTime())
 	}
 	if elapsed := stage.EndTime().Sub(stage.StartTime()); elapsed < 200*time.Millisecond {
-		t.Fatalf("stage duration = %s, want at least the 250ms window", elapsed)
+		t.Fatalf("stage duration = %s, want at least the 200ms window", elapsed)
 	}
 }
 
@@ -194,5 +197,60 @@ func TestObserveStorageStageNamesDiscardUnknownAndStayNoopWithoutRecordingParent
 	spans := recorder.Ended()
 	if len(spans) != 1 || spans[0].Name() != "request" {
 		t.Fatalf("recorded %d spans, want only the parent request span", len(spans))
+	}
+}
+
+func TestLogSlowAuthStageUsesBoundedFieldsAndValidTraceID(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	traceID, err := trace.TraceIDFromHex("4bf92f3577b34da6a3ce929d0e0e4736")
+	if err != nil {
+		t.Fatal(err)
+	}
+	spanID, err := trace.SpanIDFromHex("00f067aa0ba902b7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := trace.ContextWithSpanContext(t.Context(), trace.NewSpanContext(trace.SpanContextConfig{TraceID: traceID, SpanID: spanID}))
+
+	for _, stage := range []string{"credential_lookup", "password_verify"} {
+		output.Reset()
+		logSlowAuthStage(logger, ctx, stage, 250*time.Millisecond)
+
+		line := output.String()
+		for _, want := range []string{
+			`"msg":"slow auth stage"`,
+			`"stage":"` + stage + `"`,
+			`"duration":250000000`,
+			`"trace_id":"4bf92f3577b34da6a3ce929d0e0e4736"`,
+		} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("stage %s: log missing %s: %s", stage, want, line)
+			}
+		}
+		for _, forbidden := range []string{"username", "password=", "client_id", "SELECT", "error"} {
+			if strings.Contains(line, forbidden) {
+				t.Fatalf("stage %s: log leaked %q: %s", stage, forbidden, line)
+			}
+		}
+	}
+}
+
+func TestLogSlowAuthStageSkipsBelowThresholdAndInvalidTraceID(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+	logSlowAuthStage(logger, t.Context(), "credential_lookup", 250*time.Millisecond-time.Nanosecond)
+	if got := output.String(); got != "" {
+		t.Fatalf("log below threshold: %s", got)
+	}
+
+	logSlowAuthStage(logger, t.Context(), "credential_lookup", 250*time.Millisecond)
+	if got := output.String(); strings.Contains(got, "trace_id") {
+		t.Fatalf("invalid trace context logged a trace id: %s", got)
+	}
+	output.Reset()
+	logSlowAuthStage(logger, t.Context(), "username=private", 250*time.Millisecond)
+	if got := output.String(); got != "" {
+		t.Fatalf("untrusted stage logged: %s", got)
 	}
 }

@@ -1,6 +1,8 @@
 package metrics
 
 import (
+	"bytes"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -1235,6 +1237,61 @@ func TestAuthStageCanceledCompletionRejectsUnknownAndNilRegistry(t *testing.T) {
 	}
 	if !strings.Contains(text, `goauthy_auth_stage_canceled_completions_total{stage="policy_check"} 1`) {
 		t.Fatalf("known stage count missing: %s", text)
+	}
+}
+
+func TestLogSlowRequestUsesOnlyBoundedFields(t *testing.T) {
+	var output bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&output, nil))
+
+	logSlowRequest(logger, "/auth/login?username=private&password=secret", "OTHER", "/other", "5xx", 250*time.Millisecond)
+
+	line := output.String()
+	for _, want := range []string{
+		`"msg":"slow request"`,
+		`"operation":"other"`,
+		`"method":"OTHER"`,
+		`"route_class":"/other"`,
+		`"status_class":"5xx"`,
+		`"duration":250000000`,
+	} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("log missing %s: %s", want, line)
+		}
+	}
+	for _, forbidden := range []string{"raw-url", "query=secret", "Authorization", "client-id", "username", "SELECT", "password"} {
+		if strings.Contains(line, forbidden) {
+			t.Fatalf("log leaked %q: %s", forbidden, line)
+		}
+	}
+}
+
+func TestLogSlowRequestSkipsBelowThreshold(t *testing.T) {
+	var output bytes.Buffer
+	logSlowRequest(slog.New(slog.NewJSONHandler(&output, nil)), "/auth/login", "GET", "/auth/*", "2xx", 250*time.Millisecond-time.Nanosecond)
+	if got := output.String(); got != "" {
+		t.Fatalf("log below threshold: %s", got)
+	}
+}
+
+func TestClassifyOperationUsesOnlyKnownExactPaths(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want string
+	}{
+		{"/auth/login", "login"},
+		{"/account/login", "login"},
+		{"/oidc/device/login", "login"},
+		{"/account/connection-login", "login"},
+		{"/oidc/authorize", "authorize"},
+		{"/oidc/token", "token"},
+		{"/auth/login/extra", "other"},
+		{"/auth/login?username=private", "other"},
+		{"/private/path", "other"},
+	} {
+		if got := classifyOperation(tc.path); got != tc.want {
+			t.Errorf("classifyOperation(%q) = %q, want %q", tc.path, got, tc.want)
+		}
 	}
 }
 

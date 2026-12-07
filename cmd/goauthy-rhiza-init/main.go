@@ -41,9 +41,13 @@ func main() {
 }
 
 func run(ctx context.Context, config rhiza.Config) error {
-	if !config.Local || config.ObjStoreDurability != rhiza.ObjectStoreDurabilityBeforeAck {
-		return errors.New("Local init requires Local storage with before-ack durability")
+	if !config.Local || (config.ObjStoreDurability != rhiza.ObjectStoreDurabilityBeforeAck && config.ObjStoreDurability != rhiza.ObjectStoreDurabilityAsync) {
+		return errors.New("Local init requires Local storage with before-ack or async durability")
 	}
+	// Init shares the application's environment, but recovery must finish before
+	// the application starts. Only the application uses asynchronous publication.
+	config.ObjStoreDurability = rhiza.ObjectStoreDurabilityBeforeAck
+	config.ObjStoreSyncInterval = 0
 	db, err := rhiza.Open(ctx, config)
 	if err != nil {
 		return fmt.Errorf("open Local storage for recovery: %w", err)
