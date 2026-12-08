@@ -61,6 +61,7 @@ const (
 	rhizaCheckpointIntervalEnv      = "GOAUTHY_RHIZA_CHECKPOINT_INTERVAL"
 	rhizaObjectStoreDurabilityEnv   = "GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY"
 	rhizaObjectStoreSyncIntervalEnv = "GOAUTHY_RHIZA_OBJECT_STORE_SYNC_INTERVAL"
+	rhizaObjectStoreBatchDelayEnv   = "GOAUTHY_RHIZA_OBJECT_STORE_BATCH_DELAY"
 	// One second matches the deterministic HA backup E2E polling cadence;
 	// 24 hours prevents an accidental interval from disabling useful checkpoints.
 	rhizaCheckpointIntervalMin = time.Second
@@ -70,6 +71,8 @@ const (
 	rhizaAsyncSyncIntervalDefault = time.Second
 	rhizaAsyncSyncIntervalMin     = time.Second
 	rhizaAsyncSyncIntervalMax     = 24 * time.Hour
+	// Zero disables barrier batching. One second is Rhiza's own upper bound.
+	rhizaBatchDelayMax = time.Second
 )
 
 var unsupportedClusterObjectStoreEnv = []string{
@@ -85,7 +88,6 @@ var unsupportedClusterObjectStoreEnv = []string{
 	"GOAUTHY_RHIZA_OBJECT_STORE_AZURE_USER_ASSIGNED_ID",
 	"GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY",
 	"GOAUTHY_RHIZA_OBJECT_STORE_SYNC_INTERVAL",
-	"GOAUTHY_RHIZA_OBJECT_STORE_BATCH_DELAY",
 	"GOAUTHY_RHIZA_OBJECT_STORE_GC_INTERVAL",
 	"GOAUTHY_RHIZA_OBJECT_STORE_GC_GRACE_PERIOD",
 }
@@ -219,6 +221,10 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 	if err != nil {
 		return rhiza.Config{}, err
 	}
+	batchDelay, err := parseBatchDelay(getenv(rhizaObjectStoreBatchDelayEnv))
+	if err != nil {
+		return rhiza.Config{}, err
+	}
 	provider := getenv("GOAUTHY_RHIZA_OBJECT_STORE_PROVIDER")
 	if provider == "" {
 		provider = "s3"
@@ -242,6 +248,7 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 		config.ObjStoreBucket = bucket
 		config.ObjStorePrefix = prefix
 		config.ObjStoreDurability = rhiza.ObjectStoreDurabilityBeforeAck
+		config.ObjStoreBatchDelay = batchDelay
 		config.CheckpointInterval = checkpointInterval
 		return config, nil
 	}
@@ -278,6 +285,7 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 	config.ObjStoreSessionToken = getenv("GOAUTHY_RHIZA_OBJECT_STORE_SESSION_TOKEN")
 	config.ObjStoreDurability = durability
 	config.ObjStoreSyncInterval = syncInterval
+	config.ObjStoreBatchDelay = batchDelay
 	config.CheckpointInterval = checkpointInterval
 	return config, nil
 }
@@ -310,6 +318,17 @@ func parseAsyncSyncInterval(raw string) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a duration between %s and %s", rhizaObjectStoreSyncIntervalEnv, rhizaAsyncSyncIntervalMin, rhizaAsyncSyncIntervalMax)
 	}
 	return interval, nil
+}
+
+func parseBatchDelay(raw string) (time.Duration, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	delay, err := time.ParseDuration(raw)
+	if err != nil || delay < 0 || delay > rhizaBatchDelayMax {
+		return 0, fmt.Errorf("%s must be a duration between 0 and %s", rhizaObjectStoreBatchDelayEnv, rhizaBatchDelayMax)
+	}
+	return delay, nil
 }
 
 func parseCheckpointInterval(raw string) (time.Duration, error) {
