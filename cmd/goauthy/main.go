@@ -915,6 +915,7 @@ func run() (err error) {
 		return fmt.Errorf("configure managed clients: %w", err)
 	}
 	rbacHandler.SetPasskeyService(passkeyService)
+	rbacHandler.SetConsentGrants(oauthServer)
 	if err := rbacHandler.BindAuthCollections(authcollection.NewStore(db)); err != nil {
 		return fmt.Errorf("configure authentication collections: %w", err)
 	}
@@ -1472,6 +1473,8 @@ func run() (err error) {
 	handler.HandleFunc("DELETE /auth/v1/connections/{collection_id}/{connection_id}", rbacHandler.UserResourceConnection)
 	handler.HandleFunc("GET /auth/v1/account/devices", rbacHandler.AccountDevices)
 	handler.HandleFunc("DELETE /auth/v1/account/devices/{id}", rbacHandler.AccountDevices)
+	handler.HandleFunc("GET /auth/v1/account/consent", rbacHandler.AccountConsentGrants)
+	handler.HandleFunc("DELETE /auth/v1/account/consent/{id}", rbacHandler.AccountConsentGrants)
 	handler.HandleFunc("GET /auth/v1/account/connections/{collection_id}", rbacHandler.AccountConnections)
 	handler.HandleFunc("POST /auth/v1/account/connections/{collection_id}", rbacHandler.AccountConnections)
 	handler.HandleFunc("GET /auth/v1/account/connections/{collection_id}/{connection_id}", rbacHandler.AccountConnection)

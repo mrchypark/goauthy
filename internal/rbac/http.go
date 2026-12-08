@@ -69,6 +69,7 @@ type Handler struct {
 	connectionHandoffAuthorizer func(*http.Request) (string, string, func() (string, []any), error)
 	adminForceMFA               bool
 	brand                       func(context.Context) (branding.Brand, error)
+	consentGrants               consentGrantStore
 }
 
 // SetBrandResolver configures common branding for RBAC HTML pages.

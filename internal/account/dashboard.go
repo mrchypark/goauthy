@@ -17,7 +17,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/ui"
 )
 
-//go:embed dashboard.html dashboard.js dashboard.css locale.js connections.js connection_grants.js devices.js
+//go:embed dashboard.html dashboard.js dashboard.css locale.js connections.js connection_grants.js devices.js consent.js
 var dashboardFS embed.FS
 
 var dashboardTemplate = template.Must(template.Must(ui.NewTemplates("dashboard.html")).ParseFS(dashboardFS, "dashboard.html"))
@@ -53,7 +53,7 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/account", "/account/data", "/account/app.js", "/account/locale.js", "/account/connections.js", "/account/connection-grants.js", "/account/devices.js", "/account/account.css":
+	case "/account", "/account/data", "/account/app.js", "/account/locale.js", "/account/connections.js", "/account/connection-grants.js", "/account/devices.js", "/account/consent.js", "/account/account.css":
 	default:
 		http.NotFound(w, r)
 		return
@@ -105,7 +105,7 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch r.URL.Path {
-	case "/account/app.js", "/account/locale.js", "/account/connections.js", "/account/connection-grants.js", "/account/devices.js", "/account/account.css":
+	case "/account/app.js", "/account/locale.js", "/account/connections.js", "/account/connection-grants.js", "/account/devices.js", "/account/consent.js", "/account/account.css":
 		name, media := "dashboard.js", "text/javascript; charset=utf-8"
 		if strings.HasSuffix(r.URL.Path, "locale.js") {
 			name = "locale.js"
@@ -118,6 +118,9 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		}
 		if strings.HasSuffix(r.URL.Path, "devices.js") {
 			name = "devices.js"
+		}
+		if strings.HasSuffix(r.URL.Path, "consent.js") {
+			name = "consent.js"
 		}
 		if strings.HasSuffix(r.URL.Path, ".css") {
 			name, media = "dashboard.css", "text/css; charset=utf-8"
