@@ -218,7 +218,11 @@ type OIDCConfig struct {
 	PasswordExpired func(context.Context, string) error
 	PasswordPolicy  *loginpolicy.Store
 	Issuer          string
-	LoadSigningKey  func(context.Context) (oidc.SigningKey, error)
+	// RFC9068ATJWT switches access-token JWT headers from the legacy "JWT" to
+	// "at+jwt". It is opt-in because strict resource servers may reject the new
+	// type.
+	RFC9068ATJWT   bool
+	LoadSigningKey func(context.Context) (oidc.SigningKey, error)
 	// DefaultAudiences selects one validated default resource audience per
 	// client when authorization, device and client-credentials requests omit resource.
 	// Refresh audiences remain bound to their source grant. Token exchange adds
@@ -483,7 +487,11 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 	hmacAccessTokens := compose.NewOAuth2HMACStrategy(config)
 	var accessTokens oauth2.CoreStrategy = hmacAccessTokens
 	if oidcConfig != nil {
-		accessTokens = newSignedAccessTokenStrategy(accessTokens, oidcConfig.Issuer, oidcConfig.LoadSigningKey, oidcConfig.LoadVerificationKeys, time.Now)
+		accessTokenType := "JWT"
+		if oidcConfig.RFC9068ATJWT {
+			accessTokenType = "at+jwt"
+		}
+		accessTokens = newSignedAccessTokenStrategy(accessTokens, oidcConfig.Issuer, oidcConfig.LoadSigningKey, oidcConfig.LoadVerificationKeys, time.Now, accessTokenType)
 	}
 	deviceHandler := newDeviceGrantHandler(store, device.NewStore(db), accessTokens, config, func(ctx context.Context, scope string) (bool, error) {
 		return customUserScope(ctx, oidcConfig, clientID, scope)

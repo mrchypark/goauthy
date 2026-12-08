@@ -708,11 +708,15 @@ func run() (err error) {
 	if recoveryService != nil {
 		expiredRecovery = recoveryService.IssueForSubject
 	}
+	rfc9068ATJWT, err := rfc9068ATJWTFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	oauthServer, err := oauth.NewServerWithOIDC(ctx, db, hmacSecret,
 		clientID, clientSecret,
 		env("GOAUTHY_BOOTSTRAP_REDIRECT_URI", "http://localhost:5555/callback"),
 		allowedResources,
-		oauth.OIDCConfig{Issuer: issuer, PasswordUsers: identityStore, PasswordPolicy: loginPolicyStore, PasswordExpired: expiredRecovery, ManagedClients: managedClients, DefaultAudiences: defaultAudiences, CIMDDangerAllowUnvalidatedResource: cimdDangerAllowUnvalidatedResource, LoadSigningKey: func(ctx context.Context) (oidc.SigningKey, error) {
+		oauth.OIDCConfig{Issuer: issuer, RFC9068ATJWT: rfc9068ATJWT, PasswordUsers: identityStore, PasswordPolicy: loginPolicyStore, PasswordExpired: expiredRecovery, ManagedClients: managedClients, DefaultAudiences: defaultAudiences, CIMDDangerAllowUnvalidatedResource: cimdDangerAllowUnvalidatedResource, LoadSigningKey: func(ctx context.Context) (oidc.SigningKey, error) {
 			return oidc.LoadActiveSigningKey(ctx, db, keyring, issuer)
 		}, LoadVerificationKeys: func(ctx context.Context) ([]jose.JSONWebKey, error) {
 			return oidc.LoadJWKSKeys(ctx, db, time.Now().UTC())
@@ -2832,6 +2836,14 @@ func envValue(getenv func(string) string, name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func rfc9068ATJWTFromEnv(getenv func(string) string) (bool, error) {
+	value, err := strconv.ParseBool(envValue(getenv, "GOAUTHY_RFC9068_AT_JWT", "false"))
+	if err != nil {
+		return false, errors.New("GOAUTHY_RFC9068_AT_JWT must be a boolean")
+	}
+	return value, nil
 }
 
 // peerIPMiddleware resolves the canonical peer IP once at the HTTP boundary

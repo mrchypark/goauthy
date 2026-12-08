@@ -27,8 +27,8 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | RFC 8707 Resource Indicators | Qualified | Exact resource admission and refresh persistence exist. | - |
 | RFC 8693 Token Exchange | Preview | Cross-client, user claims, actor chains, DPoP output, and machine subject mapping exist. `may_act` and external JWT/SAML inputs are not required by the pinned Rauthy exchange. | 1 (decision only) |
 | RFC 8252 loopback redirects | Preview | Opt-in dynamic public clients only. | - |
-| RFC 9207 `iss` in authorization responses | **In review** | Wrap success and error redirects with the configured issuer. | 1 |
-| RFC 9068 `at+jwt` access-token type | Missing | Requires a compatibility flag because resource servers that check `typ=JWT` would break. | 1 |
+| RFC 9207 `iss` in authorization responses | Qualified | Success and error redirects carry the configured issuer. | - |
+| RFC 9068 `at+jwt` access-token type | Preview (opt-in) | `GOAUTHY_RFC9068_AT_JWT` switches the JWT header type. The default remains `JWT` for client compatibility. | 1 |
 | ID-JAG via Token Exchange | Missing | Needs an explicit audience, client, resource, scope, and signing policy. | 1 (design) |
 | OIDC discovery path insertion | Partial | Main discovery is qualified; broader path-insertion parity is pending. | 2 |
 
@@ -76,13 +76,22 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 
 ### Phase 1: protocol parity
 
-1. Land RFC 9207 `iss` for success and error authorization responses. Current
-   first slice: PR #240.
-2. Evaluate RFC 9068 `at+jwt` behind an explicit compatibility flag. Default
-   remains the current header type until clients are qualified.
+1. RFC 9207 `iss` is qualified for success and error authorization responses
+   (PR #240).
+2. RFC 9068 `at+jwt` is available through `GOAUTHY_RFC9068_AT_JWT`. The
+   default remains the current `JWT` header until clients are qualified.
 3. Decide ID-JAG scope and signing/audience policy.
 4. Record a decision for `may_act` and external JWT/SAML token exchange. The
    pinned Rauthy exchange does not require them today.
+
+### Phase 1 decisions
+
+- `may_act`, external JWT inputs, and external SAML inputs are not required by
+  the pinned Rauthy exchange. Do not add them without a concrete consumer and
+  a threat model for delegated actor authorization.
+- ID-JAG remains a design item. It needs an explicit Resource Authorization
+  Server audience, allowed client list, resource/scope allow-list, signing
+  algorithm, and revocation/replay behavior before implementation.
 
 ### Phase 2: security and enterprise
 

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/mrchypark/goauthy/internal/claims"
 	"github.com/mrchypark/goauthy/internal/dcr"
 	"github.com/mrchypark/goauthy/internal/oidc"
@@ -74,6 +75,28 @@ func TestBootstrapClientCredentialsClaimsSignedOnly(t *testing.T) {
 	server.UserInfoHandler().ServeHTTP(userInfoResponse, userInfo)
 	if userInfoResponse.Code != http.StatusUnauthorized {
 		t.Fatalf("client credentials UserInfo status=%d", userInfoResponse.Code)
+	}
+}
+
+func TestRFC9068AccessTokenHeaderType(t *testing.T) {
+	t.Parallel()
+	db := oauthTestDB(t)
+	store := claims.NewStore(db)
+	server, err := NewServerWithOIDC(context.Background(), db, randomSecret(t), testClientID, testClientSecret, testRedirectURI, nil, OIDCConfig{
+		Issuer: oidcTestIssuer, RFC9068ATJWT: true,
+		LoadSigningKey:                 func(context.Context) (oidc.SigningKey, error) { return oidcTestKey(t), nil },
+		ResolveClientCredentialsClaims: store.BootstrapClientCredentialsClaims,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued := decodeToken(t, postToken(server, url.Values{"grant_type": {"client_credentials"}, "scope": {"goauthy.read"}}))
+	parsed, err := jose.ParseSigned(issued.AccessToken, []jose.SignatureAlgorithm{jose.EdDSA})
+	if err != nil || len(parsed.Signatures) != 1 || parsed.Signatures[0].Protected.ExtraHeaders[jose.HeaderKey("typ")] != "at+jwt" {
+		t.Fatalf("access token header type: %v %#v", err, parsed)
+	}
+	if _, err := server.accessTokens.(*signedAccessTokenStrategy).verify(context.Background(), issued.AccessToken); err != nil {
+		t.Fatalf("RFC 9068 token failed local verification: %v", err)
 	}
 }
 

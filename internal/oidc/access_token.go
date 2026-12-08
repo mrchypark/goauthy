@@ -49,6 +49,15 @@ type accessTokenPayload struct {
 
 // SignAccessToken signs a compact EdDSA JWT with the active OIDC signing key.
 func SignAccessToken(key SigningKey, claims AccessTokenClaims) (string, error) {
+	return SignAccessTokenWithType(key, claims, "JWT")
+}
+
+// SignAccessTokenWithType signs an access token with an explicit JWT typ. The
+// RFC 9068 profile uses "at+jwt"; the empty value preserves the legacy "JWT".
+func SignAccessTokenWithType(key SigningKey, claims AccessTokenClaims, typ string) (string, error) {
+	if typ == "" {
+		typ = "JWT"
+	}
 	custom, err := normalizedCustomClaims(claims.CustomClaims)
 	if err != nil {
 		return "", err
@@ -61,7 +70,7 @@ func SignAccessToken(key SigningKey, claims AccessTokenClaims) (string, error) {
 	if len(private) != ed25519.PrivateKeySize || key.PublicJWK.KeyID == "" || !ok || len(public) != ed25519.PublicKeySize || !bytes.Equal(private.Public().(ed25519.PublicKey), public) {
 		return "", fmt.Errorf("%w: invalid signing key", errInvalidAccessToken)
 	}
-	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: private}, (&jose.SignerOptions{}).WithType("JWT").WithHeader(jose.HeaderKey("kid"), key.PublicJWK.KeyID))
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: private}, (&jose.SignerOptions{}).WithType(jose.ContentType(typ)).WithHeader(jose.HeaderKey("kid"), key.PublicJWK.KeyID))
 	if err != nil {
 		return "", fmt.Errorf("create access token signer: %w", err)
 	}
@@ -121,7 +130,7 @@ func VerifyAccessToken(compact string, keys jose.JSONWebKeySet, issuer string, n
 		return AccessTokenClaims{}, fmt.Errorf("%w: invalid signature", errInvalidAccessToken)
 	}
 	typ, ok := token.Signatures[0].Protected.ExtraHeaders[jose.HeaderKey("typ")].(string)
-	if !ok || typ != "JWT" {
+	if !ok || (typ != "JWT" && typ != "at+jwt") {
 		return AccessTokenClaims{}, fmt.Errorf("%w: invalid signature", errInvalidAccessToken)
 	}
 	key, ok := idTokenPublicKey(keys, token.Signatures[0].Protected.KeyID)
