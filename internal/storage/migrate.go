@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 117
+const schemaVersion = 118
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -468,6 +468,9 @@ func Migrate(ctx context.Context, db Database) error {
 	}
 	if err := migrateAuthProviderDisplayOrder(ctx, db); err != nil {
 		return fmt.Errorf("migrate schema v117: %w", err)
+	}
+	if err := migrateConsentGrants(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v118: %w", err)
 	}
 	return nil
 }

@@ -342,6 +342,15 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 				return
 			}
+			needsConsent, consentErr := h.consentNeeded(r.Context(), session.Subject, request)
+			if consentErr != nil {
+				http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+				return
+			}
+			if needsConsent && prompted(request.Prompt, "none") {
+				h.oauth.WriteConsentRequired(w, r)
+				return
+			}
 			if prompted(request.Prompt, "none") {
 				if needs {
 					h.oauth.CompleteAuthorizationWithSession(w, r, session.Subject, request.RequestedScopes, session.CreatedAt, session.ID, session.AuthenticationMethod)
@@ -350,6 +359,10 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 			}
 			if needs {
 				h.createProfileInteraction(w, r, sessionToken, request.RequestID, session, r.URL.RequestURI())
+				return
+			}
+			if needsConsent {
+				h.createConsentInteraction(w, r, sessionToken, request.RequestID, r.URL.RequestURI())
 				return
 			}
 			// Legacy sessions have no peer binding. They remain usable for the
@@ -1532,6 +1545,17 @@ func (h *Handler) completeConsumedAuthentication(w http.ResponseWriter, r *http.
 			h.createProfileInteraction(w, r, newSession.Token, request.RequestID, newSession.Session, original.URL.RequestURI())
 		}
 		return
+	}
+	if target.approval == nil {
+		needsConsent, consentErr := h.consentNeeded(r.Context(), subject, request)
+		if consentErr != nil {
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			return
+		}
+		if needsConsent {
+			h.createConsentInteraction(w, r, newSession.Token, request.RequestID, original.URL.RequestURI())
+			return
+		}
 	}
 	if target.approval != nil {
 		h.redirectApproval(w, target.approval)

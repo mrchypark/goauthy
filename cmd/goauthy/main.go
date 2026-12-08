@@ -767,6 +767,13 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	consentClients, err := consentClientsFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err := oauthServer.SetConsentClients(consentClients); err != nil {
+		return fmt.Errorf("configure consent clients: %w", err)
+	}
 	tokenEvents, tokenEventLevel, err := tokenIssuedConfigFromEnv(os.Getenv)
 	if err != nil {
 		return err
@@ -908,6 +915,7 @@ func run() (err error) {
 		return fmt.Errorf("configure managed clients: %w", err)
 	}
 	rbacHandler.SetPasskeyService(passkeyService)
+	rbacHandler.SetConsentGrants(oauthServer)
 	if err := rbacHandler.BindAuthCollections(authcollection.NewStore(db)); err != nil {
 		return fmt.Errorf("configure authentication collections: %w", err)
 	}
@@ -1336,6 +1344,8 @@ func run() (err error) {
 	}
 	handler.HandleFunc("GET /auth/profile", loginHandler.Profile)
 	handler.HandleFunc("POST /auth/profile", loginHandler.Profile)
+	handler.HandleFunc("GET /auth/consent", loginHandler.Consent)
+	handler.HandleFunc("POST /auth/consent", loginHandler.Consent)
 	if fedcmRuntime != nil {
 		handler.Handle(fedcm.ManifestPath, fedcmRuntime.handler)
 		handler.Handle(fedcm.ConfigPath, fedcmRuntime.handler)
@@ -1463,6 +1473,8 @@ func run() (err error) {
 	handler.HandleFunc("DELETE /auth/v1/connections/{collection_id}/{connection_id}", rbacHandler.UserResourceConnection)
 	handler.HandleFunc("GET /auth/v1/account/devices", rbacHandler.AccountDevices)
 	handler.HandleFunc("DELETE /auth/v1/account/devices/{id}", rbacHandler.AccountDevices)
+	handler.HandleFunc("GET /auth/v1/account/consent", rbacHandler.AccountConsentGrants)
+	handler.HandleFunc("DELETE /auth/v1/account/consent/{id}", rbacHandler.AccountConsentGrants)
 	handler.HandleFunc("GET /auth/v1/account/connections/{collection_id}", rbacHandler.AccountConnections)
 	handler.HandleFunc("POST /auth/v1/account/connections/{collection_id}", rbacHandler.AccountConnections)
 	handler.HandleFunc("GET /auth/v1/account/connections/{collection_id}/{connection_id}", rbacHandler.AccountConnection)
@@ -2844,6 +2856,26 @@ func rfc9068ATJWTFromEnv(getenv func(string) string) (bool, error) {
 		return false, errors.New("GOAUTHY_RFC9068_AT_JWT must be a boolean")
 	}
 	return value, nil
+}
+
+// consentClientsFromEnv returns the clients that require a stored consent
+// grant. An empty value disables enforcement. Client IDs are validated by
+// oauth.Server.SetConsentClients.
+func consentClientsFromEnv(getenv func(string) string) ([]string, error) {
+	raw := strings.TrimSpace(getenv("GOAUTHY_CONSENT_CLIENT_IDS"))
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	clients := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, errors.New("GOAUTHY_CONSENT_CLIENT_IDS contains an empty client id")
+		}
+		clients = append(clients, part)
+	}
+	return clients, nil
 }
 
 // peerIPMiddleware resolves the canonical peer IP once at the HTTP boundary

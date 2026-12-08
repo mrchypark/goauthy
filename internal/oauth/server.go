@@ -183,6 +183,7 @@ type Server struct {
 	// through main/env/config response surfaces.
 	userValuesPolicy   identity.UserValuesPolicy
 	needsProfileUpdate func(context.Context, identity.UserValuesPolicy, string, string) (bool, error)
+	consentClients     map[string]struct{}
 }
 
 // SetMetrics attaches a metrics registry for token counters.
@@ -839,6 +840,24 @@ func (s *Server) TokenHandler() http.Handler {
 			if !ok || session.Subject == "" {
 				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
 				return
+			}
+			// A refresh continues an earlier approval. When the client requires a
+			// stored consent grant, revoking it stops future refreshes even while
+			// the refresh token row is still active.
+			if request.GetGrantTypes().ExactOne("refresh_token") && s.ConsentRequired(request.GetClient().GetID()) {
+				covered, consentErr := s.store.consentCovers(r.Context(), session.Subject, request.GetClient().GetID(), []string(request.GetGrantedScopes()))
+				if consentErr != nil {
+					if isUnavailableErr(consentErr) {
+						s.writeTokenError(r.Context(), sw, request, consentErr)
+					} else {
+						s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+					}
+					return
+				}
+				if !covered {
+					s.writeTokenError(r.Context(), sw, request, fosite.ErrInvalidGrant.WithHint("Consent has been revoked or does not cover the granted scopes."))
+					return
+				}
 			}
 			r = r.WithContext(context.WithValue(r.Context(), principalSnapshotContextKey{}, principalSnapshot{signature: signature, subject: session.Subject, revision: principal.Revision, claims: principal, custom: custom, policy: policy, policySet: policySet, policyClientID: request.GetClient().GetID()}))
 		}

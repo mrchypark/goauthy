@@ -39,6 +39,7 @@ exact-three HA의 해당 운영·복구 경로를 다시 확인해야 한다. �
 | Token Exchange | Preview | User/machine/cross-client subsets and DPoP output exist; complete product contract remains broader than the qualified slices. |
 | Resource Indicators | Qualified | Exact resource/audience admission and refresh persistence are wired. |
 | RFC 8252 loopback redirects | Preview | Explicit opt-in dynamic-public-client subset only. |
+| Consent grants | Preview | Opt-in via `GOAUTHY_CONSENT_CLIENT_IDS`; schema v118 stores per-subject/client grants, the login screen appears for configured clients and `prompt=consent`, refresh rejects revoked grants, and the account page lists and revokes approvals. |
 
 ## Accounts and administration
 
