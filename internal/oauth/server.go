@@ -1104,6 +1104,7 @@ func (s *Server) ValidateAuthorizationRequest(r *http.Request) (AuthorizationReq
 // local 400 response. It does not issue authorization state and parses the
 // request exactly once.
 func (s *Server) ValidateAuthorizationRequestForLogin(w http.ResponseWriter, r *http.Request) (AuthorizationRequest, bool) {
+	w = s.AuthorizationResponseWriter(w)
 	authorizeRequest, err := s.validatedAuthorizationRequest(r)
 	if err != nil {
 		if isInvalidTargetError(err) {
@@ -1379,6 +1380,7 @@ func (s *Server) CompleteAuthorizationWithSession(w http.ResponseWriter, r *http
 }
 
 func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, subject string, approvedScopes []string, authTime time.Time, sessionID, authMethod string, sessionBound bool) {
+	w = s.AuthorizationResponseWriter(w)
 	authorizeRequest, err := s.parseAuthorizationRequest(r)
 	if err != nil {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, err)
