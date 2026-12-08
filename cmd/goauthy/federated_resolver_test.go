@@ -272,6 +272,38 @@ func TestResolveVerifiedExistingLinked(t *testing.T) {
 	}
 }
 
+func TestResolveVerifiedAutoOnboardingCreatesNewIdentity(t *testing.T) {
+	t.Parallel()
+	store, db := testSetup(t)
+	ctx := context.Background()
+	verifier, rawToken := signClaims(t, map[string]any{
+		"iss": testIss, "sub": "up-new", "aud": testCID,
+		"email": "new-user@example.test", "email_verified": true,
+		"given_name": "New", "family_name": "User",
+		"exp": time.Now().Add(time.Hour).Unix(), "iat": time.Now().Add(-time.Minute).Unix(),
+	})
+	claims := getClaims(t, verifier, rawToken)
+	vi := upstreamprovider.VerifiedIdentity{
+		Subject: upstreamprovider.SubjectResult{ProviderID: testPID, Subject: "up-new", IdentityNamespace: testNS},
+		Config: upstreamprovider.Config{
+			Kind: upstreamprovider.ProviderKindOIDC, ProviderSource: "registry", RuntimeVersion: "v1",
+			Issuer: testIss, ClientID: testCID, AutoOnboarding: true,
+		},
+		IDTokenClaims: claims,
+	}
+	r := &FederatedIdentityResolver{IdentityStore: store}
+	subject, err := r.resolveVerified(ctx, vi)
+	if err != nil || subject == "" {
+		t.Fatalf("resolveVerified subject=%q err=%v", subject, err)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM identity_external_links WHERE local_subject='"+subject+"' AND provider_id='"+testPID+"'"); got != 1 {
+		t.Fatalf("external links = %d, want 1", got)
+	}
+	if got := countRows(t, db, "SELECT COUNT(*) FROM identity_user_profiles WHERE subject='"+subject+"' AND email='new-user@example.test' AND email_verified=1"); got != 1 {
+		t.Fatalf("verified profile rows = %d, want 1", got)
+	}
+}
+
 func TestResolveVerifiedAdminGrantRevokeNil(t *testing.T) {
 	t.Parallel()
 	tests := []struct {
