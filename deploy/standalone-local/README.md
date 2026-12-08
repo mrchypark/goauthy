@@ -15,6 +15,7 @@ Kustomize overlay on [`../standalone`](../standalone/README.md) that configures 
 - The default Local S3 durability is `before-ack`. It does not return a successful mutation response until the archive contains the mutation.
 - This overlay intentionally keeps that `before-ack` default. It does not set the async variables or change `terminationGracePeriodSeconds`.
 - Async archival is an explicit S3-only option. Set `GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY=async`. You can set `GOAUTHY_RHIZA_OBJECT_STORE_SYNC_INTERVAL` from `1s` through `24h`. The default async interval is `1s`.
+- `GOAUTHY_RHIZA_OBJECT_STORE_BATCH_DELAY` is accepted from `0` through `1s` and defaults to `0` (disabled). It coalesces concurrent before-ack publications and adds the configured delay to each barrier.
 - The restore init container accepts the same async environment but completes recovery with `before-ack`; only the running application publishes asynchronously.
 - Do not set the async variables for GCS, standalone, cluster, or managed deployments. GoAuthy rejects them.
 - Keep exactly one writer for this archive prefix. Async does not change this rule.

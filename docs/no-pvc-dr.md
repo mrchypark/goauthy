@@ -50,7 +50,7 @@ Rhiza `v0.28.0` uses an application-owned `Open`/`Close` init-container flow ([t
 
 ## Current Rhiza Integration
 
-GoAuthy pins Rhiza `v0.28.1-0.20261205133928-67f1935bcff5` at [`67f1935bcff50827ba72f48755c396e906e378fc`](https://github.com/mrchypark/rhiza/commit/67f1935bcff50827ba72f48755c396e906e378fc) (Go `1.27.4+`). This pins the [Health lock-budget fix](https://github.com/mrchypark/rhiza/pull/422) on top of v0.28.0 and retains `github.com/mrchypark/latticedb-go v0.17.0`. The pseudo-version is an exact public source pin, not a v0.28.1 stable release.
+GoAuthy pins Rhiza `v0.30.3` at [`e0626a3b9d15c63eabc4edc559fa00c94004e3df`](https://github.com/mrchypark/rhiza/commit/e0626a3b9d15c63eabc4edc559fa00c94004e3df) (Go `1.27.4+`). This stable release includes the LocalArchive 1-PUT tail commit and barrier batching ([#432](https://github.com/mrchypark/rhiza/pull/432)), the cluster before-ack optimistic CAS path ([#433](https://github.com/mrchypark/rhiza/pull/433)), and the local-gc-control reduction ([#436](https://github.com/mrchypark/rhiza/pull/436)), and retains `github.com/mrchypark/latticedb-go v0.17.0`.
 
 Before an upgrade, create and retain a backup. A Graph catalog written by LatticeDB Go v0.17.0 cannot be reopened by v0.16.1. No in-place downgrade is supported, including for SQL/KV workloads, because Graph siblings can share storage. Mixed-version HA and rolling upgrades are not qualified. The HA manifests' default `RollingUpdate` is not a qualified upgrade procedure. Quiesce writes and verify a restorable pre-upgrade backup before terminating `emptyDir` pods. Old and new versions must not coexist. For rollback, use fresh storage restored from the pre-upgrade backup. Writes after the recovery point are lost.
 

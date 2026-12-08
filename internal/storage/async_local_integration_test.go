@@ -66,8 +66,9 @@ func TestStandaloneLocalAsyncDurability(t *testing.T) {
 	gate := &s3PutGate{}
 	forward := httputil.NewSingleHostReverseProxy(endpoint)
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Gate archive publication, never an unrelated owner-lease heartbeat.
-		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/local/v1/HEAD") && gate.holdOnce(r.Context()) {
+		// Gate the LocalArchive tail publication, never an unrelated control
+		// write or owner-lease heartbeat.
+		if r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/local/v1/tail/") && gate.holdOnce(r.Context()) {
 			return
 		}
 		if delay := gate.delay(); delay > 0 && r.Method == http.MethodPut {
