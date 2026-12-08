@@ -42,7 +42,7 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | Token refresh and authorization-code error handling | Qualified | Recent error-code and replay fixes are covered. | - |
 | DPoP | Qualified | Authorization-code, refresh, UserInfo, client-credentials, Device, and exchange subsets. | - |
 | WebAuthn attestation and resident-key policy | Partial | Passkey registration/login exists. Attestation enforcement and full resident-key parity remain open. | 2 |
-| Consent grants | Missing | `prompt=consent` only forces re-authentication. There is no consent table, per-client/resource grant, or consent UI. | 2 |
+| Consent grants | Preview (opt-in) | Schema v118 stores per-subject/client grants. `GOAUTHY_CONSENT_CLIENT_IDS` enables enforcement; the login screen appears for configured clients and `prompt=consent`, and refresh rejects revoked or narrower grants. Device and FedCM stay exempt because each already has an explicit approval boundary. Account-side revocation UI is pending. | 2 |
 | Per-client MFA policy | Partial | Bootstrap and login checks exist. A complete administrator policy matrix remains open. | 2 |
 | Password lifecycle counters and policy | Partial | Argon2id, PoW, reset, and timing controls exist. Full lifecycle parity remains open. | 2 |
 
@@ -95,9 +95,10 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 
 ### Phase 2: security and enterprise
 
-1. Add a consent grant table and login consent UI. Enforce the grant on
-   authorization-code, refresh, Device, and FedCM paths while preserving
-   explicit exemptions.
+1. Consent grants: schema v118, login consent screen, and refresh enforcement
+   are implemented behind `GOAUTHY_CONSENT_CLIENT_IDS`. Device (user-code
+   approval) and FedCM (browser permission prompt) are explicit exemptions.
+   Remaining work is account-side grant listing and revocation.
 2. Complete WebAuthn attestation and resident-key policy parity, including a
    migration path for existing passkeys.
 3. Close delegated group administrator Kind E2E gaps.

@@ -14,7 +14,7 @@ GoAuthy is a pre-alpha Go OAuth 2.0 / OIDC identity provider targeting behaviora
 
 GoAuthy runs as a single binary (`cmd/goauthy`) with no external database server in the default deployment topology ("no GoAuthy PVC"):
 
-- **Storage & replication (`Rhiza v0.30.3`, `latticedb-go v0.17.0`, schema `v117`)**: State is stored in an embedded `*rhiza.DB` SQLite/consensus engine (`github.com/mrchypark/rhiza`, pinned commit [`e0626a3b9d15c63eabc4edc559fa00c94004e3df`](https://github.com/mrchypark/rhiza/commit/e0626a3b9d15c63eabc4edc559fa00c94004e3df)) using `emptyDir` local storage paired with synchronous `before-ack` object-store publication (S3 or GCS) for disaster recovery.
+- **Storage & replication (`Rhiza v0.30.3`, `latticedb-go v0.17.0`, schema `v118`)**: State is stored in an embedded `*rhiza.DB` SQLite/consensus engine (`github.com/mrchypark/rhiza`, pinned commit [`e0626a3b9d15c63eabc4edc559fa00c94004e3df`](https://github.com/mrchypark/rhiza/commit/e0626a3b9d15c63eabc4edc559fa00c94004e3df)) using `emptyDir` local storage paired with synchronous `before-ack` object-store publication (S3 or GCS) for disaster recovery.
 - **OAuth 2.0 / OIDC core (`ory/fosite` fork `v0.49.0-goauthy.1`)**: Uses a minimally patched `github.com/mrchypark/fosite` fork for security fixes and compatibility; the policy is to return to upstream once published and qualified.
 - **Cryptography & WebAuthn**: `go-jose/v4` for EdDSA JWT/JWKS signing, `go-webauthn` for passkeys, Argon2id for password hashing, and `*oidc.Keyring` with **GAOP** (GoAuthy Authenticated Object Protection) AES-256-GCM envelope encryption.
 - **Runtime requirement**: Go `1.27.4` minimum (also enforced by the root `Dockerfile`).

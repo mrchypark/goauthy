@@ -354,6 +354,15 @@ func (h *Handler) profilePOST(w http.ResponseWriter, r *http.Request) {
 		h.redirectApproval(w, targetAfterConsume.approval)
 		return
 	}
+	needsConsent, consentErr := h.consentNeeded(r.Context(), session.Subject, targetAfterConsume.policy)
+	if consentErr != nil {
+		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+		return
+	}
+	if needsConsent {
+		h.createConsentInteraction(w, r, sessionToken, targetAfterConsume.policy.RequestID, targetAfterConsume.original.URL.RequestURI())
+		return
+	}
 	h.oauth.CompleteAuthorizationWithSession(w, targetAfterConsume.original, session.Subject, targetAfterConsume.policy.RequestedScopes, session.CreatedAt, session.ID, session.AuthenticationMethod)
 }
 
