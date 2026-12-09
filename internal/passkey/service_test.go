@@ -13,8 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-webauthn/webauthn/metadata"
 	"github.com/go-webauthn/webauthn/protocol"
 	wa "github.com/go-webauthn/webauthn/webauthn"
+	"github.com/google/uuid"
 	"github.com/mrchypark/goauthy/internal/browser"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
@@ -644,6 +646,41 @@ func TestPasskeyOnlyOptionsUseRegistrationUVSnapshot(t *testing.T) {
 	mfa, _, _, err := s.BeginModificationProof(context.Background(), "subject", "alice", digestForTest('q'))
 	if err != nil || mfa.Response.UserVerification != protocol.VerificationRequired || len(mfa.Response.AllowedCredentials) != 1 {
 		t.Fatalf("passkey-only MFA options=%+v err=%v", mfa, err)
+	}
+}
+
+func TestAttestationPolicyRequiresProviderAndDirectConveyance(t *testing.T) {
+	s, db, _ := newTestService(t)
+	base := Config{RPID: "example.test", RPDisplayName: "Example", Origins: []string{"https://example.test"}, CookieKey: []byte(strings.Repeat("k", 32)), Keyring: testPasskeyKeyring(t, "master-a"), AttestationRequired: true}
+	if _, err := New(db, base); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("attestation without MDS error=%v", err)
+	}
+	aaguid := uuid.MustParse("2b0e1f9e-4f0b-4f5e-9b1a-6c3d2e1f0a9b")
+	provider, err := newMDSProvider(map[uuid.UUID]*metadata.Entry{aaguid: {AaGUID: aaguid}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base.MDS = provider
+	attested, err := New(db, base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	attested.now = s.now
+	attested.random = &deterministicReader{}
+	opts, _, _, err := attested.BeginRegistration(context.Background(), "subject", "alice", "laptop", digestForTest('a'))
+	if err != nil || opts.Response.Attestation != protocol.PreferDirectAttestation {
+		t.Fatalf("attestation conveyance=%q err=%v", opts.Response.Attestation, err)
+	}
+	if err := attested.requireAttestation(&wa.Credential{AttestationType: string(metadata.None)}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("none attestation error=%v", err)
+	}
+	if err := attested.requireAttestation(&wa.Credential{AttestationType: "basic_full", Authenticator: wa.Authenticator{AAGUID: make([]byte, 16)}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("zero AAGUID error=%v", err)
+	}
+	valid := &wa.Credential{AttestationType: "basic_full", Authenticator: wa.Authenticator{AAGUID: make([]byte, 16)}}
+	valid.Authenticator.AAGUID[0] = 1
+	if err := attested.requireAttestation(valid); err != nil {
+		t.Fatalf("attested credential error=%v", err)
 	}
 }
 

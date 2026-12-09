@@ -21,6 +21,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/go-webauthn/webauthn/metadata"
 	"github.com/go-webauthn/webauthn/protocol"
 	wa "github.com/go-webauthn/webauthn/webauthn"
 	"github.com/mrchypark/goauthy/internal/browser"
@@ -53,6 +54,8 @@ type Config struct {
 	RPID, RPDisplayName string
 	Origins             []string
 	ForceUV             bool
+	AttestationRequired bool
+	MDS                 metadata.Provider
 	CeremonyTTL         time.Duration
 	MfaCodeTTL          time.Duration
 	RenewTTL            time.Duration
@@ -76,6 +79,8 @@ type Service struct {
 	db                                storage.Database
 	wa                                *wa.WebAuthn
 	forceUV                           bool
+	attestationRequired               bool
+	attestationPreference             protocol.ConveyancePreference
 	ceremonyTTL, mfaCodeTTL, renewTTL time.Duration
 	sessionIdleTimeout                time.Duration
 	cookie                            cipher.AEAD
@@ -160,11 +165,18 @@ func New(db storage.Database, cfg Config) (*Service, error) {
 	if cfg.ForceUV {
 		uv = protocol.VerificationRequired
 	}
-	rp, err := wa.New(&wa.Config{RPID: cfg.RPID, RPDisplayName: cfg.RPDisplayName, RPOrigins: append([]string(nil), cfg.Origins...), AttestationPreference: protocol.PreferNoAttestation, AuthenticatorSelection: protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementPreferred, RequireResidentKey: protocol.ResidentKeyNotRequired(), UserVerification: uv}})
+	attestation := protocol.PreferNoAttestation
+	if cfg.AttestationRequired {
+		if cfg.MDS == nil {
+			return nil, ErrInvalid
+		}
+		attestation = protocol.PreferDirectAttestation
+	}
+	rp, err := wa.New(&wa.Config{RPID: cfg.RPID, RPDisplayName: cfg.RPDisplayName, RPOrigins: append([]string(nil), cfg.Origins...), AttestationPreference: attestation, MDS: cfg.MDS, AuthenticatorSelection: protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementPreferred, RequireResidentKey: protocol.ResidentKeyNotRequired(), UserVerification: uv}})
 	if err != nil {
 		return nil, err
 	}
-	return &Service{db: db, wa: rp, forceUV: cfg.ForceUV, ceremonyTTL: cfg.CeremonyTTL, mfaCodeTTL: cfg.MfaCodeTTL, renewTTL: cfg.RenewTTL, sessionIdleTimeout: cfg.SessionIdleTimeout, cookie: aead, previousCookie: prevAEAD, keyring: cfg.Keyring, now: time.Now, random: rand.Reader}, nil
+	return &Service{db: db, wa: rp, forceUV: cfg.ForceUV, attestationRequired: cfg.AttestationRequired, attestationPreference: attestation, ceremonyTTL: cfg.CeremonyTTL, mfaCodeTTL: cfg.MfaCodeTTL, renewTTL: cfg.RenewTTL, sessionIdleTimeout: cfg.SessionIdleTimeout, cookie: aead, previousCookie: prevAEAD, keyring: cfg.Keyring, now: time.Now, random: rand.Reader}, nil
 }
 
 func (s *Service) BeginRegistration(ctx context.Context, subject, username, name, sessionDigest string) (*protocol.CredentialCreation, string, time.Time, error) {
@@ -185,7 +197,7 @@ func (s *Service) BeginRegistration(ctx context.Context, subject, username, name
 	if err != nil {
 		return nil, "", time.Time{}, ErrInvalid
 	}
-	registrationOptions := []wa.RegistrationOption{wa.WithResidentKeyRequirement(protocol.ResidentKeyRequirementPreferred), wa.WithConveyancePreference(protocol.PreferNoAttestation), func(o *protocol.PublicKeyCredentialCreationOptions) error {
+	registrationOptions := []wa.RegistrationOption{wa.WithResidentKeyRequirement(protocol.ResidentKeyRequirementPreferred), wa.WithConveyancePreference(s.attestationPreference), func(o *protocol.PublicKeyCredentialCreationOptions) error {
 		o.Challenge = protocol.URLEncodedBase64(challenge)
 		return nil
 	}}
@@ -392,6 +404,9 @@ func (s *Service) FinishRegistration(ctx context.Context, subject, name, session
 	if err != nil {
 		return Credential{}, ErrInvalid
 	}
+	if err := s.requireAttestation(cred); err != nil {
+		return Credential{}, err
+	}
 	raw, err := json.Marshal(cred)
 	if err != nil {
 		return Credential{}, ErrInvalid
@@ -433,6 +448,9 @@ func (s *Service) FinishPasskeyRegistration(ctx context.Context, subject, name, 
 	cred, err := s.wa.FinishRegistration(u, c.state, r)
 	if err != nil {
 		return Credential{}, ErrInvalid
+	}
+	if err := s.requireAttestation(cred); err != nil {
+		return Credential{}, err
 	}
 	raw, err := json.Marshal(cred)
 	if err != nil {
@@ -635,6 +653,25 @@ func loginFinishStatements(ceremonyDigest, purpose, subject, sessionDigest, atte
 		{SQL: consumeSQL, Args: consumeArgs, ExpectedRowsAffected: &one},
 		{SQL: `UPDATE identity_webauthn_credentials SET credential_json=?,sign_count=?,credential_version=credential_version+1,last_used_at_unix_ms=? WHERE credential_id=? AND subject=? AND sign_count=? AND credential_version=? AND EXISTS (SELECT 1 FROM identity_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=?)`, Args: []any{credentialJSON, signCount, now.UnixMilli(), credentialID, subject, old, version, ceremonyDigest, attempt}, ExpectedRowsAffected: &one},
 	}
+}
+
+// requireAttestation rejects a registration that did not produce a verified
+// attestation. The webauthn library verifies the statement chain against the
+// configured MDS provider during CreateCredential; this check covers the
+// format "none" path, where that verification succeeds without an AAGUID.
+func (s *Service) requireAttestation(cred *wa.Credential) error {
+	if !s.attestationRequired {
+		return nil
+	}
+	if cred == nil || cred.AttestationType == "" || cred.AttestationType == string(metadata.None) {
+		return ErrInvalid
+	}
+	for _, b := range cred.Authenticator.AAGUID {
+		if b != 0 {
+			return nil
+		}
+	}
+	return ErrInvalid
 }
 
 func (s *Service) List(ctx context.Context, subject string) ([]Credential, error) {
