@@ -54,8 +54,10 @@ restart_pod_zero() {
 start_forwards
 for i in 0 1 2; do for _ in $(seq 1 120); do nc -z 127.0.0.1 "$((E2E_PORT+i))" >/dev/null 2>&1 && break; sleep 1; done; nc -z 127.0.0.1 "$((E2E_PORT+i))" >/dev/null 2>&1 || { cat "$temp_dir/$i.log" >&2; exit 1; }; done
 GOAUTHY_E2E_ADMIN_HA=1 GOAUTHY_E2E_ADMIN_HA_PHASE=initial GOAUTHY_E2E_ADMIN_HA_STATE_FILE="$temp_dir/admin-session.json" GOAUTHY_E2E_ADMIN_HA_URLS="http://localhost:$E2E_PORT,http://localhost:$((E2E_PORT+1)),http://localhost:$((E2E_PORT+2))" GOAUTHY_E2E_BROWSER_USERNAME=admin GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple go test -count=1 -v "$root/test/e2e/browser" -run '^TestAdminIndexHA$'
+GOAUTHY_E2E_DELEGATED_GROUP_HA=1 GOAUTHY_E2E_ADMIN_HA_URLS="http://localhost:$E2E_PORT,http://localhost:$((E2E_PORT+1)),http://localhost:$((E2E_PORT+2))" GOAUTHY_E2E_BROWSER_USERNAME=admin GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple go test -count=1 -v "$root/test/e2e/browser" -run '^TestDelegatedGroupAdminHA$'
 restart_pod_zero
 GOAUTHY_E2E_ADMIN_HA=1 GOAUTHY_E2E_ADMIN_HA_PHASE=post-restart GOAUTHY_E2E_ADMIN_HA_STATE_FILE="$temp_dir/admin-session.json" GOAUTHY_E2E_ADMIN_HA_URLS="http://localhost:$E2E_PORT,http://localhost:$((E2E_PORT+1)),http://localhost:$((E2E_PORT+2))" GOAUTHY_E2E_BROWSER_USERNAME=admin GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple go test -count=1 -v "$root/test/e2e/browser" -run '^TestAdminIndexHA$'
+GOAUTHY_E2E_DELEGATED_GROUP_HA=1 GOAUTHY_E2E_ADMIN_HA_URLS="http://localhost:$E2E_PORT,http://localhost:$((E2E_PORT+1)),http://localhost:$((E2E_PORT+2))" GOAUTHY_E2E_BROWSER_USERNAME=admin GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple go test -count=1 -v "$root/test/e2e/browser" -run '^TestDelegatedGroupAdminHA$'
 echo 'HA browser-admin index gate passed'
 if [ "${GOAUTHY_E2E_FORCED_LOGOUT:-0}" = 1 ]; then
   GOAUTHY_E2E_FORCED_LOGOUT_STATE="$temp_dir/forced-logout.json" \
