@@ -11,6 +11,7 @@ import (
 	texttemplate "text/template"
 	"time"
 
+	"github.com/mrchypark/goauthy/internal/branding"
 	"github.com/mrchypark/goauthy/internal/i18n"
 	"github.com/mrchypark/goauthy/internal/smtptransport"
 	mail "github.com/wneessen/go-mail"
@@ -29,13 +30,14 @@ var (
 {{.Footer}}
 `))
 	otpHTML = template.Must(template.New("otp.html").Parse(`<!doctype html>
-<html><head><meta charset="utf-8"></head><body style="background:#f7f5ef;color:#1c2520">
-<h1>{{.Header}}</h1>
-<p style="color:#4a554f">{{.Text}}</p>
-<p style="font-size:2em;font-weight:bold;letter-spacing:0.1em;margin:1em 0;color:#2e5241">{{.OTP}}</p>
-<p style="color:#4a554f">{{.Validity}}</p>
-<p style="color:#4a554f">{{.Expires}} <strong>{{.ExpiresAt}}</strong></p>
-<footer style="color:#5c6660"><p>{{.Footer}}</p></footer>
+<html><head><meta charset="utf-8"></head><body style="background:{{.Style.Bg}};color:{{.Style.TextHigh}};font-family:system-ui,-apple-system,sans-serif;padding:24px;margin:0">
+{{if .Style.BrandName}}<p style="font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:{{.Style.Text}};margin:0 0 8px">{{.Style.BrandName}}</p>{{end}}
+<h1 style="margin:0 0 12px">{{.Header}}</h1>
+<p style="color:{{.Style.Text}}">{{.Text}}</p>
+<p style="font-size:2em;font-weight:bold;letter-spacing:0.1em;margin:1em 0;color:{{.Style.Action}}">{{.OTP}}</p>
+<p style="color:{{.Style.Text}}">{{.Validity}}</p>
+<p style="color:{{.Style.Text}}">{{.Expires}} <strong>{{.ExpiresAt}}</strong></p>
+<footer style="color:{{.Style.Text}}"><p>{{.Footer}}</p></footer>
 </body></html>`))
 	passwordResetText = texttemplate.Must(texttemplate.New("password-reset.txt").Parse(`{{.Header}}
 
@@ -51,14 +53,15 @@ var (
 {{.Footer}}
 `))
 	passwordResetHTML = template.Must(template.New("password-reset.html").Parse(`<!doctype html>
-<html><head><meta charset="utf-8"></head><body style="background:#f7f5ef;color:#1c2520">
-<h1>{{.Header}}</h1>
-<p style="color:#4a554f">{{.Text}}</p>
-<p style="color:#4a554f">{{.ClickLink}}</p>
-<p style="color:#4a554f">{{.Validity}}</p>
-<p style="color:#4a554f">{{.Expires}} <strong>{{.ExpiresAt}}</strong></p>
-<p><a href="{{.ResetURL}}" style="color:#2e5241">{{.Button}}</a></p>
-<footer style="color:#5c6660"><p>{{.Footer}}</p></footer>
+<html><head><meta charset="utf-8"></head><body style="background:{{.Style.Bg}};color:{{.Style.TextHigh}};font-family:system-ui,-apple-system,sans-serif;padding:24px;margin:0">
+{{if .Style.BrandName}}<p style="font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:{{.Style.Text}};margin:0 0 8px">{{.Style.BrandName}}</p>{{end}}
+<h1 style="margin:0 0 12px">{{.Header}}</h1>
+<p style="color:{{.Style.Text}}">{{.Text}}</p>
+<p style="color:{{.Style.Text}}">{{.ClickLink}}</p>
+<p style="color:{{.Style.Text}}">{{.Validity}}</p>
+<p style="color:{{.Style.Text}}">{{.Expires}} <strong>{{.ExpiresAt}}</strong></p>
+<p><a href="{{.ResetURL}}" style="display:inline-block;padding:8px 16px;border-radius:{{.Style.BorderRadius}};background:{{.Style.Action}};color:{{.Style.BtnText}};font-size:14px;font-weight:500;text-decoration:none">{{.Button}}</a></p>
+<footer style="color:{{.Style.Text}}"><p>{{.Footer}}</p></footer>
 </body></html>`))
 	registeredAlreadyText = texttemplate.Must(texttemplate.New("registered-already.txt").Parse(`{{.Header}}
 
@@ -67,10 +70,11 @@ var (
 {{.Footer}}
 `))
 	registeredAlreadyHTML = template.Must(template.New("registered-already.html").Parse(`<!doctype html>
-<html><head><meta charset="utf-8"></head><body style="background:#f7f5ef;color:#1c2520">
-<h1>{{.Header}}</h1>
-<p style="color:#4a554f">{{.Text}}</p>
-<footer style="color:#5c6660"><p>{{.Footer}}</p></footer>
+<html><head><meta charset="utf-8"></head><body style="background:{{.Style.Bg}};color:{{.Style.TextHigh}};font-family:system-ui,-apple-system,sans-serif;padding:24px;margin:0">
+{{if .Style.BrandName}}<p style="font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:{{.Style.Text}};margin:0 0 8px">{{.Style.BrandName}}</p>{{end}}
+<h1 style="margin:0 0 12px">{{.Header}}</h1>
+<p style="color:{{.Style.Text}}">{{.Text}}</p>
+<footer style="color:{{.Style.Text}}"><p>{{.Footer}}</p></footer>
 </body></html>`))
 )
 
@@ -96,7 +100,15 @@ type SMTPConfig struct {
 type SMTPSender struct {
 	config            SMTPConfig
 	send              func(context.Context, *mail.Msg) error
+	themeResolver     func(context.Context) (branding.Theme, error)
 	OnDeliveryFailure func(recipient, mailType, subject, textBody, htmlBody string, err error)
+}
+
+// SetThemeResolver configures a global brand theme lookup for outgoing emails.
+func (s *SMTPSender) SetThemeResolver(resolve func(context.Context) (branding.Theme, error)) {
+	if s != nil {
+		s.themeResolver = resolve
+	}
 }
 
 // NewSMTPSender creates a Sender that requires verified TLS unless explicitly
@@ -189,7 +201,7 @@ func (s *SMTPSender) SendAlreadyRegistered(ctx context.Context, message Message)
 	if err != nil {
 		return err
 	}
-	body := registeredAlreadyData{EmailTemplate: template}
+	body := registeredAlreadyData{EmailTemplate: template, Style: s.resolveStyle(ctx)}
 	text, err := renderRegisteredAlreadyText(body)
 	if err != nil {
 		return err
@@ -213,7 +225,7 @@ func (s *SMTPSender) SendOTP(ctx context.Context, email, code string, lang strin
 		lang = "en"
 	}
 	template := otpTemplateFor(lang)
-	body := otpData{EmailTemplate: template, OTP: code, ExpiresAt: expiresAt.UTC().Format(time.RFC3339)}
+	body := otpData{EmailTemplate: template, Style: s.resolveStyle(ctx), OTP: code, ExpiresAt: expiresAt.UTC().Format(time.RFC3339)}
 	text, err := renderOTPText(body)
 	if err != nil {
 		return err
@@ -274,7 +286,7 @@ func (s *SMTPSender) sendPasswordMessage(ctx context.Context, message Message, e
 	if message.ExpiresAt.IsZero() {
 		return fmt.Errorf("invalid %s expiry", event)
 	}
-	body := passwordMessageData{EmailTemplate: emailTemplate, ResetURL: message.ResetURL, ExpiresAt: message.ExpiresAt.UTC().Format(time.RFC3339)}
+	body := passwordMessageData{EmailTemplate: emailTemplate, Style: s.resolveStyle(ctx), ResetURL: message.ResetURL, ExpiresAt: message.ExpiresAt.UTC().Format(time.RFC3339)}
 	text, err := renderPasswordText(body)
 	if err != nil {
 		return err
@@ -321,17 +333,103 @@ func (s *SMTPSender) sendRenderedMessage(ctx context.Context, recipient string, 
 	return s.send(ctx, msg)
 }
 
+type emailStyle struct {
+	BrandName    string
+	Bg           template.CSS
+	Text         template.CSS
+	TextHigh     template.CSS
+	Action       template.CSS
+	BtnText      template.CSS
+	BorderRadius template.CSS
+}
+
+func defaultEmailStyle() emailStyle {
+	return emailStyle{
+		Bg:           "#f7f5ef",
+		Text:         "#4a554f",
+		TextHigh:     "#1c2520",
+		Action:       "#2e5241",
+		BtnText:      "#ffffff",
+		BorderRadius: "8px",
+	}
+}
+
+func safeEmailCSS(value string) bool {
+	if value == "" {
+		return false
+	}
+	for _, r := range value {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || strings.ContainsRune(" -,.#()%/", r) {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+func resolveEmailStyle(theme branding.Theme) emailStyle {
+	style := defaultEmailStyle()
+	hslCSS := func(v []uint16, fallback template.CSS) template.CSS {
+		if len(v) == 3 {
+			return template.CSS(fmt.Sprintf("hsl(%d %d%% %d%%)", v[0], v[1], v[2]))
+		}
+		return fallback
+	}
+	style.Bg = hslCSS(theme.Light.Bg, style.Bg)
+	style.Text = hslCSS(theme.Light.Text, style.Text)
+	style.TextHigh = hslCSS(theme.Light.TextHigh, style.TextHigh)
+	style.Action = hslCSS(theme.Light.Action, style.Action)
+	btn := strings.TrimSpace(theme.Light.BtnText)
+	switch strings.ToLower(btn) {
+	case "hsl(var(--bg))":
+		style.BtnText = style.Bg
+	case "hsl(var(--text))":
+		style.BtnText = style.Text
+	case "hsl(var(--text-high))":
+		style.BtnText = style.TextHigh
+	default:
+		if safeEmailCSS(btn) {
+			style.BtnText = template.CSS(btn)
+		}
+	}
+	if radius := strings.TrimSpace(theme.BorderRadius); safeEmailCSS(radius) {
+		style.BorderRadius = template.CSS(radius)
+	}
+	style.BrandName = strings.TrimSpace(theme.BrandName)
+	return style
+}
+
+func (s *SMTPSender) resolveStyle(ctx context.Context) emailStyle {
+	if s == nil || s.themeResolver == nil {
+		return defaultEmailStyle()
+	}
+	theme, err := s.themeResolver(ctx)
+	if err != nil {
+		return defaultEmailStyle()
+	}
+	style := resolveEmailStyle(theme)
+	if style.BrandName == "" {
+		style.BrandName = "GoAuthy"
+	}
+	return style
+}
+
 type passwordMessageData struct {
 	EmailTemplate
+	Style     emailStyle
 	ResetURL  string
 	ExpiresAt string
 }
 
 type passwordResetData = passwordMessageData
 type passwordNewData = passwordMessageData
-type registeredAlreadyData struct{ EmailTemplate }
+type registeredAlreadyData struct {
+	EmailTemplate
+	Style emailStyle
+}
 type otpData struct {
 	EmailTemplate
+	Style     emailStyle
 	OTP       string
 	ExpiresAt string
 }
@@ -345,6 +443,9 @@ func renderPasswordText(data passwordMessageData) (string, error) {
 }
 
 func renderPasswordHTML(data passwordMessageData) (string, error) {
+	if data.Style.Bg == "" {
+		data.Style = defaultEmailStyle()
+	}
 	var out strings.Builder
 	if err := passwordResetHTML.Execute(&out, data); err != nil {
 		return "", fmt.Errorf("render password reset HTML: %w", err)
@@ -366,6 +467,9 @@ func renderOTPText(data otpData) (string, error) {
 }
 
 func renderOTPHTML(data otpData) (string, error) {
+	if data.Style.Bg == "" {
+		data.Style = defaultEmailStyle()
+	}
 	var out strings.Builder
 	if err := otpHTML.Execute(&out, data); err != nil {
 		return "", fmt.Errorf("render OTP HTML: %w", err)
@@ -401,6 +505,9 @@ func renderRegisteredAlreadyText(data registeredAlreadyData) (string, error) {
 }
 
 func renderRegisteredAlreadyHTML(data registeredAlreadyData) (string, error) {
+	if data.Style.Bg == "" {
+		data.Style = defaultEmailStyle()
+	}
 	var out strings.Builder
 	if err := registeredAlreadyHTML.Execute(&out, data); err != nil {
 		return "", fmt.Errorf("render registered already HTML: %w", err)

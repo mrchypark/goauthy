@@ -878,6 +878,9 @@ func run() (err error) {
 	}
 	adminHandler.SetBrandResolver(commonBrand)
 	adminUI.SetBrandResolver(commonBrand)
+	if loginLocationSender != nil {
+		loginLocationSender.SetThemeResolver(themeStore.GetGlobal)
+	}
 	adminUI.SetCSRFTokenProvider(adminCSRFTokenProvider(issuer))
 	emailTemplatesFile := os.Getenv("GOAUTHY_EMAIL_TEMPLATES_FILE")
 	emailTemplates, tplErr := recovery.LoadEmailTemplates(emailTemplatesFile)
@@ -1086,6 +1089,7 @@ func run() (err error) {
 		if err != nil {
 			return err
 		}
+		loginLocationSender.SetThemeResolver(themeStore.GetGlobal)
 		if emailOutbox == nil {
 			var outboxErr error
 			emailOutboxWake = make(chan struct{}, 1)
