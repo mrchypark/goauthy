@@ -1725,6 +1725,7 @@ func (h *Handler) WebAuthnStart(w http.ResponseWriter, r *http.Request) {
 	var (
 		cookieSubject string
 		fresh         bool
+		discoverable  bool
 	)
 	cookie, cookieErr := r.Cookie(h.passkeyCookieName())
 	switch {
@@ -1741,13 +1742,13 @@ func (h *Handler) WebAuthnStart(w http.ResponseWriter, r *http.Request) {
 		}
 
 	case errors.Is(cookieErr, http.ErrNoCookie):
-		// Absent cookie: only permit fresh identity lookup when a username
-		// is provided.
+		// Absent cookie: a username selects the fresh passkey-only lookup.
+		// Without one, start a discoverable (username-less) assertion.
 		if payload.Username == "" {
-			http.Error(w, "Invalid login request", http.StatusUnauthorized)
-			return
+			discoverable = true
+		} else {
+			fresh = true
 		}
-		fresh = true
 
 	default:
 		// Present but empty or unreadable cookie: always reject.
@@ -1766,6 +1767,20 @@ func (h *Handler) WebAuthnStart(w http.ResponseWriter, r *http.Request) {
 	request := target.policy
 	if err != nil {
 		http.Error(w, "Invalid login request", http.StatusForbidden)
+		return
+	}
+	if discoverable {
+		rcr, code, exp, discoverErr := h.passkeys.BeginDiscoverableLogin(r.Context(), payload.Purpose.Login, session.ID)
+		if discoverErr != nil {
+			if errors.Is(discoverErr, passkey.ErrInvalid) {
+				http.Error(w, "Invalid login request", http.StatusUnauthorized)
+				return
+			}
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(passkeyStartResponse{Code: code, RCR: rcr, Exp: exp.UTC()})
 		return
 	}
 

@@ -2198,6 +2198,9 @@ func passkeyConfigFromEnv(getenv func(string) string) (*passkey.Config, error) {
 		}
 	}
 	if configured == 0 {
+		if getenv("GOAUTHY_PASSKEY_ATTESTATION") != "" || getenv("GOAUTHY_PASSKEY_MDS_FILE") != "" {
+			return nil, errors.New("passkey attestation requires passkey configuration")
+		}
 		return nil, nil
 	}
 	if configured != 3 {
@@ -2221,6 +2224,28 @@ func passkeyConfigFromEnv(getenv func(string) string) (*passkey.Config, error) {
 		Origins:       origins,
 		ForceUV:       forceUV,
 		CookieKey:     key,
+	}
+	attestation := strings.ToLower(strings.TrimSpace(envValue(getenv, "GOAUTHY_PASSKEY_ATTESTATION", "off")))
+	if attestation != "off" && attestation != "required" {
+		return nil, errors.New("GOAUTHY_PASSKEY_ATTESTATION must be off or required")
+	}
+	mdsFile := getenv("GOAUTHY_PASSKEY_MDS_FILE")
+	if attestation == "required" {
+		if mdsFile == "" {
+			return nil, errors.New("GOAUTHY_PASSKEY_MDS_FILE is required when attestation is required")
+		}
+		allowZero, err := strconv.ParseBool(envValue(getenv, "GOAUTHY_PASSKEY_MDS_ALLOW_ZERO_AAGUID", "false"))
+		if err != nil {
+			return nil, errors.New("GOAUTHY_PASSKEY_MDS_ALLOW_ZERO_AAGUID must be a boolean")
+		}
+		provider, err := passkey.LoadMDSFile(mdsFile, allowZero)
+		if err != nil {
+			return nil, fmt.Errorf("load passkey MDS: %w", err)
+		}
+		cfg.AttestationRequired = true
+		cfg.MDS = provider
+	} else if mdsFile != "" {
+		return nil, errors.New("GOAUTHY_PASSKEY_MDS_FILE requires GOAUTHY_PASSKEY_ATTESTATION=required")
 	}
 	if prevPath := getenv("GOAUTHY_PASSKEY_COOKIE_KEY_FILE_PREVIOUS"); prevPath != "" {
 		prevKey, err := loadPasskeyCookieKey(prevPath)

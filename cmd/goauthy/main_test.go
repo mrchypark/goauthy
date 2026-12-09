@@ -746,6 +746,9 @@ func TestPasskeyConfigFromEnv(t *testing.T) {
 			values["GOAUTHY_PASSKEY_ORIGINS"] = "https://id.example.test,https://id.example.test"
 		}},
 		{name: "invalid force uv", mutate: func(values map[string]string) { values["GOAUTHY_PASSKEY_FORCE_UV"] = "yes" }},
+		{name: "attestation requires mds", mutate: func(values map[string]string) { values["GOAUTHY_PASSKEY_ATTESTATION"] = "required" }},
+		{name: "invalid attestation mode", mutate: func(values map[string]string) { values["GOAUTHY_PASSKEY_ATTESTATION"] = "yes" }},
+		{name: "mds without attestation", mutate: func(values map[string]string) { values["GOAUTHY_PASSKEY_MDS_FILE"] = keyPath }},
 		{name: "short key", mutate: func(values map[string]string) {
 			shortPath := filepath.Join(t.TempDir(), "short-key")
 			if err := os.WriteFile(shortPath, []byte("short"), 0o600); err != nil {
