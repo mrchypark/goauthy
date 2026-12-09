@@ -440,11 +440,18 @@ func (s *Server) directoryEntries(ctx context.Context, state bindState) ([]entry
 	// Synthesize one named after the uid unless a real RBAC group already uses
 	// that name.
 	for _, user := range users {
-		if _, exists := groupMembers[user.uidName]; exists {
-			continue
+		primaryName := user.uidName
+		for suffix := 0; ; suffix++ {
+			if _, exists := groupMembers[primaryName]; !exists {
+				break
+			}
+			primaryName = user.uidName + "-primary"
+			if suffix > 0 {
+				primaryName += strconv.Itoa(suffix)
+			}
 		}
-		groupMembers[user.uidName] = []groupMember{{dn: s.userDN(user.uidName, state.clientID), uid: user.uidName}}
-		primaryGID[user.uidName] = user.gid
+		groupMembers[primaryName] = []groupMember{{dn: s.userDN(user.uidName, state.clientID), uid: user.uidName}}
+		primaryGID[primaryName] = user.gid
 	}
 	for group, members := range groupMembers {
 		gid, ok := primaryGID[group]
