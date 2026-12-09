@@ -132,10 +132,10 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 
 ### Phase 3 decisions
 
-- LDAP, PAM, and NSS stay unimplemented. They are host-authentication product
-  surfaces with their own threat model and operating contract. GoAuthy remains
-  an OIDC/OAuth identity provider and does not grow a directory or host-login
-  server without that separate design.
+- LDAP, PAM, and NSS are not implemented in this change. Rauthy ships an LDAP
+  bind/search server and a PAM/NSS module pair; matching them requires an LDAP
+  protocol server, a host-side module, and host-level tests. They remain the
+  next Phase 3 implementation work.
 - Rolling upgrades: retain the explicit non-qualification. [no-pvc-dr.md](no-pvc-dr.md)
   already requires quiescing writes, a restorable backup, and no mixed-version
   peers; the manifest `RollingUpdate` strategy is not a qualified procedure.
