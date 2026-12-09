@@ -26,4 +26,7 @@ func TestAccountConsentOperationsDocumented(t *testing.T) {
 	if page == nil || page.Get == nil || page.Post == nil || page.Get.Responses.Status(200) == nil || page.Post.Responses.Status(303) == nil {
 		t.Fatalf("consent page operation=%+v", page)
 	}
+	if page.Post.RequestBody == nil || page.Post.RequestBody.Value.Content.Get("application/x-www-form-urlencoded") == nil {
+		t.Fatal("consent POST must document a form-encoded body")
+	}
 }
