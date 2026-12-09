@@ -41,10 +41,10 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | Credential-stuffing and user-enumeration defenses | Preview | Login policy, IP blacklist, and timing behavior exist; parity needs a focused matrix. | 2 |
 | Token refresh and authorization-code error handling | Qualified | Recent error-code and replay fixes are covered. | - |
 | DPoP | Qualified | Authorization-code, refresh, UserInfo, client-credentials, Device, and exchange subsets. | - |
-| WebAuthn attestation and resident-key policy | Partial | Passkey registration/login exists. Attestation enforcement and full resident-key parity remain open. | 2 |
+| WebAuthn attestation and resident-key policy | Partial (decided) | Registration/login exist. Attestation stays `PreferNoAttestation` and discoverable credentials stay discouraged; the rationale and revisit conditions are recorded below. | 2 |
 | Consent grants | Preview (opt-in) | Schema v118 stores per-subject/client grants. `GOAUTHY_CONSENT_CLIENT_IDS` enables enforcement; the login screen appears for configured clients and `prompt=consent`, refresh rejects revoked or narrower grants, and the account page lists and revokes approvals. Device and FedCM stay exempt because each already has an explicit approval boundary. | 2 |
-| Per-client MFA policy | Partial | Bootstrap and login checks exist. A complete administrator policy matrix remains open. | 2 |
-| Password lifecycle counters and policy | Partial | Argon2id, PoW, reset, and timing controls exist. Full lifecycle parity remains open. | 2 |
+| Per-client MFA policy | Preview (matrix documented) | Bootstrap force-MFA, managed-client `force_mfa`, DCR rejection, and device/password grant checks exist. The client-scoped versus global split is recorded below. | 2 |
+| Password lifecycle counters and policy | Partial (global by design) | Argon2id, PoW, reset, history, valid-days, and timing controls are deployment-global. A per-client password policy is not defined because the credential is shared across clients. | 2 |
 
 ## 3. HA and operations
 
@@ -53,9 +53,9 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | Durable before-ack and async publication | Qualified / Preview | Rhiza `v0.30.3` is pinned. `standalone-local` async is the low-latency opt-in. | - |
 | Backup and restore | Qualified | Supported for the shared archive profiles. `standalone-local` intentionally rejects `goauthy-backup`. | - |
 | Metrics and slow-stage diagnostics | Preview | Internal metrics and bounded slow request/stage logs exist. External dashboards and alert contracts remain open. | 3 |
-| Rolling upgrades and mixed-version operation | Not qualified | GoAuthy explicitly does not qualify rolling or mixed-version upgrades. | 3 |
-| Bootstrap reconcile | Partial | Managed bootstrap exists. Full reconcile behavior needs a separate audit. | 3 |
-| Rolling application log files | Missing | Current logging targets the process output. File rotation is optional and not implemented. | 3 |
+| Rolling upgrades and mixed-version operation | Not qualified (retained) | The explicit non-qualification stays; [no-pvc-dr.md](no-pvc-dr.md) requires a quiesced, backed-up full-stop upgrade. | 3 |
+| Bootstrap reconcile | Audited | The supported contract is additive-only; removal, credential reset, and ID reuse are deliberately rejected. Details below. | 3 |
+| Rolling application log files | N/A (stdout collection) | Logging stays on process stdout/stderr; the deployment log collector owns rotation. | 3 |
 | Hiqlite 0.17, shutdown delay, backup API | N/A | GoAuthy uses Rhiza, not Hiqlite. | - |
 
 ## 4. Enterprise and passkey
@@ -114,6 +114,46 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 3. Add rolling application log files only if stdout collection is insufficient.
 4. Audit managed bootstrap reconcile behavior and document the supported
    contract.
+
+### Phase 2 decisions
+
+- WebAuthn attestation: keep `PreferNoAttestation`. Verifying attestation needs
+  a relying-party trust policy (FIDO Metadata Service or pinned roots) plus a
+  credential migration plan. Enabling the request without that policy would
+  either break existing passkeys or imply assurance the server cannot verify.
+- Discoverable credentials: keep `ResidentKeyDiscouraged`. Username-first login
+  is the current account model, and fresh-browser passkey-only login is already
+  open. Revisit only with a deliberate username-less login design and a
+  migration path for existing registrations.
+- Policy matrix: client-scoped controls are MFA (`force_mfa` on managed
+  clients, `GOAUTHY_BOOTSTRAP_FORCE_MFA`, with DCR and device/password grants
+  rejecting forced clients), group prefix, scopes, and resource audiences.
+  Deployment-global controls are password rules, history, valid-days, recovery,
+  session idle timeout, and the consent-client list. Password rules stay global
+  because one account credential is shared by every client.
+
+### Phase 3 decisions
+
+- LDAP, PAM, and NSS stay unimplemented. They are host-authentication product
+  surfaces with their own threat model and operating contract. GoAuthy remains
+  an OIDC/OAuth identity provider and does not grow a directory or host-login
+  server without that separate design.
+- Rolling upgrades: retain the explicit non-qualification. [no-pvc-dr.md](no-pvc-dr.md)
+  already requires quiescing writes, a restorable backup, and no mixed-version
+  peers; the manifest `RollingUpdate` strategy is not a qualified procedure.
+- Rolling log files: not implemented. Containers write to stdout/stderr and the
+  platform log collector rotates and ships them. A local file writer would add
+  a second, potentially secret-bearing sink without improving collection.
+- Bootstrap reconcile: the supported contract is additive and idempotent.
+  Every replica submits a byte-identical request keyed by subject, roles, and
+  groups, so Rhiza deduplicates instead of materializing one mutation per pod.
+  The bootstrap adds missing roles and groups, including `goauthy_admin`, and
+  bumps the principal revision only when a membership is missing. It never
+  resets the password, changes the identity mode, or revives a disabled user.
+  Roles and groups removed from configuration remain in place; operators remove
+  them through the admin API. The bootstrap client ID reservation is permanent
+  and fails closed on a managed or DCR collision, and an expired generated
+  bootstrap API-key secret is not re-minted.
 
 ## Not applicable to GoAuthy
 
