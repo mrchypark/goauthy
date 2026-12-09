@@ -66,7 +66,7 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | API keys and bootstrap | Qualified / Preview | Scoped keys, bootstrap loading, and key management exist. Broader HA qualification remains open. | 2 |
 | Email OTP | Qualified / Preview | Recovery OTP and SMTP outbox exist. Full MFA policy parity remains open. | 2 |
 | Passkeys and MFA step-up | Preview | Registration, login, and step-up exist. Resident-key and attestation parity are incomplete. | 2 |
-| Delegated group administration | Partial | Membership PATCH and delegated policy slices exist. Kind E2E remains open. | 2 |
+| Delegated group administration | Partial | Membership PATCH and delegated create/update policy exist. A three-pod Kind gate (`TestDelegatedGroupAdminHA`, before and after pod-0 replacement) is wired; its live run is not yet recorded. | 2 |
 | Consent and Terms of Service grants | Missing | No consent grant table or login consent screen. ToS acceptance is not a durable grant. | 2 |
 | LDAP server and PAM/NSS host login | Missing | Both are separate product surfaces and are not implemented. | 3 |
 | Open registration | Preview | PoW and domain restrictions exist. Captcha and passkey-first registration remain open. | 2 |
@@ -101,7 +101,8 @@ metrics. This benchmark was checked against the source on 2026-12-09.
    (browser permission prompt) are explicit exemptions.
 2. Complete WebAuthn attestation and resident-key policy parity, including a
    migration path for existing passkeys.
-3. Close delegated group administrator Kind E2E gaps.
+3. Delegated group administrator: the three-pod Kind gate is wired in
+   `scripts/e2e-admin-ha-kind.sh`. Live evidence remains open.
 4. Define per-client MFA and password lifecycle policy matrices.
 
 ### Phase 3: platform and operations
