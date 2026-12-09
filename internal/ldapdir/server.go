@@ -8,12 +8,12 @@ import (
 	"errors"
 	"io"
 	"log"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/identity"
 	"github.com/mrchypark/goauthy/internal/rbac"
-	"github.com/mrchypark/rhiza"
 	ldap "github.com/vjeantet/goldap/message"
 	"github.com/vjeantet/ldapserver"
 )
@@ -35,33 +35,34 @@ type ClientAuthenticator interface {
 	ClientGroupPrefix(context.Context, string) (string, bool, error)
 }
 
+type DirectoryIDs interface {
+	Subjects(context.Context, int) ([]string, error)
+	EnsureUserID(context.Context, string) (int64, int64, error)
+	EnsureGroupID(context.Context, string) (int64, error)
+}
+
 type Config struct {
 	BaseDN     string
 	MaxResults int
 	Now        func() time.Time
 }
 
-type Queryer interface {
-	Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error)
-}
-
 type Server struct {
-	baseDN       string
-	identity     IdentityStore
-	rbac         RBACStore
-	clients      ClientAuthenticator
-	db           Queryer
-	listSubjects func(context.Context, int) ([]string, error)
-	maxResults   int
-	now          func() time.Time
+	baseDN     string
+	identity   IdentityStore
+	rbac       RBACStore
+	clients    ClientAuthenticator
+	ids        DirectoryIDs
+	maxResults int
+	now        func() time.Time
 }
 
-func New(cfg Config, identityStore IdentityStore, rbacStore RBACStore, clients ClientAuthenticator, db Queryer) (*Server, error) {
+func New(cfg Config, identityStore IdentityStore, rbacStore RBACStore, clients ClientAuthenticator, ids DirectoryIDs) (*Server, error) {
 	base := normalizedDN(cfg.BaseDN)
 	if base == "" {
 		return nil, errors.New("invalid LDAP base DN")
 	}
-	if identityStore == nil || rbacStore == nil || clients == nil || db == nil {
+	if identityStore == nil || rbacStore == nil || clients == nil || ids == nil {
 		return nil, errors.New("LDAP directory stores are required")
 	}
 	if cfg.MaxResults <= 0 {
@@ -74,27 +75,7 @@ func New(cfg Config, identityStore IdentityStore, rbacStore RBACStore, clients C
 		cfg.Now = time.Now
 	}
 	ldapserver.Logger = log.New(io.Discard, "", 0)
-	s := &Server{baseDN: base, identity: identityStore, rbac: rbacStore, clients: clients, db: db, maxResults: cfg.MaxResults, now: cfg.Now}
-	s.listSubjects = func(ctx context.Context, limit int) ([]string, error) {
-		rows, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT u.subject FROM identity_users u
-			JOIN identity_authentication_modes m ON m.subject=u.subject AND m.mode='password'
-			JOIN rbac_user_roles ur ON ur.subject=u.subject
-			JOIN rbac_roles r ON r.id=ur.role_id
-			WHERE u.disabled=0 AND r.name=? ORDER BY u.subject LIMIT ?`, Args: []any{pamRole, limit}, Consistency: rhiza.ConsistencyLinearizable})
-		if err != nil {
-			return nil, err
-		}
-		subjects := make([]string, 0, len(rows.Rows))
-		for _, row := range rows.Rows {
-			if len(row) == 1 {
-				if subject, ok := row[0].(string); ok {
-					subjects = append(subjects, subject)
-				}
-			}
-		}
-		return subjects, nil
-	}
-	return s, nil
+	return &Server{baseDN: base, identity: identityStore, rbac: rbacStore, clients: clients, ids: ids, maxResults: cfg.MaxResults, now: cfg.Now}, nil
 }
 
 type bindState struct {
@@ -366,7 +347,7 @@ func (s *Server) search(ctx context.Context, state bindState, base string, scope
 func (s *Server) directoryEntries(ctx context.Context, state bindState) ([]entry, error) {
 	subjects := []string{}
 	if state.service {
-		list, err := s.listSubjects(ctx, s.maxResults)
+		list, err := s.ids.Subjects(ctx, s.maxResults)
 		if err != nil {
 			return nil, err
 		}
@@ -375,12 +356,15 @@ func (s *Server) directoryEntries(ctx context.Context, state bindState) ([]entry
 		subjects = append(subjects, state.subject)
 	}
 	type userEntry struct {
-		subject string
-		profile identity.AccountProfile
-		groups  []string
+		subject  string
+		profile  identity.AccountProfile
+		groups   []string
+		uidName  string
+		uid, gid int64
 	}
 	users := make([]userEntry, 0, len(subjects))
-	groupMembers := map[string][]string{}
+	type groupMember struct{ dn, uid string }
+	groupMembers := map[string][]groupMember{}
 	for _, subject := range subjects {
 		profile, err := s.identity.AccountProfileBySubject(ctx, subject)
 		if err != nil {
@@ -399,7 +383,18 @@ func (s *Server) directoryEntries(ctx context.Context, state bindState) ([]entry
 		if state.prefix != "" && len(groups) == 0 {
 			continue
 		}
-		users = append(users, userEntry{subject: subject, profile: profile, groups: groups})
+		uidName := profile.PreferredUsername
+		if uidName == "" {
+			uidName = profile.Username
+		}
+		if uidName == "" {
+			continue
+		}
+		uid, gid, err := s.ids.EnsureUserID(ctx, subject)
+		if err != nil {
+			return nil, err
+		}
+		users = append(users, userEntry{subject: subject, profile: profile, groups: groups, uidName: uidName, uid: uid, gid: gid})
 	}
 	clientDN := s.clientDN(state.clientID)
 	entries := make([]entry, 0, 3+len(users)*2)
@@ -411,13 +406,7 @@ func (s *Server) directoryEntries(ctx context.Context, state bindState) ([]entry
 		)
 	}
 	for _, user := range users {
-		uid := user.profile.PreferredUsername
-		if uid == "" {
-			uid = user.profile.Username
-		}
-		if uid == "" {
-			continue
-		}
+		uid := user.uidName
 		dn := s.userDN(uid, state.clientID)
 		name := strings.TrimSpace(user.profile.GivenName + " " + user.profile.FamilyName)
 		if name == "" {
@@ -426,11 +415,13 @@ func (s *Server) directoryEntries(ctx context.Context, state bindState) ([]entry
 		memberOf := make([]string, 0, len(user.groups))
 		for _, group := range user.groups {
 			memberOf = append(memberOf, s.groupDN(group, state.clientID))
-			groupMembers[group] = append(groupMembers[group], dn)
+			groupMembers[group] = append(groupMembers[group], groupMember{dn: dn, uid: uid})
 		}
 		attrs := map[string][]string{
-			"objectClass": {"top", "person", "organizationalPerson", "inetOrgPerson"},
-			"uid":         {uid}, "cn": {name}, "displayName": {name},
+			"objectClass": {"top", "person", "organizationalPerson", "inetOrgPerson", "posixAccount"},
+			"uid":         {uid}, "cn": {name}, "displayName": {name}, "gecos": {name},
+			"uidNumber": {strconv.FormatInt(user.uid, 10)}, "gidNumber": {strconv.FormatInt(user.gid, 10)},
+			"homeDirectory": {"/home/" + uid}, "loginShell": {"/bin/bash"},
 			"mail": {user.profile.Email}, "entryUUID": {user.subject},
 		}
 		if user.profile.GivenName != "" {
@@ -445,9 +436,20 @@ func (s *Server) directoryEntries(ctx context.Context, state bindState) ([]entry
 		entries = append(entries, entry{dn: dn, attrs: attrs})
 	}
 	for group, members := range groupMembers {
+		gid, err := s.ids.EnsureGroupID(ctx, group)
+		if err != nil {
+			return nil, err
+		}
+		dns := make([]string, 0, len(members))
+		uids := make([]string, 0, len(members))
+		for _, member := range members {
+			dns = append(dns, member.dn)
+			uids = append(uids, member.uid)
+		}
 		entries = append(entries, entry{dn: s.groupDN(group, state.clientID), attrs: map[string][]string{
-			"objectClass": {"top", "groupOfNames", "groupOfUniqueNames"}, "cn": {group},
-			"member": members, "uniqueMember": members,
+			"objectClass": {"top", "groupOfNames", "groupOfUniqueNames", "posixGroup"}, "cn": {group},
+			"gidNumber": {strconv.FormatInt(gid, 10)}, "memberUid": uids,
+			"member": dns, "uniqueMember": dns,
 		}})
 	}
 	return entries, nil
