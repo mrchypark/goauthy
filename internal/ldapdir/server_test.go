@@ -207,3 +207,37 @@ func TestLDAPRootDSE(t *testing.T) {
 		t.Fatalf("root DSE=%+v err=%v", result, err)
 	}
 }
+
+func TestPrimaryGroupNameCollisionUsesSuffix(t *testing.T) {
+	t.Parallel()
+	identityStore := &fakeIdentity{
+		passwords: map[string]string{"user-1": "password-1"},
+		profiles: map[string]identity.AccountProfile{
+			"user-1": {Subject: "user-1", Username: "alice", PreferredUsername: "alice"},
+		},
+	}
+	rbacStore := &fakeRBAC{principals: map[string]rbac.Principal{
+		"user-1": {Roles: []rbac.Entity{{Name: pamRole}}, Groups: []rbac.Entity{{Name: "alice"}}},
+	}}
+	clients := &fakeClients{secrets: map[string]string{"client-a": "client-secret-a"}, found: map[string]bool{"client-a": true}}
+	directory, err := New(Config{BaseDN: "dc=example,dc=test"}, identityStore, rbacStore, clients, fakeIDs{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := directory.directoryEntries(t.Context(), bindState{clientID: "client-a", service: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundPrimary, foundRBAC := false, false
+	for _, entry := range entries {
+		switch entry.dn {
+		case "cn=alice-primary,ou=groups,cn=client-a,ou=clients,dc=example,dc=test":
+			foundPrimary = len(entry.attrs["gidNumber"]) == 1 && entry.attrs["gidNumber"][0] == "30001"
+		case "cn=alice,ou=groups,cn=client-a,ou=clients,dc=example,dc=test":
+			foundRBAC = len(entry.attrs["gidNumber"]) == 1 && entry.attrs["gidNumber"][0] == "40001"
+		}
+	}
+	if !foundPrimary || !foundRBAC {
+		t.Fatalf("primary group collision handling: primary=%v rbac=%v", foundPrimary, foundRBAC)
+	}
+}

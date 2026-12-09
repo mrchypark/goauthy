@@ -137,9 +137,11 @@ metrics. This benchmark was checked against the source on 2026-12-09.
   the OAuth client secret; user binds use the account password and require the
   `goauthy_pam` role. The directory exposes the fixed client subtree layout
   with `inetOrgPerson`/`posixAccount` users and `groupOfNames`/`posixGroup`
-  groups. Schema v120 stores stable POSIX IDs. SSSD can use the LDAP provider
-  for NSS and password authentication; MFA/passkey PAM goes through the local
-  agent in `goauthy-pam-nss`.
+  groups. Schema v120 stores stable POSIX IDs. A user's primary group is named
+  after the uid; if that name already belongs to an RBAC group, the primary
+  group uses `<uid>-primary`. SSSD can use the LDAP provider for NSS and
+  password authentication; MFA/passkey PAM goes through the local agent in
+  `goauthy-pam-nss`.
 - Rolling upgrades: retain the explicit non-qualification. [no-pvc-dr.md](no-pvc-dr.md)
   already requires quiescing writes, a restorable backup, and no mixed-version
   peers; the manifest `RollingUpdate` strategy is not a qualified procedure.
