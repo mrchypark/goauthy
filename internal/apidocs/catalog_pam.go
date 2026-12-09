@@ -22,5 +22,14 @@ func addPAMOperations(doc *openapi3.T) error {
 		login.AddResponse(status, openapi3.NewResponse().WithDescription(http.StatusText(status)))
 	}
 	doc.AddOperation("/pam/login", http.MethodPost, login)
+	getent := &openapi3.Operation{OperationID: "pamGetent", Summary: "List PAM passwd or group entries", Tags: []string{"PAM"}, Security: security, Responses: openapi3.NewResponses()}
+	getent.RequestBody = &openapi3.RequestBodyRef{Value: openapi3.NewRequestBody().WithRequired(true).WithJSONSchema(openapi3.NewObjectSchema().WithProperty("kind", openapi3.NewStringSchema().WithEnum("passwd", "group")))}
+	passwd := openapi3.NewObjectSchema().WithProperty("name", str).WithProperty("uid", openapi3.NewInt64Schema()).WithProperty("gid", openapi3.NewInt64Schema()).WithProperty("gecos", str).WithProperty("home", str).WithProperty("shell", str)
+	group := openapi3.NewObjectSchema().WithProperty("name", str).WithProperty("gid", openapi3.NewInt64Schema()).WithProperty("members", openapi3.NewArraySchema().WithItems(str))
+	getent.AddResponse(http.StatusOK, openapi3.NewResponse().WithDescription(http.StatusText(http.StatusOK)).WithJSONSchema(openapi3.NewObjectSchema().WithProperty("passwd", openapi3.NewArraySchema().WithItems(passwd)).WithProperty("group", openapi3.NewArraySchema().WithItems(group))))
+	for _, status := range []int{400, 401, 503} {
+		getent.AddResponse(status, openapi3.NewResponse().WithDescription(http.StatusText(status)))
+	}
+	doc.AddOperation("/pam/getent", http.MethodPost, getent)
 	return nil
 }

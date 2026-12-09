@@ -804,7 +804,7 @@ func run() (err error) {
 		if err != nil {
 			return fmt.Errorf("read PAM token: %w", err)
 		}
-		pamHandler, err = pamhttp.New(strings.TrimSpace(string(pamToken)), identityStore, rbacStore)
+		pamHandler, err = pamhttp.New(strings.TrimSpace(string(pamToken)), identityStore, rbacStore, db)
 		if err != nil {
 			return fmt.Errorf("configure PAM endpoint: %w", err)
 		}

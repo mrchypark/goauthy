@@ -3,14 +3,27 @@ package pamhttp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/mrchypark/goauthy/internal/identity"
 	"github.com/mrchypark/goauthy/internal/rbac"
+	"github.com/mrchypark/goauthy/internal/storage"
+	"github.com/mrchypark/rhiza"
 )
+
+type fakeDB struct{}
+
+func (fakeDB) Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error) {
+	return rhiza.QueryResponse{}, errors.New("query not used")
+}
+func (fakeDB) Execute(context.Context, rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
+	return rhiza.ExecuteResponse{}, errors.New("execute not used")
+}
 
 type fakeIdentity struct{}
 
@@ -41,7 +54,7 @@ func (f fakeRBAC) ResolvePrincipal(context.Context, string) (rbac.Principal, err
 func testHandler(t *testing.T, pam bool) (*Handler, string) {
 	t.Helper()
 	const token = "0123456789abcdef0123456789abcdef"
-	h, err := New(token, fakeIdentity{}, fakeRBAC{pam: pam})
+	h, err := New(token, fakeIdentity{}, fakeRBAC{pam: pam}, fakeDB{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +121,54 @@ func TestPAMRequiresRole(t *testing.T) {
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	if _, err := New("short", fakeIdentity{}, fakeRBAC{}); err == nil {
+	if _, err := New("short", fakeIdentity{}, fakeRBAC{}, fakeDB{}); err == nil {
 		t.Fatal("short token accepted")
+	}
+}
+
+func TestPAMGetentStableIDs(t *testing.T) {
+	t.Parallel()
+	db, err := rhiza.Open(t.Context(), rhiza.Config{NodeID: "pam-getent", DataDir: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := storage.Migrate(t.Context(), db); err != nil {
+		t.Fatal(err)
+	}
+	for i, statement := range []rhiza.SQLStatement{
+		{SQL: `INSERT INTO identity_users(subject,username,password_phc,disabled) VALUES('user-1','alice','phc',0)`},
+		{SQL: `INSERT INTO identity_authentication_modes(subject,mode,generation,updated_at_unix_ms) VALUES('user-1','password',1,0)`},
+		{SQL: `INSERT INTO identity_user_profiles(subject,email,email_verified,preferred_username,given_name,family_name) VALUES('user-1','alice@example.test',1,'alice','Alice','Example')`},
+		{SQL: `INSERT INTO rbac_roles(id,name,revision,created_at_unix_ms,updated_at_unix_ms) VALUES('role-pam','goauthy_pam',1,0,0)`},
+		{SQL: `INSERT INTO rbac_user_roles(subject,role_id,granted_at_unix_ms) VALUES('user-1','role-pam',0)`},
+	} {
+		if _, err := storage.Execute(t.Context(), db, rhiza.ExecuteRequest{RequestID: "pam-getent-" + strconv.Itoa(i), Statements: []rhiza.SQLStatement{statement}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h, token := testHandler(t, true)
+	h.db = db
+	passwd := httptest.NewRecorder()
+	h.ServeHTTP(passwd, request(http.MethodPost, "/pam/getent", `{"kind":"passwd"}`, token))
+	var passwdPayload struct {
+		Passwd []passwdEntry `json:"passwd"`
+	}
+	if passwd.Code != http.StatusOK || json.Unmarshal(passwd.Body.Bytes(), &passwdPayload) != nil || len(passwdPayload.Passwd) != 1 || passwdPayload.Passwd[0].UID < 20000 {
+		t.Fatalf("passwd status=%d body=%s", passwd.Code, passwd.Body.String())
+	}
+	firstUID := passwdPayload.Passwd[0].UID
+	group := httptest.NewRecorder()
+	h.ServeHTTP(group, request(http.MethodPost, "/pam/getent", `{"kind":"group"}`, token))
+	var groupPayload struct {
+		Group []groupEntry `json:"group"`
+	}
+	if group.Code != http.StatusOK || json.Unmarshal(group.Body.Bytes(), &groupPayload) != nil || len(groupPayload.Group) != 1 || groupPayload.Group[0].GID < 40000 {
+		t.Fatalf("group status=%d body=%s", group.Code, group.Body.String())
+	}
+	again := httptest.NewRecorder()
+	h.ServeHTTP(again, request(http.MethodPost, "/pam/getent", `{"kind":"passwd"}`, token))
+	if json.Unmarshal(again.Body.Bytes(), &passwdPayload) != nil || passwdPayload.Passwd[0].UID != firstUID {
+		t.Fatalf("unstable uid body=%s", again.Body.String())
 	}
 }
