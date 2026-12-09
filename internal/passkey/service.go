@@ -45,6 +45,7 @@ const (
 	modificationPurpose       = "MfaModToken"
 	passwordNewPurpose        = "PasswordNew"
 	loginPurpose              = "login"
+	discoverablePurpose       = "discoverable"
 	passwordlessCookiePurpose = "passkey/passwordless-cookie"
 )
 
@@ -159,7 +160,7 @@ func New(db storage.Database, cfg Config) (*Service, error) {
 	if cfg.ForceUV {
 		uv = protocol.VerificationRequired
 	}
-	rp, err := wa.New(&wa.Config{RPID: cfg.RPID, RPDisplayName: cfg.RPDisplayName, RPOrigins: append([]string(nil), cfg.Origins...), AttestationPreference: protocol.PreferNoAttestation, AuthenticatorSelection: protocol.AuthenticatorSelection{UserVerification: uv}})
+	rp, err := wa.New(&wa.Config{RPID: cfg.RPID, RPDisplayName: cfg.RPDisplayName, RPOrigins: append([]string(nil), cfg.Origins...), AttestationPreference: protocol.PreferNoAttestation, AuthenticatorSelection: protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementPreferred, RequireResidentKey: protocol.ResidentKeyNotRequired(), UserVerification: uv}})
 	if err != nil {
 		return nil, err
 	}
@@ -184,12 +185,14 @@ func (s *Service) BeginRegistration(ctx context.Context, subject, username, name
 	if err != nil {
 		return nil, "", time.Time{}, ErrInvalid
 	}
-	registrationOptions := []wa.RegistrationOption{wa.WithResidentKeyRequirement(protocol.ResidentKeyRequirementDiscouraged), wa.WithConveyancePreference(protocol.PreferNoAttestation), func(o *protocol.PublicKeyCredentialCreationOptions) error {
+	registrationOptions := []wa.RegistrationOption{wa.WithResidentKeyRequirement(protocol.ResidentKeyRequirementPreferred), wa.WithConveyancePreference(protocol.PreferNoAttestation), func(o *protocol.PublicKeyCredentialCreationOptions) error {
 		o.Challenge = protocol.URLEncodedBase64(challenge)
 		return nil
 	}}
 	if passkeyOnly {
-		registrationOptions = append(registrationOptions, wa.WithAuthenticatorSelection(protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementDiscouraged, RequireResidentKey: protocol.ResidentKeyNotRequired(), UserVerification: protocol.VerificationRequired}))
+		// A passwordless account must be able to sign in without a username, so
+		// its credentials have to be discoverable on the authenticator.
+		registrationOptions = append(registrationOptions, wa.WithAuthenticatorSelection(protocol.AuthenticatorSelection{ResidentKey: protocol.ResidentKeyRequirementRequired, RequireResidentKey: protocol.ResidentKeyRequired(), UserVerification: protocol.VerificationRequired}))
 	}
 	opts, state, err := s.wa.BeginRegistration(u, registrationOptions...)
 	if err != nil {
@@ -213,6 +216,29 @@ func (s *Service) BeginMFALogin(ctx context.Context, subject, username, interact
 	ctx, span := tracing.NewTracer("goauthy/passkey").Start(ctx, "passkey.mfa.begin")
 	defer span.End()
 	return s.beginLogin(ctx, subject, username, interactionToken, sessionDigest, "mfa", true)
+}
+
+// BeginDiscoverableLogin starts a username-less assertion. The authenticator
+// returns the user handle for the selected credential, so no account is
+// disclosed before the assertion is verified. Discoverable logins always
+// require user verification.
+func (s *Service) BeginDiscoverableLogin(ctx context.Context, interactionToken, sessionDigest string) (*protocol.CredentialAssertion, string, time.Time, error) {
+	ctx, span := tracing.NewTracer("goauthy/passkey").Start(ctx, "passkey.discoverable.begin")
+	defer span.End()
+	if !validDigest(sessionDigest) || interactionToken == "" {
+		return nil, "", time.Time{}, ErrInvalid
+	}
+	challenge, err := s.randomBytes(32)
+	if err != nil {
+		return nil, "", time.Time{}, ErrInvalid
+	}
+	opts, state, err := s.wa.BeginDiscoverableLogin(wa.WithChallenge(protocol.URLEncodedBase64(challenge)), wa.WithUserVerification(protocol.VerificationRequired))
+	if err != nil {
+		return nil, "", time.Time{}, err
+	}
+	state.Expires = time.Time{}
+	code, expires, err := s.saveCeremony(ctx, discoverablePurpose, "", "", sessionDigest, interactionToken, "mfa", state)
+	return opts, code, expires, err
 }
 
 func (s *Service) beginLogin(ctx context.Context, subject, username, interactionToken, sessionDigest, authenticationMethod string, forceUV bool) (*protocol.CredentialAssertion, string, time.Time, error) {
@@ -497,6 +523,13 @@ func passkeyRegistrationFinishStatements(ceremonyDigest, attempt, subject, name,
 func (s *Service) FinishLogin(ctx context.Context, sessionDigest, code string, r *http.Request) (LoginResult, error) {
 	ctx, span := tracing.NewTracer("goauthy/passkey").Start(ctx, "passkey.login.finish")
 	defer span.End()
+	purpose, err := s.ceremonyPurpose(ctx, sessionDigest, code)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	if purpose == discoverablePurpose {
+		return s.finishDiscoverableLogin(ctx, sessionDigest, code, r)
+	}
 	c, err := s.loadCeremony(ctx, loginPurpose, "", "", sessionDigest, code)
 	if err != nil {
 		return LoginResult{}, err
@@ -509,12 +542,66 @@ func (s *Service) FinishLogin(ctx context.Context, sessionDigest, code string, r
 	if err != nil {
 		return LoginResult{}, ErrInvalid
 	}
+	id := base64.RawURLEncoding.EncodeToString(cred.ID)
+	old := c.oldCount(id)
+	version := c.oldVersion(id)
+	if old < 0 || version < 0 || (old > 0 && int64(cred.Authenticator.SignCount) <= old) {
+		return LoginResult{}, ErrInvalid
+	}
+	return s.persistLoginCredential(ctx, sessionDigest, c.digest, c.purpose, c.subject, c.interaction, c.authenticationMethod, cred, old, version)
+}
+
+// finishDiscoverableLogin verifies a username-less assertion. The user handle
+// resolves the account after the authenticator has selected the credential, so
+// the login page never reveals whether an account exists.
+func (s *Service) finishDiscoverableLogin(ctx context.Context, sessionDigest, code string, r *http.Request) (LoginResult, error) {
+	c, err := s.loadDiscoverableCeremony(ctx, sessionDigest, code)
+	if err != nil {
+		return LoginResult{}, err
+	}
+	var subject string
+	handler := func(_, userHandle []byte) (wa.User, error) {
+		encoded := base64.RawURLEncoding.EncodeToString(userHandle)
+		q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT subject FROM identity_webauthn_users WHERE user_handle=?`, Args: []any{encoded}, Consistency: rhiza.ConsistencyLinearizable})
+		if err != nil {
+			return nil, err
+		}
+		if len(q.Rows) != 1 || len(q.Rows[0]) != 1 {
+			return nil, ErrNotFound
+		}
+		resolved, ok := q.Rows[0][0].(string)
+		if !ok || !validSubject(resolved) {
+			return nil, ErrInvalid
+		}
+		u, err := s.user(ctx, resolved, "", false, true)
+		if err != nil {
+			return nil, err
+		}
+		if len(u.credentials) == 0 {
+			return nil, ErrNotFound
+		}
+		subject = resolved
+		return u, nil
+	}
+	cred, err := s.wa.FinishDiscoverableLogin(handler, c.state, r)
+	if err != nil || subject == "" {
+		return LoginResult{}, ErrInvalid
+	}
+	id := base64.RawURLEncoding.EncodeToString(cred.ID)
+	old, version, err := s.credentialState(ctx, subject, id)
+	if err != nil || old < 0 || version < 0 || (old > 0 && int64(cred.Authenticator.SignCount) <= old) {
+		return LoginResult{}, ErrInvalid
+	}
+	return s.persistLoginCredential(ctx, sessionDigest, c.digest, discoverablePurpose, subject, c.interaction, "mfa", cred, old, version)
+}
+
+func (s *Service) persistLoginCredential(ctx context.Context, sessionDigest, ceremonyDigest, purpose, subject, interaction, method string, cred *wa.Credential, old, version int64) (LoginResult, error) {
 	raw, err := json.Marshal(cred)
 	if err != nil {
 		return LoginResult{}, ErrInvalid
 	}
 	id := base64.RawURLEncoding.EncodeToString(cred.ID)
-	raw, writerKeyID, err := s.encryptDB(raw, credentialEnvelopePurpose(c.subject))
+	raw, writerKeyID, err := s.encryptDB(raw, credentialEnvelopePurpose(subject))
 	if err != nil {
 		return LoginResult{}, ErrInvalid
 	}
@@ -523,28 +610,29 @@ func (s *Service) FinishLogin(ctx context.Context, sessionDigest, code string, r
 	if err != nil {
 		return LoginResult{}, ErrInvalid
 	}
-	old := c.oldCount(id)
-	version := c.oldVersion(id)
-	if old < 0 || version < 0 || (old > 0 && int64(cred.Authenticator.SignCount) <= old) {
-		return LoginResult{}, ErrInvalid
-	}
-	res, err := s.executeEnvelope(ctx, writerKeyID, rhiza.ExecuteRequest{RequestID: rid("passkey-login", c.digest, attempt), Statements: loginFinishStatements(c.digest, c.purpose, c.subject, sessionDigest, attempt, id, base64.RawURLEncoding.EncodeToString(raw), int64(cred.Authenticator.SignCount), old, version, now)})
+	res, err := s.executeEnvelope(ctx, writerKeyID, rhiza.ExecuteRequest{RequestID: rid("passkey-login", ceremonyDigest, attempt), Statements: loginFinishStatements(ceremonyDigest, purpose, subject, sessionDigest, attempt, id, base64.RawURLEncoding.EncodeToString(raw), int64(cred.Authenticator.SignCount), old, version, now)})
 	if err != nil || res.RowsAffected < 2 {
 		return LoginResult{}, ErrConflict
 	}
-	if !s.ceremonyConsumed(ctx, c.digest, attempt) {
+	if !s.ceremonyConsumed(ctx, ceremonyDigest, attempt) {
 		return LoginResult{}, ErrConflict
 	}
-	if !s.credentialAtVersion(ctx, c.subject, id, version+1) {
+	if !s.credentialAtVersion(ctx, subject, id, version+1) {
 		return LoginResult{}, ErrConflict
 	}
-	return LoginResult{Subject: c.subject, InteractionToken: c.interaction, AuthenticationMethod: c.authenticationMethod}, nil
+	return LoginResult{Subject: subject, InteractionToken: interaction, AuthenticationMethod: method}, nil
 }
 
 func loginFinishStatements(ceremonyDigest, purpose, subject, sessionDigest, attempt, credentialID, credentialJSON string, signCount, old, version int64, now time.Time) []rhiza.SQLStatement {
 	one := int64(1)
+	consumeSQL := `UPDATE identity_webauthn_ceremonies SET consumed_attempt=?,consumed_at_unix_ms=? WHERE code_digest=? AND purpose=? AND subject=? AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>? AND EXISTS (SELECT 1 FROM identity_webauthn_credentials WHERE credential_id=? AND subject=? AND sign_count=? AND credential_version=?)`
+	consumeArgs := []any{attempt, now.UnixMilli(), ceremonyDigest, purpose, subject, sessionDigest, now.UnixMilli(), credentialID, subject, old, version}
+	if purpose == discoverablePurpose {
+		consumeSQL = `UPDATE identity_webauthn_ceremonies SET consumed_attempt=?,consumed_at_unix_ms=? WHERE code_digest=? AND purpose=? AND subject='' AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>? AND EXISTS (SELECT 1 FROM identity_webauthn_credentials WHERE credential_id=? AND subject=? AND sign_count=? AND credential_version=?)`
+		consumeArgs = []any{attempt, now.UnixMilli(), ceremonyDigest, purpose, sessionDigest, now.UnixMilli(), credentialID, subject, old, version}
+	}
 	return []rhiza.SQLStatement{
-		{SQL: `UPDATE identity_webauthn_ceremonies SET consumed_attempt=?,consumed_at_unix_ms=? WHERE code_digest=? AND purpose=? AND subject=? AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>? AND EXISTS (SELECT 1 FROM identity_webauthn_credentials WHERE credential_id=? AND subject=? AND sign_count=? AND credential_version=?)`, Args: []any{attempt, now.UnixMilli(), ceremonyDigest, purpose, subject, sessionDigest, now.UnixMilli(), credentialID, subject, old, version}, ExpectedRowsAffected: &one},
+		{SQL: consumeSQL, Args: consumeArgs, ExpectedRowsAffected: &one},
 		{SQL: `UPDATE identity_webauthn_credentials SET credential_json=?,sign_count=?,credential_version=credential_version+1,last_used_at_unix_ms=? WHERE credential_id=? AND subject=? AND sign_count=? AND credential_version=? AND EXISTS (SELECT 1 FROM identity_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=?)`, Args: []any{credentialJSON, signCount, now.UnixMilli(), credentialID, subject, old, version, ceremonyDigest, attempt}, ExpectedRowsAffected: &one},
 	}
 }
@@ -1183,6 +1271,84 @@ func (s *Service) loadCeremony(ctx context.Context, purpose, subject, name, sess
 		return ceremony{}, err
 	}
 	return ceremony{digest: digest, purpose: actualPurpose, subject: sub, interaction: sealed.Interaction, authenticationMethod: sealed.AuthenticationMethod, state: sealed.Session, credentials: u.credentials, credentialVersion: u.credentialVersion}, nil
+}
+
+func (s *Service) ceremonyPurpose(ctx context.Context, sessionDigest, code string) (string, error) {
+	if !validDigest(sessionDigest) || !validCode(code) {
+		return "", ErrInvalid
+	}
+	digest := challengeDigest(code)
+	now := s.now().UTC().Truncate(time.Millisecond)
+	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT purpose FROM identity_webauthn_ceremonies WHERE code_digest=? AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>?`, Args: []any{digest, sessionDigest, now.UnixMilli()}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return "", err
+	}
+	if len(q.Rows) != 1 || len(q.Rows[0]) != 1 {
+		return "", ErrNotFound
+	}
+	purpose, ok := q.Rows[0][0].(string)
+	if !ok || (purpose != loginPurpose && purpose != discoverablePurpose) {
+		return "", ErrInvalid
+	}
+	return purpose, nil
+}
+
+// loadDiscoverableCeremony reads a username-less ceremony without resolving a
+// user. The subject is only known after the authenticator returns its handle.
+func (s *Service) loadDiscoverableCeremony(ctx context.Context, sessionDigest, code string) (ceremony, error) {
+	if !validDigest(sessionDigest) || !validCode(code) {
+		return ceremony{}, ErrInvalid
+	}
+	digest := challengeDigest(code)
+	now := s.now().UTC().Truncate(time.Millisecond)
+	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT purpose,subject,interaction_digest,session_json,expires_at_unix_ms,consumed_attempt FROM identity_webauthn_ceremonies WHERE code_digest=? AND session_digest=?`, Args: []any{digest, sessionDigest}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return ceremony{}, err
+	}
+	if len(q.Rows) != 1 || len(q.Rows[0]) != 6 {
+		return ceremony{}, ErrNotFound
+	}
+	r := q.Rows[0]
+	purpose, pok := r[0].(string)
+	subject, sok := r[1].(string)
+	enc, eok := r[3].(string)
+	exp, xok := r[4].(int64)
+	if !pok || purpose != discoverablePurpose || !sok || subject != "" || !eok || !xok || exp <= now.UnixMilli() || r[5] != nil {
+		return ceremony{}, ErrInvalid
+	}
+	ciphertext, err := base64.RawURLEncoding.DecodeString(enc)
+	if err != nil {
+		return ceremony{}, ErrInvalid
+	}
+	raw, err := s.decryptDB(ciphertext, ceremonyEnvelopePurpose(purpose, subject, digest), ceremonyAAD(purpose, subject, digest))
+	if err != nil {
+		return ceremony{}, ErrInvalid
+	}
+	var sealed sealedState
+	if decodeSealedStateJSON(raw, &sealed) != nil {
+		return ceremony{}, ErrInvalid
+	}
+	stored, ok := r[2].(string)
+	if !ok || challengeDigest(sealed.Interaction) != stored || sealed.AuthenticationMethod != "mfa" {
+		return ceremony{}, ErrInvalid
+	}
+	return ceremony{digest: digest, purpose: purpose, interaction: sealed.Interaction, authenticationMethod: sealed.AuthenticationMethod, state: sealed.Session}, nil
+}
+
+func (s *Service) credentialState(ctx context.Context, subject, credentialID string) (int64, int64, error) {
+	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT sign_count,credential_version FROM identity_webauthn_credentials WHERE credential_id=? AND subject=?`, Args: []any{credentialID, subject}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return -1, -1, err
+	}
+	if len(q.Rows) != 1 || len(q.Rows[0]) != 2 {
+		return -1, -1, ErrNotFound
+	}
+	old, ok := q.Rows[0][0].(int64)
+	version, vok := q.Rows[0][1].(int64)
+	if !ok || !vok {
+		return -1, -1, ErrInvalid
+	}
+	return old, version, nil
 }
 func (s *Service) passkeyOnly(ctx context.Context, subject string) (bool, error) {
 	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT mode FROM identity_authentication_modes WHERE subject=?`, Args: []any{subject}, Consistency: rhiza.ConsistencyLinearizable})

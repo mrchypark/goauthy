@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strconv"
 	"strings"
 	"sync"
@@ -86,6 +88,9 @@ func TestBeginRegistrationStoresOnlyEncryptedState(t *testing.T) {
 	}
 	if opts == nil || len(opts.Response.Challenge) != 32 || !validCode(code) || !expiry.Equal(now.Add(time.Minute)) {
 		t.Fatalf("unexpected ceremony result: opts=%v code=%q expiry=%v", opts != nil, code, expiry)
+	}
+	if got := opts.Response.AuthenticatorSelection.ResidentKey; got != protocol.ResidentKeyRequirementPreferred {
+		t.Fatalf("default registration resident key=%q, want preferred", got)
 	}
 	q, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: `SELECT session_json FROM identity_webauthn_ceremonies WHERE code_digest=?`, Args: []any{challengeDigest(code)}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(q.Rows) != 1 {
@@ -623,6 +628,9 @@ func TestPasskeyOnlyOptionsUseRegistrationUVSnapshot(t *testing.T) {
 	if got := registration.Response.AuthenticatorSelection.UserVerification; got != protocol.VerificationRequired {
 		t.Fatalf("registration UV=%q, want required", got)
 	}
+	if got := registration.Response.AuthenticatorSelection.ResidentKey; got != protocol.ResidentKeyRequirementRequired {
+		t.Fatalf("passkey-only registration resident key=%q, want required", got)
+	}
 	login, _, _, err := s.BeginLogin(context.Background(), "subject", "alice", "interaction", session)
 	if err != nil {
 		t.Fatal(err)
@@ -636,6 +644,35 @@ func TestPasskeyOnlyOptionsUseRegistrationUVSnapshot(t *testing.T) {
 	mfa, _, _, err := s.BeginModificationProof(context.Background(), "subject", "alice", digestForTest('q'))
 	if err != nil || mfa.Response.UserVerification != protocol.VerificationRequired || len(mfa.Response.AllowedCredentials) != 1 {
 		t.Fatalf("passkey-only MFA options=%+v err=%v", mfa, err)
+	}
+}
+
+func TestBeginDiscoverableLoginStoresSubjectlessCeremony(t *testing.T) {
+	s, db, _ := newTestService(t)
+	session := digestForTest('u')
+	opts, code, _, err := s.BeginDiscoverableLogin(context.Background(), "discoverable-interaction", session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts == nil || len(opts.Response.Challenge) != 32 || len(opts.Response.AllowedCredentials) != 0 {
+		t.Fatalf("discoverable options=%+v", opts)
+	}
+	if got := opts.Response.UserVerification; got != protocol.VerificationRequired {
+		t.Fatalf("discoverable UV=%q, want required", got)
+	}
+	q, err := db.Query(context.Background(), rhiza.QueryRequest{SQL: `SELECT purpose,subject FROM identity_webauthn_ceremonies WHERE code_digest=?`, Args: []any{challengeDigest(code)}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(q.Rows) != 1 || q.Rows[0][0] != discoverablePurpose || q.Rows[0][1] != "" {
+		t.Fatalf("ceremony row=%v err=%v", q.Rows, err)
+	}
+	ceremony, err := s.loadDiscoverableCeremony(context.Background(), session, code)
+	if err != nil || ceremony.interaction != "discoverable-interaction" || ceremony.authenticationMethod != "mfa" {
+		t.Fatalf("loaded ceremony=%+v err=%v", ceremony, err)
+	}
+	if purpose, err := s.ceremonyPurpose(context.Background(), session, code); err != nil || purpose != discoverablePurpose {
+		t.Fatalf("ceremony purpose=%q err=%v", purpose, err)
+	}
+	if _, err := s.FinishLogin(context.Background(), session, code, httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{}`))); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("empty discoverable assertion error=%v, want ErrInvalid", err)
 	}
 }
 

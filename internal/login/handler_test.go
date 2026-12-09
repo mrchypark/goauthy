@@ -1340,14 +1340,15 @@ func TestWebAuthnStartRejectsInvalidBrowserAndPasswordlessCookies(t *testing.T) 
 	for _, tc := range []struct {
 		name   string
 		cookie *http.Cookie
+		status int
 	}{
-		{name: "missing"},
-		{name: "tampered", cookie: &http.Cookie{Name: h.passkeyCookieName(), Value: valid + "x"}},
+		{name: "missing starts discoverable login", status: http.StatusOK},
+		{name: "tampered", cookie: &http.Cookie{Name: h.passkeyCookieName(), Value: valid + "x"}, status: http.StatusUnauthorized},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			response := httptest.NewRecorder()
 			h.WebAuthnStart(response, request(tc.cookie))
-			if response.Code != http.StatusUnauthorized || response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("X-Content-Type-Options") != "nosniff" {
+			if response.Code != tc.status || response.Header().Get("Cache-Control") != "no-store" || response.Header().Get("X-Content-Type-Options") != "nosniff" {
 				t.Fatalf("status=%d headers=%v body=%q", response.Code, response.Header(), response.Body.String())
 			}
 		})

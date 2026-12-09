@@ -55,7 +55,7 @@ func mustHash(t *testing.T) string {
 	return h
 }
 
-func TestWebAuthnStartPasskeyOnlyAbsentCookieNoUsernameDenies(t *testing.T) {
+func TestWebAuthnStartAbsentCookieNoUsernameStartsDiscoverableLogin(t *testing.T) {
 	t.Parallel()
 	h := testHandler(t)
 	page := httptest.NewRecorder()
@@ -75,8 +75,26 @@ func TestWebAuthnStartPasskeyOnlyAbsentCookieNoUsernameDenies(t *testing.T) {
 
 	response := httptest.NewRecorder()
 	h.WebAuthnStart(response, r)
-	if response.Code != http.StatusUnauthorized {
+	if response.Code != http.StatusOK {
 		t.Fatalf("status=%d body=%q", response.Code, response.Body.String())
+	}
+	var started passkeyStartResponse
+	if err := json.Unmarshal(response.Body.Bytes(), &started); err != nil || started.Code == "" || started.RCR == nil {
+		t.Fatalf("discoverable start=%q err=%v", response.Body.String(), err)
+	}
+	options, ok := started.RCR.(map[string]any)
+	if !ok {
+		t.Fatalf("options type=%T", started.RCR)
+	}
+	publicKey, ok := options["publicKey"].(map[string]any)
+	if !ok {
+		t.Fatalf("publicKey=%v", options["publicKey"])
+	}
+	if allowed, present := publicKey["allowCredentials"]; present && allowed != nil {
+		t.Fatalf("discoverable allowCredentials=%v", allowed)
+	}
+	if publicKey["userVerification"] != "required" {
+		t.Fatalf("discoverable userVerification=%v", publicKey["userVerification"])
 	}
 }
 

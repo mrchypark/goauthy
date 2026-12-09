@@ -41,7 +41,7 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | Credential-stuffing and user-enumeration defenses | Preview | Login policy, IP blacklist, and timing behavior exist; parity needs a focused matrix. | 2 |
 | Token refresh and authorization-code error handling | Qualified | Recent error-code and replay fixes are covered. | - |
 | DPoP | Qualified | Authorization-code, refresh, UserInfo, client-credentials, Device, and exchange subsets. | - |
-| WebAuthn attestation and resident-key policy | Partial (decided) | Registration/login exist. Attestation stays `PreferNoAttestation` and discoverable credentials stay discouraged; the rationale and revisit conditions are recorded below. | 2 |
+| WebAuthn attestation and resident-key policy | Partial | Resident keys are preferred on registration and required for passkey-only accounts. Username-less discoverable login is implemented. FIDO MDS attestation remains open. | 2 |
 | Consent grants | Preview (opt-in) | Schema v118 stores per-subject/client grants. `GOAUTHY_CONSENT_CLIENT_IDS` enables enforcement; the login screen appears for configured clients and `prompt=consent`, refresh rejects revoked or narrower grants, and the account page lists and revokes approvals. Device and FedCM stay exempt because each already has an explicit approval boundary. | 2 |
 | Per-client MFA policy | Preview (matrix documented) | Bootstrap force-MFA, managed-client `force_mfa`, DCR rejection, and device/password grant checks exist. The client-scoped versus global split is recorded below. | 2 |
 | Password lifecycle counters and policy | Partial (global by design) | Argon2id, PoW, reset, history, valid-days, and timing controls are deployment-global. A per-client password policy is not defined because the credential is shared across clients. | 2 |
@@ -99,8 +99,9 @@ metrics. This benchmark was checked against the source on 2026-12-09.
    and account-side listing/revocation are implemented behind
    `GOAUTHY_CONSENT_CLIENT_IDS`. Device (user-code approval) and FedCM
    (browser permission prompt) are explicit exemptions.
-2. Complete WebAuthn attestation and resident-key policy parity, including a
-   migration path for existing passkeys.
+2. WebAuthn: resident-key registration and username-less discoverable login
+   are implemented. Existing non-discoverable passkeys keep working with the
+   username-first flow. FIDO MDS attestation remains open.
 3. Delegated group administrator: the three-pod Kind gate is wired in
    `scripts/e2e-admin-ha-kind.sh`. Live evidence remains open.
 4. Define per-client MFA and password lifecycle policy matrices.
@@ -117,14 +118,9 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 
 ### Phase 2 decisions
 
-- WebAuthn attestation: keep `PreferNoAttestation`. Verifying attestation needs
-  a relying-party trust policy (FIDO Metadata Service or pinned roots) plus a
-  credential migration plan. Enabling the request without that policy would
-  either break existing passkeys or imply assurance the server cannot verify.
-- Discoverable credentials: keep `ResidentKeyDiscouraged`. Username-first login
-  is the current account model, and fresh-browser passkey-only login is already
-  open. Revisit only with a deliberate username-less login design and a
-  migration path for existing registrations.
+- WebAuthn attestation: `PreferNoAttestation` remains until FIDO MDS ingestion
+  and trust-chain verification are implemented. The resident-key and
+  discoverable-login work does not depend on attestation.
 - Policy matrix: client-scoped controls are MFA (`force_mfa` on managed
   clients, `GOAUTHY_BOOTSTRAP_FORCE_MFA`, with DCR and device/password grants
   rejecting forced clients), group prefix, scopes, and resource audiences.

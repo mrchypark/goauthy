@@ -48,7 +48,7 @@ exact-three HA의 해당 운영·복구 경로를 다시 확인해야 한다. �
 | Password login + Argon2id | Qualified | Constant-shape failure handling, configurable rules and production login path. |
 | Password recovery | Qualified | Opt-in PoW + SMTP reset flow with standalone/Kind evidence. |
 | Open registration | Preview | Opt-in password-first lifecycle is wired; broader registration methods remain open. |
-| Passkeys / WebAuthn | Preview | Registration/login/MFA and conversion slices exist; approval-entry browser method coverage and the supported recovery/administration workflows need explicit qualification. |
+| Passkeys / WebAuthn | Preview | Registration/login/MFA, resident-key registration, username-less discoverable login, and conversion slices exist; FIDO MDS attestation and the supported recovery/administration workflows need explicit qualification. |
 | Roles, groups, scopes, custom attributes | Preview | Current claims and administration subsets are wired. A three-pod Kind gate for delegated group administrators is wired; full management and live Kind evidence remain open. |
 | Admin API keys | Preview | Scoped API keys and cross-Pod usage exist; the supported management/UI workflows need explicit qualification. |
 | Admin UI | Preview | Core user/client/collection management slices exist; it is not yet a complete management console. |
