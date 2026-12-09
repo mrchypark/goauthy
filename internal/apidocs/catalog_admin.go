@@ -484,6 +484,9 @@ func addAdminOperations(doc *openapi3.T, features Features) error {
 	if err := addAccountDeviceOperations(doc); err != nil {
 		return err
 	}
+	if err := addAccountConsentOperations(doc); err != nil {
+		return err
+	}
 	if err := addConnectionResourceOperations(doc); err != nil {
 		return err
 	}

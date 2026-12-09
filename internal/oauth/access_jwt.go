@@ -23,13 +23,14 @@ import (
 // stateful lookup by that jti-derived HMAC signature.
 type signedAccessTokenStrategy struct {
 	oauth2.CoreStrategy
-	issuer       string
-	loadKey      func(context.Context) (oidc.SigningKey, error)
-	loadKeys     func(context.Context) ([]jose.JSONWebKey, error)
-	verifyToken  func(string, jose.JSONWebKeySet, string, time.Time) (oidc.AccessTokenClaims, error)
-	now          func() time.Time
-	mu           sync.RWMutex
-	issuedPublic map[string]jose.JSONWebKey
+	issuer          string
+	loadKey         func(context.Context) (oidc.SigningKey, error)
+	loadKeys        func(context.Context) ([]jose.JSONWebKey, error)
+	verifyToken     func(string, jose.JSONWebKeySet, string, time.Time) (oidc.AccessTokenClaims, error)
+	now             func() time.Time
+	accessTokenType string
+	mu              sync.RWMutex
+	issuedPublic    map[string]jose.JSONWebKey
 }
 
 type accessTokenVerificationContextKey struct{}
@@ -55,8 +56,11 @@ var _ oauth2.CoreStrategy = (*signedAccessTokenStrategy)(nil)
 
 const accessDefaultAudiencesExtra = "goauthy_default_audiences"
 
-func newSignedAccessTokenStrategy(core oauth2.CoreStrategy, issuer string, loadKey func(context.Context) (oidc.SigningKey, error), loadKeys func(context.Context) ([]jose.JSONWebKey, error), now func() time.Time) *signedAccessTokenStrategy {
-	return &signedAccessTokenStrategy{CoreStrategy: core, issuer: issuer, loadKey: loadKey, loadKeys: loadKeys, verifyToken: oidc.VerifyAccessToken, now: now, issuedPublic: make(map[string]jose.JSONWebKey)}
+func newSignedAccessTokenStrategy(core oauth2.CoreStrategy, issuer string, loadKey func(context.Context) (oidc.SigningKey, error), loadKeys func(context.Context) ([]jose.JSONWebKey, error), now func() time.Time, accessTokenType string) *signedAccessTokenStrategy {
+	if accessTokenType == "" {
+		accessTokenType = "JWT"
+	}
+	return &signedAccessTokenStrategy{CoreStrategy: core, issuer: issuer, loadKey: loadKey, loadKeys: loadKeys, verifyToken: oidc.VerifyAccessToken, now: now, accessTokenType: accessTokenType, issuedPublic: make(map[string]jose.JSONWebKey)}
 }
 
 func (s *signedAccessTokenStrategy) GenerateAccessToken(ctx context.Context, request fosite.Requester) (string, string, error) {
@@ -85,7 +89,7 @@ func (s *signedAccessTokenStrategy) GenerateAccessToken(ctx context.Context, req
 	if err != nil {
 		return "", "", err
 	}
-	token, err := oidc.SignAccessToken(key, claims)
+	token, err := oidc.SignAccessTokenWithType(key, claims, s.accessTokenType)
 	if err != nil {
 		return "", "", err
 	}

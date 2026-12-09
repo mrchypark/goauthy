@@ -181,6 +181,10 @@ func run() (err error) {
 
 	managedHA := appConfig.ManagedHA
 	rhizaConfig := appConfig.Rhiza
+	slog.Info("storage durability configured", "local", rhizaConfig.Local, "provider", rhizaConfig.ObjStoreProvider, "durability", rhizaConfig.ObjStoreDurability, "sync_interval", rhizaConfig.ObjStoreSyncInterval)
+	if rhizaConfig.Local && rhizaConfig.ObjStoreDurability == rhiza.ObjectStoreDurabilityAsync {
+		slog.Warn("async storage acknowledges before remote backup; local data loss can lose acknowledged authentication changes", "required_termination_grace", asyncTerminationGracePeriod)
+	}
 	if err := configureGCSMutationGate(os.Getenv, rhizaConfig); err != nil {
 		return err
 	}
@@ -704,11 +708,15 @@ func run() (err error) {
 	if recoveryService != nil {
 		expiredRecovery = recoveryService.IssueForSubject
 	}
+	rfc9068ATJWT, err := rfc9068ATJWTFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	oauthServer, err := oauth.NewServerWithOIDC(ctx, db, hmacSecret,
 		clientID, clientSecret,
 		env("GOAUTHY_BOOTSTRAP_REDIRECT_URI", "http://localhost:5555/callback"),
 		allowedResources,
-		oauth.OIDCConfig{Issuer: issuer, PasswordUsers: identityStore, PasswordPolicy: loginPolicyStore, PasswordExpired: expiredRecovery, ManagedClients: managedClients, DefaultAudiences: defaultAudiences, CIMDDangerAllowUnvalidatedResource: cimdDangerAllowUnvalidatedResource, LoadSigningKey: func(ctx context.Context) (oidc.SigningKey, error) {
+		oauth.OIDCConfig{Issuer: issuer, RFC9068ATJWT: rfc9068ATJWT, PasswordUsers: identityStore, PasswordPolicy: loginPolicyStore, PasswordExpired: expiredRecovery, ManagedClients: managedClients, DefaultAudiences: defaultAudiences, CIMDDangerAllowUnvalidatedResource: cimdDangerAllowUnvalidatedResource, LoadSigningKey: func(ctx context.Context) (oidc.SigningKey, error) {
 			return oidc.LoadActiveSigningKey(ctx, db, keyring, issuer)
 		}, LoadVerificationKeys: func(ctx context.Context) ([]jose.JSONWebKey, error) {
 			return oidc.LoadJWKSKeys(ctx, db, time.Now().UTC())
@@ -758,6 +766,13 @@ func run() (err error) {
 	)
 	if err != nil {
 		return err
+	}
+	consentClients, err := consentClientsFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if err := oauthServer.SetConsentClients(consentClients); err != nil {
+		return fmt.Errorf("configure consent clients: %w", err)
 	}
 	tokenEvents, tokenEventLevel, err := tokenIssuedConfigFromEnv(os.Getenv)
 	if err != nil {
@@ -903,6 +918,7 @@ func run() (err error) {
 		return fmt.Errorf("configure managed clients: %w", err)
 	}
 	rbacHandler.SetPasskeyService(passkeyService)
+	rbacHandler.SetConsentGrants(oauthServer)
 	if err := rbacHandler.BindAuthCollections(authcollection.NewStore(db)); err != nil {
 		return fmt.Errorf("configure authentication collections: %w", err)
 	}
@@ -1175,7 +1191,7 @@ func run() (err error) {
 		return err
 	}
 	loginHandler.SetUpstreamProviderCatalog(func(ctx context.Context) ([]login.UpstreamProvider, error) {
-		return loginProviderCatalog(ctx, providerRegistryStore, upstreamRuntime, issuer)
+		return loginProviderCatalog(ctx, providerRegistryStore, providerLogoStore, upstreamRuntime, issuer)
 	})
 	// Build static provider ID set for the dynamic dispatcher.
 	var staticIDs []string
@@ -1332,6 +1348,8 @@ func run() (err error) {
 	}
 	handler.HandleFunc("GET /auth/profile", loginHandler.Profile)
 	handler.HandleFunc("POST /auth/profile", loginHandler.Profile)
+	handler.HandleFunc("GET /auth/consent", loginHandler.Consent)
+	handler.HandleFunc("POST /auth/consent", loginHandler.Consent)
 	if fedcmRuntime != nil {
 		handler.Handle(fedcm.ManifestPath, fedcmRuntime.handler)
 		handler.Handle(fedcm.ConfigPath, fedcmRuntime.handler)
@@ -1459,6 +1477,8 @@ func run() (err error) {
 	handler.HandleFunc("DELETE /auth/v1/connections/{collection_id}/{connection_id}", rbacHandler.UserResourceConnection)
 	handler.HandleFunc("GET /auth/v1/account/devices", rbacHandler.AccountDevices)
 	handler.HandleFunc("DELETE /auth/v1/account/devices/{id}", rbacHandler.AccountDevices)
+	handler.HandleFunc("GET /auth/v1/account/consent", rbacHandler.AccountConsentGrants)
+	handler.HandleFunc("DELETE /auth/v1/account/consent/{id}", rbacHandler.AccountConsentGrants)
 	handler.HandleFunc("GET /auth/v1/account/connections/{collection_id}", rbacHandler.AccountConnections)
 	handler.HandleFunc("POST /auth/v1/account/connections/{collection_id}", rbacHandler.AccountConnections)
 	handler.HandleFunc("GET /auth/v1/account/connections/{collection_id}/{connection_id}", rbacHandler.AccountConnection)
@@ -1569,6 +1589,11 @@ func run() (err error) {
 	appHandler = tracing.Middleware(appHandler)
 	appHandler = admissionBypass(appHandler, handler)
 	appHandler = secureTransportHeaders(appHandler)
+	// Latency diagnostics remain available without an exposed metrics listener.
+	oauthServer.SetMetrics(registry)
+	loginHandler.SetMetrics(registry)
+	identityStore.SetMetrics(registry)
+	appHandler = registry.Instrument(appHandler)
 	var metricsErrCh chan error
 	metricsAddr, metricsAddrErr := metricsListenAddrFromEnv(os.Getenv)
 	if metricsAddrErr != nil {
@@ -1579,11 +1604,6 @@ func run() (err error) {
 		if tokErr != nil {
 			return tokErr
 		}
-		oauthServer.SetMetrics(registry)
-		loginHandler.SetMetrics(registry)
-		identityStore.SetMetrics(registry)
-		appHandler = registry.Instrument(appHandler)
-
 		metricsMux := newMetricsMux(registry, metricsToken, backend.metrics, newArchiveStatsHandler())
 		metricsServer = &http.Server{
 			Addr:              metricsAddr,
@@ -2832,6 +2852,34 @@ func envValue(getenv func(string) string, name, fallback string) string {
 		return value
 	}
 	return fallback
+}
+
+func rfc9068ATJWTFromEnv(getenv func(string) string) (bool, error) {
+	value, err := strconv.ParseBool(envValue(getenv, "GOAUTHY_RFC9068_AT_JWT", "false"))
+	if err != nil {
+		return false, errors.New("GOAUTHY_RFC9068_AT_JWT must be a boolean")
+	}
+	return value, nil
+}
+
+// consentClientsFromEnv returns the clients that require a stored consent
+// grant. An empty value disables enforcement. Client IDs are validated by
+// oauth.Server.SetConsentClients.
+func consentClientsFromEnv(getenv func(string) string) ([]string, error) {
+	raw := strings.TrimSpace(getenv("GOAUTHY_CONSENT_CLIENT_IDS"))
+	if raw == "" {
+		return nil, nil
+	}
+	parts := strings.Split(raw, ",")
+	clients := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return nil, errors.New("GOAUTHY_CONSENT_CLIENT_IDS contains an empty client id")
+		}
+		clients = append(clients, part)
+	}
+	return clients, nil
 }
 
 // peerIPMiddleware resolves the canonical peer IP once at the HTTP boundary

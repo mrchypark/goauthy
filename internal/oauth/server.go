@@ -183,6 +183,7 @@ type Server struct {
 	// through main/env/config response surfaces.
 	userValuesPolicy   identity.UserValuesPolicy
 	needsProfileUpdate func(context.Context, identity.UserValuesPolicy, string, string) (bool, error)
+	consentClients     map[string]struct{}
 }
 
 // SetMetrics attaches a metrics registry for token counters.
@@ -218,7 +219,11 @@ type OIDCConfig struct {
 	PasswordExpired func(context.Context, string) error
 	PasswordPolicy  *loginpolicy.Store
 	Issuer          string
-	LoadSigningKey  func(context.Context) (oidc.SigningKey, error)
+	// RFC9068ATJWT switches access-token JWT headers from the legacy "JWT" to
+	// "at+jwt". It is opt-in because strict resource servers may reject the new
+	// type.
+	RFC9068ATJWT   bool
+	LoadSigningKey func(context.Context) (oidc.SigningKey, error)
 	// DefaultAudiences selects one validated default resource audience per
 	// client when authorization, device and client-credentials requests omit resource.
 	// Refresh audiences remain bound to their source grant. Token exchange adds
@@ -483,7 +488,11 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 	hmacAccessTokens := compose.NewOAuth2HMACStrategy(config)
 	var accessTokens oauth2.CoreStrategy = hmacAccessTokens
 	if oidcConfig != nil {
-		accessTokens = newSignedAccessTokenStrategy(accessTokens, oidcConfig.Issuer, oidcConfig.LoadSigningKey, oidcConfig.LoadVerificationKeys, time.Now)
+		accessTokenType := "JWT"
+		if oidcConfig.RFC9068ATJWT {
+			accessTokenType = "at+jwt"
+		}
+		accessTokens = newSignedAccessTokenStrategy(accessTokens, oidcConfig.Issuer, oidcConfig.LoadSigningKey, oidcConfig.LoadVerificationKeys, time.Now, accessTokenType)
 	}
 	deviceHandler := newDeviceGrantHandler(store, device.NewStore(db), accessTokens, config, func(ctx context.Context, scope string) (bool, error) {
 		return customUserScope(ctx, oidcConfig, clientID, scope)
@@ -832,6 +841,24 @@ func (s *Server) TokenHandler() http.Handler {
 				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
 				return
 			}
+			// A refresh continues an earlier approval. When the client requires a
+			// stored consent grant, revoking it stops future refreshes even while
+			// the refresh token row is still active.
+			if request.GetGrantTypes().ExactOne("refresh_token") && s.ConsentRequired(request.GetClient().GetID()) {
+				covered, consentErr := s.store.consentCovers(r.Context(), session.Subject, request.GetClient().GetID(), []string(request.GetGrantedScopes()))
+				if consentErr != nil {
+					if isUnavailableErr(consentErr) {
+						s.writeTokenError(r.Context(), sw, request, consentErr)
+					} else {
+						s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+					}
+					return
+				}
+				if !covered {
+					s.writeTokenError(r.Context(), sw, request, fosite.ErrInvalidGrant.WithHint("Consent has been revoked or does not cover the granted scopes."))
+					return
+				}
+			}
 			r = r.WithContext(context.WithValue(r.Context(), principalSnapshotContextKey{}, principalSnapshot{signature: signature, subject: session.Subject, revision: principal.Revision, claims: principal, custom: custom, policy: policy, policySet: policySet, policyClientID: request.GetClient().GetID()}))
 		}
 		if request.GetGrantTypes().ExactOne("password") || request.GetGrantTypes().ExactOne(DeviceGrantType) || (request.GetGrantTypes().ExactOne(TokenExchangeGrantType) && !machine) {
@@ -1104,6 +1131,7 @@ func (s *Server) ValidateAuthorizationRequest(r *http.Request) (AuthorizationReq
 // local 400 response. It does not issue authorization state and parses the
 // request exactly once.
 func (s *Server) ValidateAuthorizationRequestForLogin(w http.ResponseWriter, r *http.Request) (AuthorizationRequest, bool) {
+	w = s.AuthorizationResponseWriter(w)
 	authorizeRequest, err := s.validatedAuthorizationRequest(r)
 	if err != nil {
 		if isInvalidTargetError(err) {
@@ -1379,6 +1407,7 @@ func (s *Server) CompleteAuthorizationWithSession(w http.ResponseWriter, r *http
 }
 
 func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, subject string, approvedScopes []string, authTime time.Time, sessionID, authMethod string, sessionBound bool) {
+	w = s.AuthorizationResponseWriter(w)
 	authorizeRequest, err := s.parseAuthorizationRequest(r)
 	if err != nil {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, err)

@@ -13,6 +13,9 @@ const (
 	workerShutdownTimeout  = 20 * time.Second
 	backupShutdownTimeout  = 3 * time.Second
 	rhizaShutdownTimeout   = 5 * time.Second
+	// Local async Close may sync for 10s and drain object-store mutations for 30s.
+	rhizaAsyncShutdownTimeout   = 45 * time.Second
+	asyncTerminationGracePeriod = 120 * time.Second
 )
 
 func cancelAndWait(cancel func(), workers *sync.WaitGroup, timeout time.Duration) bool {

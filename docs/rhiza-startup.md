@@ -1,10 +1,12 @@
 # Rhiza startup close guard
 
-The current integration candidate pins Rhiza `v0.28.1-0.20261205133928-67f1935bcff5`,
-resolving to upstream commit
-[`67f1935bcff50827ba72f48755c396e906e378fc`](https://github.com/mrchypark/rhiza/commit/67f1935bcff50827ba72f48755c396e906e378fc).
-This includes the [Health lock-budget fix](https://github.com/mrchypark/rhiza/pull/422)
-on top of v0.28.0; it is not a v0.28.1 stable tag.
+The current integration candidate pins Rhiza `v0.30.3`, resolving to upstream
+commit
+[`e0626a3b9d15c63eabc4edc559fa00c94004e3df`](https://github.com/mrchypark/rhiza/commit/e0626a3b9d15c63eabc4edc559fa00c94004e3df).
+This stable release includes the LocalArchive 1-PUT tail commit and barrier
+batching ([#432](https://github.com/mrchypark/rhiza/pull/432)) and the cluster
+before-ack optimistic CAS path ([#433](https://github.com/mrchypark/rhiza/pull/433))
+plus the local-gc-control reduction ([#436](https://github.com/mrchypark/rhiza/pull/436)).
 The bounded integration scope is single-node `standalone-local` object-store
 recovery without an operator; it does not qualify managed HA. See the
 [verification scope and reproduction commands](no-pvc-dr.md#current-rhiza-integration).

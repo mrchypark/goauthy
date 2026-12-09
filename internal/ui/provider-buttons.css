@@ -1,49 +1,38 @@
-/* Hallmark · component: provider sign-in · genre: modern-minimal · theme: existing GoAuthy · v2.0.0 */
-/* Replaces ambiguous name-only buttons and repeated margins with explicit actions and one spacing rhythm. */
-:root {
-  --provider-row-height: 44px;
-  --provider-row-gap: 8px;
-  --provider-icon-paper: #faf9f5;
-}
+/* PATCH-sized provider buttons share one type and spacing scale. */
+@font-face { font-family: 'GoAuthy Google Sans'; src: url('providers/google-sans.woff2') format('woff2'); font-style: normal; font-weight: 400 700; font-display: swap; }
+:root { --provider-row-height: 40px; --provider-row-gap: 8px; }
 .auth-panel .provider-options { margin-block-start: 20px; }
 .provider-options .auth-divider { gap: 12px; margin: 0 0 16px; color: var(--color-muted); font-size: 12px; line-height: 20px; }
 .auth-panel .provider-list { display: grid; gap: var(--provider-row-gap); min-width: 0; }
 .auth-panel a.provider-button {
-  display: grid; grid-template-columns: 24px minmax(0, 1fr) 24px;
-  align-items: center; column-gap: 8px; width: 100%; min-width: 0; box-sizing: border-box;
-  min-height: var(--provider-row-height); height: auto; margin: 0; padding: 8px 12px;
-  border: 1px solid var(--color-line); border-radius: var(--border-radius);
-  background: var(--color-paper); color: var(--color-ink);
+  display: flex; justify-content: center; align-items: center; gap: 8px;
+  width: 100%; min-width: 0; box-sizing: border-box;
+  min-height: var(--provider-row-height); height: auto; margin: 0; padding: 9px 16px;
+  border: 1px solid #747775; border-radius: 8px;
+  background: #fff; color: #1f1f1f;
   font-family: inherit; font-size: 14px; font-weight: 500; line-height: 20px;
   text-align: center; text-decoration: none;
-  transition: background-color 140ms ease-out, border-color 140ms ease-out, transform 100ms ease-out;
+  transition: box-shadow 140ms ease-out, transform 100ms ease-out;
 }
-.provider-button__icon { display: grid; place-items: center; width: 24px; height: 24px; }
-.provider-button__icon:has(img) { padding: 2px; border-radius: 4px; background: var(--provider-icon-paper); }
-.provider-button__icon img, .provider-button__icon svg { display: block; width: 20px; height: 20px; object-fit: contain; }
-/* The official Naver tile includes padding: preserve its 20px mark inside the slot. */
-.provider-button__icon:has(img[src$="/naver.png"]) { overflow: hidden; }
-.provider-button__icon img[src$="/naver.png"] { width: 48px; height: 48px; max-width: none; }
+.provider-button__icon { display: grid; place-items: center; flex: 0 0 18px; width: 18px; height: 18px; }
+.provider-button__monogram { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 4px; background: #edf0ef; color: #34413c; font-size: 13px; font-weight: 600; line-height: 1; }
+.provider-button__icon img { display: block; width: 18px; height: 18px; object-fit: contain; color-scheme: light; }
+.provider-button[data-provider-brand='vkid'] .provider-button__icon { flex-basis: 37px; width: 37px; }
+.provider-button[data-provider-brand='vkid'] .provider-button__icon img { width: 37px; }
+.provider-button__icon:has(img[src$='/naver.png']) { overflow: hidden; position: relative; }
+.provider-button__icon img[src$='/naver.png'] { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 48px; height: 48px; max-width: none; }
 .provider-button__label { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.auth-panel a.provider-button::after { content: ""; width: 24px; }
-@media (hover: hover) {
-  .auth-panel a.provider-button:hover { background: var(--accent-tint); border-color: var(--color-muted); text-decoration: none; }
-}
+.auth-panel a.provider-button[data-provider-brand='google'] { font-family: 'GoAuthy Google Sans', 'Pretendard', sans-serif; }
+@media (hover: hover) { .auth-panel a.provider-button:hover { box-shadow: inset 0 0 0 100px rgb(0 0 0 / 4%); text-decoration: none; } }
 .auth-panel a.provider-button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-.auth-panel a.provider-button:active { background: var(--accent-tint); transform: translateY(1px); }
+.auth-panel a.provider-button:active { transform: translateY(1px); }
+.provider-demo-note { margin: 12px 0 0; color: var(--color-muted); font-size: 12px; line-height: 1.6; text-align: center; }
 .auth-panel details.provider-more { margin-top: var(--provider-row-gap); padding: 0; border: 0; }
-.auth-panel .provider-more > summary {
-  display: flex; align-items: center; justify-content: center; gap: 8px;
-  min-height: var(--provider-row-height); margin: 0; padding: 12px; list-style: none;
-  border-radius: var(--border-radius); color: var(--color-muted); font-size: 13px; font-weight: 500;
-}
+.auth-panel .provider-more > summary { display: flex; align-items: center; justify-content: center; gap: 8px; min-height: var(--provider-row-height); margin: 0; padding: 8px 16px; box-sizing: border-box; list-style: none; border-radius: 8px; color: var(--color-muted); font-size: 13px; font-weight: 500; }
 .provider-more > summary::-webkit-details-marker { display: none; }
 .provider-more > summary svg { width: 16px; height: 16px; flex: none; }
 .provider-more[open] > summary svg { transform: rotate(180deg); }
 .provider-more[open] > .provider-list { margin-top: var(--provider-row-gap); }
 .provider-more > summary:hover { background: var(--accent-tint); color: var(--color-ink); }
 .provider-more > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-@media (prefers-reduced-motion: reduce) {
-  .auth-panel a.provider-button { transition: none; }
-  .auth-panel a.provider-button:active { transform: none; }
-}
+@media (prefers-reduced-motion: reduce) { .auth-panel a.provider-button { transition: none; } }

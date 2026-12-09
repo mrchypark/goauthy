@@ -39,6 +39,7 @@ exact-three HA의 해당 운영·복구 경로를 다시 확인해야 한다. �
 | Token Exchange | Preview | User/machine/cross-client subsets and DPoP output exist; complete product contract remains broader than the qualified slices. |
 | Resource Indicators | Qualified | Exact resource/audience admission and refresh persistence are wired. |
 | RFC 8252 loopback redirects | Preview | Explicit opt-in dynamic-public-client subset only. |
+| Consent grants | Preview | Opt-in via `GOAUTHY_CONSENT_CLIENT_IDS`; schema v118 stores per-subject/client grants, the login screen appears for configured clients and `prompt=consent`, refresh rejects revoked grants, and the account page lists and revokes approvals. |
 
 ## Accounts and administration
 
@@ -48,7 +49,7 @@ exact-three HA의 해당 운영·복구 경로를 다시 확인해야 한다. �
 | Password recovery | Qualified | Opt-in PoW + SMTP reset flow with standalone/Kind evidence. |
 | Open registration | Preview | Opt-in password-first lifecycle is wired; broader registration methods remain open. |
 | Passkeys / WebAuthn | Preview | Registration/login/MFA and conversion slices exist; approval-entry browser method coverage and the supported recovery/administration workflows need explicit qualification. |
-| Roles, groups, scopes, custom attributes | Preview | Current claims and administration subsets are wired; delegated/full management remains open. |
+| Roles, groups, scopes, custom attributes | Preview | Current claims and administration subsets are wired. A three-pod Kind gate for delegated group administrators is wired; full management and live Kind evidence remain open. |
 | Admin API keys | Preview | Scoped API keys and cross-Pod usage exist; the supported management/UI workflows need explicit qualification. |
 | Admin UI | Preview | Core user/client/collection management slices exist; it is not yet a complete management console. |
 | Account self-service UI | Preview | Profile/session/passkey/connection slices exist; the supported end-to-end self-service workflows need explicit qualification. |

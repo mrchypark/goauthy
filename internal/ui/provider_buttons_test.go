@@ -42,12 +42,15 @@ func TestProviderButtonsAreLabeledLocalAndEscaped(t *testing.T) {
 				if strings.Contains(body, "<script>") || strings.Contains(body, "onclick=") {
 					t.Fatal("provider display name became active HTML")
 				}
+				if count > 1 && (!strings.Contains(body, `data-i18n-provider="Company &#34;&lt;script&gt;alert(1)&lt;/script&gt;"`) || !strings.Contains(body, `class="provider-button__monogram">C</span>`)) {
+					t.Fatal("generic provider name was not escaped with its fallback monogram")
+				}
 				if strings.Contains(body, "<details") != (count > 4) {
 					t.Fatal("provider overflow control is inconsistent")
 				}
 				want := "Continue with Google"
 				if language == "ko" {
-					want = "Google 계정으로 계속하기"
+					want = "Google로 계속하기"
 				}
 				if !strings.Contains(body, want) {
 					t.Fatal("missing localized action label")
@@ -71,7 +74,7 @@ func TestProviderButtonsAreLabeledLocalAndEscaped(t *testing.T) {
 					}
 					if token.Data == "img" {
 						images++
-						if attrs["src"] != "/tenant/auth/v1/ui/providers/google.svg" || attrs["alt"] != "" || attrs["width"] != "20" {
+						if attrs["src"] != "/tenant/auth/v1/ui/providers/google-signin.png" || attrs["alt"] != "" || attrs["width"] != "18" {
 							t.Fatal("provider logo is remote, redundant, or incorrectly sized")
 						}
 					}
@@ -81,6 +84,62 @@ func TestProviderButtonsAreLabeledLocalAndEscaped(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestProviderPresentation(t *testing.T) {
+	for _, tc := range []struct {
+		name, logoURL, wantName, wantBrand, wantLogo string
+		demo                                         bool
+	}{
+		{name: "Google (Demo)", logoURL: ProviderLogoURL("/tenant", "google"), wantName: "Google", wantBrand: "google", wantLogo: ProviderLogoURL("/tenant", "google"), demo: true},
+		{name: "Apple (Demo)", logoURL: ProviderLogoURL("/tenant", "apple"), wantName: "Apple", wantBrand: "apple", wantLogo: ProviderLogoURL("/tenant", "apple"), demo: true},
+		{name: "Apple", logoURL: "/uploaded-button.png", wantName: "Apple", wantBrand: "apple", wantLogo: "/uploaded-button.png"},
+		{name: "Google", wantName: "Google", wantBrand: "google"},
+		{name: "Apple", wantName: "Apple", wantBrand: "apple"},
+		{name: "Naver", wantName: "Naver", wantBrand: "naver"},
+		{name: "Google", logoURL: "/uploaded-logo.svg", wantName: "Google", wantBrand: "google", wantLogo: "/uploaded-logo.svg"},
+		{name: "Naver (Demo)", logoURL: "/uploaded-wordmark.svg", wantName: "Naver", wantBrand: "naver", wantLogo: "/uploaded-wordmark.svg", demo: true},
+		{name: "Google (demo)", logoURL: ProviderLogoURL("/tenant", "google"), wantName: "Google (demo)", wantLogo: ProviderLogoURL("/tenant", "google")},
+		{name: `Company "<script>alert(1)</script>`, wantName: `Company "<script>alert(1)</script>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := providerPresentation(tc.name, tc.logoURL, "/tenant")
+			if got["Name"] != tc.wantName || got["Demo"] != tc.demo || got["Brand"] != tc.wantBrand || got["LogoURL"] != tc.wantLogo {
+				t.Fatalf("presentation=%#v", got)
+			}
+		})
+	}
+}
+
+func TestProviderButtonsRenderDemoNamesSafely(t *testing.T) {
+	tpl, err := NewTemplates("providers")
+	if err != nil {
+		t.Fatal(err)
+	}
+	type provider struct{ ID, Name, LogoURL, CallbackURI string }
+	providers := []provider{
+		{ID: "google", Name: "Google (Demo)", LogoURL: ProviderLogoURL("/tenant", "google"), CallbackURI: "https://auth.example/tenant/callback"},
+		{ID: "apple", Name: "Apple (Demo)", LogoURL: ProviderLogoURL("/tenant", "apple"), CallbackURI: "https://auth.example/tenant/callback"},
+		{ID: "unknown", Name: `Company "<script>alert(1)</script>`, CallbackURI: "https://auth.example/tenant/callback"},
+	}
+	var out bytes.Buffer
+	if err := tpl.ExecuteTemplate(&out, "login-providers", map[string]any{"Providers": providers, "Language": "ko", "IssuerPath": "/tenant", "Interaction": "bound-interaction"}); err != nil {
+		t.Fatal(err)
+	}
+	body := out.String()
+	for _, want := range []string{
+		`data-provider-brand="google"`, `data-provider-brand="apple"`, `Google로 계속하기`, `Apple로 계속하기`,
+		`src="/tenant/auth/v1/ui/providers/apple.svg"`, `class="provider-button__monogram">C</span>`,
+		`class="provider-demo-note"`, `외부 로그인은 화면 확인용 데모입니다. 실제 로그인은 서비스 계정을 이용하세요.`,
+		`data-i18n-provider="Company &#34;&lt;script&gt;alert(1)&lt;/script&gt;"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in %s", want, body)
+		}
+	}
+	if strings.Count(body, `class="provider-demo-note"`) != 1 || strings.Contains(body, "Google (Demo)로 계속하기") || strings.Contains(body, "Apple (Demo)로 계속하기") || strings.Contains(body, `<script>`) {
+		t.Fatalf("unsafe or repeated demo presentation: %s", body)
 	}
 }
 
@@ -97,7 +156,7 @@ func TestProviderLogoAssetsStayWithinIssuer(t *testing.T) {
 		w := httptest.NewRecorder()
 		http.StripPrefix("/tenant", mux).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 		contentType := "image/svg+xml"
-		if id == "naver" {
+		if id == "naver" || id == "google" {
 			contentType = "image/png"
 		}
 		if w.Code != 200 || w.Header().Get("Content-Type") != contentType || w.Header().Get("X-Content-Type-Options") != "nosniff" {

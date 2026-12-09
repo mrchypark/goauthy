@@ -231,6 +231,36 @@ func TestAccessTokenSignsCustomClaimsWithFixedClock(t *testing.T) {
 	}
 }
 
+func TestAccessTokenSupportsRFC9068HeaderType(t *testing.T) {
+	t.Parallel()
+	key := fixedTokenSigningKey()
+	now := time.Unix(1_800_000_000, 0).UTC()
+	claims := AccessTokenClaims{
+		Issuer: "https://id.example.com", Subject: "user-1", Audience: []string{"client-1"},
+		IssuedAt: now, NotBefore: now, ExpiresAt: now.Add(time.Hour), ID: "jti",
+		AuthorizedParty: "client-1", Scope: []string{"openid"}, Type: "Bearer",
+	}
+	compact, err := SignAccessTokenWithType(key, claims, "at+jwt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := jose.ParseSigned(compact, []jose.SignatureAlgorithm{jose.EdDSA})
+	if err != nil || len(parsed.Signatures) != 1 || parsed.Signatures[0].Protected.ExtraHeaders[jose.HeaderKey("typ")] != "at+jwt" {
+		t.Fatalf("RFC 9068 header type: %v %#v", err, parsed)
+	}
+	if _, err := VerifyAccessToken(compact, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key.PublicJWK}}, claims.Issuer, now.Add(time.Minute)); err != nil {
+		t.Fatalf("RFC 9068 token rejected: %v", err)
+	}
+	legacy, err := SignAccessToken(key, claims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsedLegacy, err := jose.ParseSigned(legacy, []jose.SignatureAlgorithm{jose.EdDSA})
+	if err != nil || parsedLegacy.Signatures[0].Protected.ExtraHeaders[jose.HeaderKey("typ")] != "JWT" {
+		t.Fatalf("legacy header type: %v %#v", err, parsedLegacy)
+	}
+}
+
 func TestAccessTokenRejectsRootScopeCollisionAndInvalidSignature(t *testing.T) {
 	t.Parallel()
 	key := fixedTokenSigningKey()

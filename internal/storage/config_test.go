@@ -55,12 +55,62 @@ func TestRhizaConfigFromEnvCluster(t *testing.T) {
 	t.Parallel()
 	env := clusterEnv()
 	env["GOAUTHY_RHIZA_CHECKPOINT_INTERVAL"] = "1s"
+	env[rhizaObjectStoreBatchDelayEnv] = "10ms"
 	config, err := RhizaConfigFromEnv(envMap(env))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(config.Members) != 3 || config.Members[0].ID != "goauthy-0" || config.Members[0].PublicKey != rhiza.PeerPublicKey("prod", "goauthy-0", "voter-0") || config.PeerToken != "voter-1" || config.AdminToken != "admin-token" || config.ObjStoreDurability != rhiza.ObjectStoreDurabilityBeforeAck || config.ObjStoreProvider != "s3" || config.CheckpointInterval != time.Second {
+	if len(config.Members) != 3 || config.Members[0].ID != "goauthy-0" || config.Members[0].PublicKey != rhiza.PeerPublicKey("prod", "goauthy-0", "voter-0") || config.PeerToken != "voter-1" || config.AdminToken != "admin-token" || config.ObjStoreDurability != rhiza.ObjectStoreDurabilityBeforeAck || config.ObjStoreProvider != "s3" || config.CheckpointInterval != time.Second || config.ObjStoreBatchDelay != 10*time.Millisecond {
 		t.Fatalf("unexpected cluster config: %#v", config)
+	}
+}
+
+func TestRhizaConfigFromEnvObjectStoreBatchDelay(t *testing.T) {
+	t.Parallel()
+	for _, profile := range []string{RhizaProfileCluster, RhizaProfileStandalone, RhizaProfileStandaloneLocal} {
+		t.Run(profile, func(t *testing.T) {
+			var env map[string]string
+			switch profile {
+			case RhizaProfileCluster:
+				env = clusterEnv()
+			case RhizaProfileStandalone:
+				env = clusterEnv()
+				env["GOAUTHY_RHIZA_PROFILE"] = profile
+				env["GOAUTHY_RHIZA_REQUIRE_OBJECT_STORE"] = "true"
+				for _, name := range []string{"GOAUTHY_RHIZA_MEMBERS", "GOAUTHY_RHIZA_PEER_ADDR", "GOAUTHY_RHIZA_ADMIN_TOKEN"} {
+					delete(env, name)
+				}
+			case RhizaProfileStandaloneLocal:
+				env = standaloneLocalTestEnv(t.TempDir())
+			}
+			env[rhizaObjectStoreBatchDelayEnv] = "10ms"
+			config, err := RhizaConfigFromEnv(envMap(env))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if config.ObjStoreBatchDelay != 10*time.Millisecond {
+				t.Fatalf("batch delay=%s", config.ObjStoreBatchDelay)
+			}
+		})
+	}
+	for _, raw := range []string{"0s", "1s"} {
+		env := clusterEnv()
+		env[rhizaObjectStoreBatchDelayEnv] = raw
+		config, err := RhizaConfigFromEnv(envMap(env))
+		if err != nil {
+			t.Fatalf("%s: %v", raw, err)
+		}
+		want, _ := time.ParseDuration(raw)
+		if config.ObjStoreBatchDelay != want {
+			t.Fatalf("%s: batch delay=%s", raw, config.ObjStoreBatchDelay)
+		}
+	}
+	for _, raw := range []string{"-1ms", "1s1ms", "invalid"} {
+		env := clusterEnv()
+		env[rhizaObjectStoreBatchDelayEnv] = raw
+		if _, err := RhizaConfigFromEnv(envMap(env)); err == nil {
+			t.Fatalf("accepted invalid batch delay %q", raw)
+		}
 	}
 }
 
@@ -117,7 +167,7 @@ func TestRhizaConfigFromEnvDurableStandalone(t *testing.T) {
 			t.Fatalf("partial object storage accepted without %s", name)
 		}
 	}
-	for _, name := range []string{"GOAUTHY_RHIZA_PEER_ADDR", "GOAUTHY_RHIZA_MEMBERS", "GOAUTHY_RHIZA_ADMIN_TOKEN", "GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY", "GOAUTHY_RHIZA_OBJECT_STORE_ACCESS_KEY"} {
+	for _, name := range []string{"GOAUTHY_RHIZA_PEER_ADDR", "GOAUTHY_RHIZA_MEMBERS", "GOAUTHY_RHIZA_ADMIN_TOKEN", "GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY", "GOAUTHY_RHIZA_OBJECT_STORE_SYNC_INTERVAL", "GOAUTHY_RHIZA_OBJECT_STORE_ACCESS_KEY"} {
 		invalid := copyEnv(env)
 		invalid[name] = "unexpected"
 		if _, err := RhizaConfigFromEnv(envMap(invalid)); err == nil {

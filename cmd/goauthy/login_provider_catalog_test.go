@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -57,7 +58,7 @@ func TestLoginProviderRegistryActivation(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.SetUpstreamProviderCatalog(func(ctx context.Context) ([]login.UpstreamProvider, error) {
-		return loginProviderCatalog(ctx, registry, nil, "http://localhost/tenant")
+		return loginProviderCatalog(ctx, registry, nil, nil, "http://localhost/tenant")
 	})
 	request := drtValidRequest()
 	request.Name, request.Typ = "Google Login", upstreamprovider.AuthProviderTypeGoogle
@@ -306,11 +307,84 @@ func TestLoginProviderDisplayOrder(t *testing.T) {
 			t.Fatalf("order status=%d body=%s", w.Code, w.Body.String())
 		}
 	}
-	providers, err := loginProviderCatalog(t.Context(), registry, nil, "http://localhost")
+	providers, err := loginProviderCatalog(t.Context(), registry, nil, nil, "http://localhost")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(providers) != 2 || providers[0].ID != ids[2] || providers[1].ID != ids[0] {
 		t.Fatalf("login order=%#v", providers)
+	}
+}
+
+func TestLoginProviderCatalogPrefersUploadedProviderLogo(t *testing.T) {
+	db, keys := providerRegistryTestDB(t)
+	registry, err := upstreamprovider.NewRegistryStore(db, providerRegistryTestKeyring(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logos, err := branding.NewProviderLogoStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const id = "demo-provider"
+	request := drtValidRequest()
+	request.Name = "Demo Provider"
+	request.Issuer = "https://demo.invalid"
+	request.AuthorizationEndpoint = request.Issuer + "/authorize"
+	request.TokenEndpoint = request.Issuer + "/token"
+	request.UserinfoEndpoint = request.Issuer + "/userinfo"
+	if _, err := registry.CreateAuthorized(t.Context(), id, "create-demo-provider", request, keys, nil); err != nil {
+		t.Fatal(err)
+	}
+	catalog := func() login.UpstreamProvider {
+		t.Helper()
+		providers, err := loginProviderCatalog(t.Context(), registry, logos, nil, "https://issuer.invalid/tenant")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(providers) != 1 {
+			t.Fatalf("provider count=%d want 1", len(providers))
+		}
+		return providers[0]
+	}
+	if provider := catalog(); provider.LogoURL != "" {
+		t.Fatalf("absent logo URL=%q want monogram fallback", provider.LogoURL)
+	}
+
+	handler, err := branding.NewProviderLogoHandler(logos, keys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := testActualMux(t, handler)
+	token := providerLogoTestKey(t, keys)
+	put := httptest.NewRecorder()
+	mux.ServeHTTP(put, providerLogoMultipartUpload(t, "/auth/v1/providers/"+id+"/img", "image/png", testProviderLogoPNG(t), id, token))
+	if put.Code != http.StatusOK {
+		t.Fatalf("upload status=%d body=%q", put.Code, put.Body.String())
+	}
+	stored, err := registry.Get(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.Issuer != request.Issuer || stored.AuthorizationEndpoint != request.AuthorizationEndpoint || stored.TokenEndpoint != request.TokenEndpoint || stored.UserinfoEndpoint != request.UserinfoEndpoint {
+		t.Fatalf("upload changed provider endpoints: %#v", stored)
+	}
+	logo, err := logos.Find(t.Context(), id, "small")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if provider := catalog(); provider.LogoURL != "/tenant/auth/v1/providers/"+id+"/img?updated="+strconv.FormatInt(logo.Updated, 10) {
+		t.Fatalf("uploaded logo URL=%q", provider.LogoURL)
+	}
+
+	deleteReq := httptest.NewRequest(http.MethodDelete, "/auth/v1/providers/"+id+"/img", nil)
+	deleteReq.Header.Set("Authorization", "API-Key "+token)
+	deleted := httptest.NewRecorder()
+	mux.ServeHTTP(deleted, deleteReq)
+	if deleted.Code != http.StatusOK {
+		t.Fatalf("delete status=%d body=%q", deleted.Code, deleted.Body.String())
+	}
+	if provider := catalog(); provider.LogoURL != "" {
+		t.Fatalf("deleted logo URL=%q want monogram fallback", provider.LogoURL)
 	}
 }

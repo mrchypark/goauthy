@@ -57,7 +57,7 @@ func TestDashboardDataModeFailureAndDueTouch(t *testing.T) {
 func TestDashboardCurrentAccountBoundary(t *testing.T) {
 	t.Parallel()
 	h, sessions, _, cookie, csrf := testPasswordHandler(t)
-	for _, path := range []string{"/account", "/account/data", "/account/app.js", "/account/locale.js", "/account/connections.js", "/account/connection-grants.js", "/account/devices.js", "/account/account.css"} {
+	for _, path := range []string{"/account", "/account/data", "/account/app.js", "/account/locale.js", "/account/connections.js", "/account/connection-grants.js", "/account/devices.js", "/account/consent.js", "/account/account.css"} {
 		t.Run(path, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, path, nil)
 			r.AddCookie(cookie)

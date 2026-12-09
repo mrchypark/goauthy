@@ -31,7 +31,7 @@
     'Continue to': '연결 서비스:', 'Sign in with a passkey': '패스키로 로그인',
     'Complete the security key verification to continue.': '계속하려면 등록된 보안 키로 본인을 확인하세요.',
     'Continue with security key': '보안 키로 계속', 'or continue with': '또는',
-    'Continue with {provider}': '{provider} 계정으로 계속하기', 'Other sign-in options': '다른 계정으로 로그인', 'More sign-in options': '다른 로그인 방법',
+    'Continue with {provider}': '{provider}로 계속하기', 'Demo connections are for preview only. Use your service account to sign in.': '외부 로그인은 화면 확인용 데모입니다. 실제 로그인은 서비스 계정을 이용하세요.', 'Other sign-in options': '다른 계정으로 로그인', 'More sign-in options': '다른 로그인 방법',
     'Forgot password?': '비밀번호를 잊으셨나요?', 'Create an account': '계정 만들기',
     'Sign in to manage your account.': '내 계정을 관리하려면 로그인하세요.',
     'Sign in to review the code from your device. Signing in does not approve it.': '기기에 표시된 코드를 확인하려면 로그인하세요. 로그인만으로 접근이 승인되지는 않습니다.',

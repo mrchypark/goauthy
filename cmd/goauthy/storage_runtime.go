@@ -26,14 +26,15 @@ type appDatabase interface {
 }
 
 type appStorage struct {
-	db         appDatabase
-	nodeID     string
-	membership storage.MembershipProvider
-	managed    *managedha.Runtime
-	waitReady  func(context.Context, time.Duration) error
-	ready      func(context.Context) error
-	close      func() error
-	metrics    http.Handler
+	db           appDatabase
+	nodeID       string
+	membership   storage.MembershipProvider
+	managed      *managedha.Runtime
+	waitReady    func(context.Context, time.Duration) error
+	ready        func(context.Context) error
+	close        func() error
+	metrics      http.Handler
+	closeTimeout time.Duration
 }
 
 func openAppStorage(ctx context.Context, cfg rhiza.Config, managed bool) (*appStorage, error) {
@@ -82,9 +83,10 @@ func openAppStorageWithEnv(ctx context.Context, cfg rhiza.Config, managed bool, 
 		waitReady: func(waitCtx context.Context, timeout time.Duration) error {
 			return waitForRhizaReady(waitCtx, timeout, db.Ready)
 		},
-		ready:   func(readyCtx context.Context) error { return storage.Ready(readyCtx, db) },
-		close:   db.Close,
-		metrics: db.Handler(),
+		ready:        func(readyCtx context.Context) error { return storage.Ready(readyCtx, db) },
+		close:        db.Close,
+		metrics:      db.Handler(),
+		closeTimeout: storageCloseTimeout(cfg),
 	}, nil
 }
 
@@ -122,7 +124,18 @@ func closeAppStorage(backend *appStorage, closeAllowed bool, current error) erro
 	if !closeAllowed || backend == nil || backend.close == nil {
 		return current
 	}
-	return errors.Join(current, closeWithin(backend.close, rhizaShutdownTimeout))
+	timeout := backend.closeTimeout
+	if timeout == 0 {
+		timeout = rhizaShutdownTimeout
+	}
+	return errors.Join(current, closeWithin(backend.close, timeout))
+}
+
+func storageCloseTimeout(cfg rhiza.Config) time.Duration {
+	if cfg.Local && cfg.ObjStoreDurability == rhiza.ObjectStoreDurabilityAsync {
+		return rhizaAsyncShutdownTimeout
+	}
+	return rhizaShutdownTimeout
 }
 
 func migrateManagedStartup(ctx context.Context, db appDatabase, nodeID string) error {

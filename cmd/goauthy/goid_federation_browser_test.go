@@ -236,7 +236,7 @@ func (s *goidService) mount(t *testing.T, clientID, secret, redirect string) {
 	}))
 	s.mux.Handle("GET /oidc/userinfo", s.oauth.UserInfoHandler())
 	s.login.SetUpstreamProviderCatalog(func(ctx context.Context) ([]login.UpstreamProvider, error) {
-		return loginProviderCatalog(ctx, s.registry, nil, s.issuer)
+		return loginProviderCatalog(ctx, s.registry, nil, nil, s.issuer)
 	})
 	api, err := upstreamprovider.NewRegistryHandler(s.registry, s.keys, nil)
 	if err != nil {

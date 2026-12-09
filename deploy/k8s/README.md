@@ -70,6 +70,12 @@ The harness sets the cluster-only `GOAUTHY_RHIZA_CHECKPOINT_INTERVAL=1s` so
 `checkpoint/CURRENT` appears deterministically; production overrides are bounded
 to `1s` through `24h`, and `dev`/`standalone-local` reject the setting (`standalone` accepts it). Cluster S3
 durability remains fixed at `before-ack`.
+`GOAUTHY_RHIZA_OBJECT_STORE_BATCH_DELAY` is accepted for `standalone`,
+`standalone-local`, and `cluster` when object storage is enabled. Values from
+`0` through `1s` are accepted, and `0` disables batching. Batching coalesces
+concurrent before-ack publications and adds the configured delay to each
+barrier. The effect depends on concurrency and workload; it does not remove the
+wait from a single sequential login.
 
 The namespace enforces Kubernetes Restricted Pod Security Admission. The
 StatefulSet also sets non-root execution, `RuntimeDefault` seccomp, read-only

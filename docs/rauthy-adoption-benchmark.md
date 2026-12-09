@@ -1,0 +1,190 @@
+# Rauthy release adoption benchmark
+
+## Scope and method
+
+This note benchmarks Rauthy releases from `v0.33.0` (2025-12-09) through
+`v0.38.2` (2026-12-06) against the current GoAuthy source and documentation.
+It separates protocol and product gaps that can be ported from Rauthy-specific
+runtime changes that do not apply to GoAuthy.
+
+Status labels:
+
+- **Qualified**: implemented and covered by the evidence linked from
+  `docs/status.md` or the current package tests.
+- **Preview**: implemented, with a bounded or opt-in contract.
+- **Partial**: a useful subset exists, but the complete product contract does not.
+- **Missing**: no current implementation.
+- **N/A**: Rauthy-specific runtime or packaging work with no GoAuthy equivalent.
+
+The historical tables in `docs/status.md` are snapshots, not current completion
+metrics. This benchmark was checked against the source on 2026-12-09.
+
+## 1. OIDC and OAuth protocol
+
+| Capability | GoAuthy status | Gap | Phase |
+|---|---|---|---|
+| RFC 8414 Authorization Server Metadata | Qualified | None for the main issuer path. Path-insertion metadata remains preview. | - |
+| RFC 8707 Resource Indicators | Qualified | Exact resource admission and refresh persistence exist. | - |
+| RFC 8693 Token Exchange | Preview | Cross-client, user claims, actor chains, DPoP output, and machine subject mapping exist. `may_act` and external JWT/SAML inputs are not required by the pinned Rauthy exchange. | 1 (decision only) |
+| RFC 8252 loopback redirects | Preview | Opt-in dynamic public clients only. | - |
+| RFC 9207 `iss` in authorization responses | Qualified | Success and error redirects carry the configured issuer. | - |
+| RFC 9068 `at+jwt` access-token type | Preview (opt-in) | `GOAUTHY_RFC9068_AT_JWT` switches the JWT header type. The default remains `JWT` for client compatibility. | 1 |
+| ID-JAG via Token Exchange | Missing | Needs an explicit audience, client, resource, scope, and signing policy. | 1 (design) |
+| OIDC discovery path insertion | Partial | Main discovery is qualified; broader path-insertion parity is pending. | 2 |
+
+## 2. Security hardening
+
+| Capability | GoAuthy status | Gap | Phase |
+|---|---|---|---|
+| Exact redirect URI and post-logout redirect validation | Qualified | Existing exact matching and response-parameter rejection. | - |
+| Outbound SSRF and private-address controls | Qualified | CIMD, backchannel, SCIM, SaaS, and notification clients fail closed. | - |
+| Credential-stuffing and user-enumeration defenses | Preview | Login policy, IP blacklist, and timing behavior exist; parity needs a focused matrix. | 2 |
+| Token refresh and authorization-code error handling | Qualified | Recent error-code and replay fixes are covered. | - |
+| DPoP | Qualified | Authorization-code, refresh, UserInfo, client-credentials, Device, and exchange subsets. | - |
+| WebAuthn attestation and resident-key policy | Partial (decided) | Registration/login exist. Attestation stays `PreferNoAttestation` and discoverable credentials stay discouraged; the rationale and revisit conditions are recorded below. | 2 |
+| Consent grants | Preview (opt-in) | Schema v118 stores per-subject/client grants. `GOAUTHY_CONSENT_CLIENT_IDS` enables enforcement; the login screen appears for configured clients and `prompt=consent`, refresh rejects revoked or narrower grants, and the account page lists and revokes approvals. Device and FedCM stay exempt because each already has an explicit approval boundary. | 2 |
+| Per-client MFA policy | Preview (matrix documented) | Bootstrap force-MFA, managed-client `force_mfa`, DCR rejection, and device/password grant checks exist. The client-scoped versus global split is recorded below. | 2 |
+| Password lifecycle counters and policy | Partial (global by design) | Argon2id, PoW, reset, history, valid-days, and timing controls are deployment-global. A per-client password policy is not defined because the credential is shared across clients. | 2 |
+
+## 3. HA and operations
+
+| Capability | GoAuthy status | Gap | Phase |
+|---|---|---|---|
+| Durable before-ack and async publication | Qualified / Preview | Rhiza `v0.30.3` is pinned. `standalone-local` async is the low-latency opt-in. | - |
+| Backup and restore | Qualified | Supported for the shared archive profiles. `standalone-local` intentionally rejects `goauthy-backup`. | - |
+| Metrics and slow-stage diagnostics | Preview | Internal metrics and bounded slow request/stage logs exist. External dashboards and alert contracts remain open. | 3 |
+| Rolling upgrades and mixed-version operation | Not qualified (retained) | The explicit non-qualification stays; [no-pvc-dr.md](no-pvc-dr.md) requires a quiesced, backed-up full-stop upgrade. | 3 |
+| Bootstrap reconcile | Audited | The supported contract is additive-only; removal, credential reset, and ID reuse are deliberately rejected. Details below. | 3 |
+| Rolling application log files | N/A (stdout collection) | Logging stays on process stdout/stderr; the deployment log collector owns rotation. | 3 |
+| Hiqlite 0.17, shutdown delay, backup API | N/A | GoAuthy uses Rhiza, not Hiqlite. | - |
+
+## 4. Enterprise and passkey
+
+| Capability | GoAuthy status | Gap | Phase |
+|---|---|---|---|
+| SCIM 2.0 user and group provisioning | Preview | Core client and fixtures exist. Full lifecycle and HA qualification remain bounded. | 2 |
+| API keys and bootstrap | Qualified / Preview | Scoped keys, bootstrap loading, and key management exist. Broader HA qualification remains open. | 2 |
+| Email OTP | Qualified / Preview | Recovery OTP and SMTP outbox exist. Full MFA policy parity remains open. | 2 |
+| Passkeys and MFA step-up | Preview | Registration, login, and step-up exist. Resident-key and attestation parity are incomplete. | 2 |
+| Delegated group administration | Partial | Membership PATCH and delegated create/update policy exist. A three-pod Kind gate (`TestDelegatedGroupAdminHA`, before and after pod-0 replacement) is wired; its live run is not yet recorded. | 2 |
+| Consent and Terms of Service grants | Missing | No consent grant table or login consent screen. ToS acceptance is not a durable grant. | 2 |
+| LDAP server and PAM/NSS host login | Missing | Both are separate product surfaces and are not implemented. | 3 |
+| Open registration | Preview | PoW and domain restrictions exist. Captcha and passkey-first registration remain open. | 2 |
+| Custom claims, roles, and scoped groups | Qualified / Preview | JWT claims and RBAC exist. Delegated assignment and full Kind evidence remain bounded. | 2 |
+
+## Adoption phases
+
+### Phase 1: protocol parity
+
+1. RFC 9207 `iss` is qualified for success and error authorization responses
+   (PR #240).
+2. RFC 9068 `at+jwt` is available through `GOAUTHY_RFC9068_AT_JWT`. The
+   default remains the current `JWT` header until clients are qualified.
+3. Decide ID-JAG scope and signing/audience policy.
+4. Record a decision for `may_act` and external JWT/SAML token exchange. The
+   pinned Rauthy exchange does not require them today.
+
+### Phase 1 decisions
+
+- `may_act`, external JWT inputs, and external SAML inputs are not required by
+  the pinned Rauthy exchange. Do not add them without a concrete consumer and
+  a threat model for delegated actor authorization.
+- ID-JAG remains a design item. It needs an explicit Resource Authorization
+  Server audience, allowed client list, resource/scope allow-list, signing
+  algorithm, and revocation/replay behavior before implementation.
+
+### Phase 2: security and enterprise
+
+1. Consent grants: schema v118, the login consent screen, refresh enforcement,
+   and account-side listing/revocation are implemented behind
+   `GOAUTHY_CONSENT_CLIENT_IDS`. Device (user-code approval) and FedCM
+   (browser permission prompt) are explicit exemptions.
+2. Complete WebAuthn attestation and resident-key policy parity, including a
+   migration path for existing passkeys.
+3. Delegated group administrator: the three-pod Kind gate is wired in
+   `scripts/e2e-admin-ha-kind.sh`. Live evidence remains open.
+4. Define per-client MFA and password lifecycle policy matrices.
+
+### Phase 3: platform and operations
+
+1. Add LDAP/PAM/NSS support as a separate product surface with its own threat
+   model and host-level tests.
+2. Qualify rolling upgrades and mixed-version operation, or keep the current
+   explicit non-qualification in deployment documentation.
+3. Add rolling application log files only if stdout collection is insufficient.
+4. Audit managed bootstrap reconcile behavior and document the supported
+   contract.
+
+### Phase 2 decisions
+
+- WebAuthn attestation: keep `PreferNoAttestation`. Verifying attestation needs
+  a relying-party trust policy (FIDO Metadata Service or pinned roots) plus a
+  credential migration plan. Enabling the request without that policy would
+  either break existing passkeys or imply assurance the server cannot verify.
+- Discoverable credentials: keep `ResidentKeyDiscouraged`. Username-first login
+  is the current account model, and fresh-browser passkey-only login is already
+  open. Revisit only with a deliberate username-less login design and a
+  migration path for existing registrations.
+- Policy matrix: client-scoped controls are MFA (`force_mfa` on managed
+  clients, `GOAUTHY_BOOTSTRAP_FORCE_MFA`, with DCR and device/password grants
+  rejecting forced clients), group prefix, scopes, and resource audiences.
+  Deployment-global controls are password rules, history, valid-days, recovery,
+  session idle timeout, and the consent-client list. Password rules stay global
+  because one account credential is shared by every client.
+
+### Phase 3 decisions
+
+- LDAP, PAM, and NSS stay unimplemented. They are host-authentication product
+  surfaces with their own threat model and operating contract. GoAuthy remains
+  an OIDC/OAuth identity provider and does not grow a directory or host-login
+  server without that separate design.
+- Rolling upgrades: retain the explicit non-qualification. [no-pvc-dr.md](no-pvc-dr.md)
+  already requires quiescing writes, a restorable backup, and no mixed-version
+  peers; the manifest `RollingUpdate` strategy is not a qualified procedure.
+- Rolling log files: not implemented. Containers write to stdout/stderr and the
+  platform log collector rotates and ships them. A local file writer would add
+  a second, potentially secret-bearing sink without improving collection.
+- Bootstrap reconcile: the supported contract is additive and idempotent.
+  Every replica submits a byte-identical request keyed by subject, roles, and
+  groups, so Rhiza deduplicates instead of materializing one mutation per pod.
+  The bootstrap adds missing roles and groups, including `goauthy_admin`, and
+  bumps the principal revision only when a membership is missing. It never
+  resets the password, changes the identity mode, or revives a disabled user.
+  Roles and groups removed from configuration remain in place; operators remove
+  them through the admin API. The bootstrap client ID reservation is permanent
+  and fails closed on a managed or DCR collision, and an expired generated
+  bootstrap API-key secret is not re-minted.
+
+## Not applicable to GoAuthy
+
+- `aws-lc-rs` and OpenSSL removal: GoAuthy uses Go's cryptography packages.
+- Hiqlite schema, backup, metrics, and shutdown changes: GoAuthy uses Rhiza.
+- Sponsor reminder mail, Rust CLI packaging, and Rust SDK changes: separate
+  Rauthy runtime concerns.
+
+## Verification gates
+
+- Protocol changes need exact redirect and response tests, not only handler
+  status checks.
+- Consent changes need schema migration, refresh/Device/FedCM regression
+  coverage, and a browser flow.
+- WebAuthn and LDAP/PAM changes need isolated host or browser tests and must not
+  be qualified by unit tests alone.
+- Any claim of parity must update `docs/status.md` or `docs/capabilities.md`
+  with the exact gate and its limits.
+
+## Sources
+
+- Rauthy releases: [v0.38.2](https://github.com/sebadob/rauthy/releases/tag/v0.38.2),
+  [v0.38.1](https://github.com/sebadob/rauthy/releases/tag/v0.38.1),
+  [v0.38.0](https://github.com/sebadob/rauthy/releases/tag/v0.38.0),
+  [v0.37.2](https://github.com/sebadob/rauthy/releases/tag/v0.37.2),
+  [v0.37.1](https://github.com/sebadob/rauthy/releases/tag/v0.37.1),
+  [v0.37.0](https://github.com/sebadob/rauthy/releases/tag/v0.37.0),
+  [v0.36.2](https://github.com/sebadob/rauthy/releases/tag/v0.36.2),
+  [v0.36.1](https://github.com/sebadob/rauthy/releases/tag/v0.36.1),
+  [v0.36.0](https://github.com/sebadob/rauthy/releases/tag/v0.36.0),
+  [v0.35.0](https://github.com/sebadob/rauthy/releases/tag/v0.35.0),
+  [v0.33.0](https://github.com/sebadob/rauthy/releases/tag/v0.33.0).
+- GoAuthy: [parity.md](parity.md), [features.md](features.md),
+  [capabilities.md](capabilities.md), [status.md](status.md).

@@ -8,6 +8,7 @@ package metrics
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"log/slog"
 	"math"
 	"net/http"
 	"strings"
@@ -28,6 +29,8 @@ type clock interface {
 type realClock struct{}
 
 func (realClock) Now() time.Time { return time.Now() }
+
+const slowRequestThreshold = 250 * time.Millisecond
 
 // ------------------------------------------------------------------
 // HTTP method allowlist — bounded, low-cardinality.
@@ -85,6 +88,21 @@ func classifyStatus(code int) string {
 		return "5xx"
 	default:
 		return "1xx"
+	}
+}
+
+// classifyOperation maps only known login and OAuth endpoints to fixed labels.
+// It is used by logs only and does not change Prometheus route labels.
+func classifyOperation(path string) string {
+	switch path {
+	case "/auth/login", "/account/login", "/oidc/device/login", "/account/connection-login":
+		return "login"
+	case "/oidc/authorize":
+		return "authorize"
+	case "/oidc/token":
+		return "token"
+	default:
+		return "other"
 	}
 }
 
@@ -419,7 +437,8 @@ func (h *instrumentedHandler) ServeHTTP(w http.ResponseWriter, req *http.Request
 	start := h.clk.Now()
 	sw := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
 	h.next.ServeHTTP(sw, req)
-	elapsed := h.clk.Now().Sub(start).Seconds()
+	duration := h.clk.Now().Sub(start)
+	elapsed := duration.Seconds()
 
 	method := sanitizeMethod(req.Method)
 	routeClass := classifyRoute(req.URL.Path)
@@ -427,6 +446,24 @@ func (h *instrumentedHandler) ServeHTTP(w http.ResponseWriter, req *http.Request
 
 	h.reg.httpRequestsTotal.WithLabelValues(method, routeClass, statusClass).Inc()
 	h.reg.httpRequestDuration.WithLabelValues(method, routeClass, statusClass).Observe(elapsed)
+	logSlowRequest(slog.Default(), req.URL.Path, method, routeClass, statusClass, duration)
+}
+
+func logSlowRequest(logger *slog.Logger, path, method, routeClass, statusClass string, duration time.Duration) {
+	if duration < slowRequestThreshold {
+		return
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	operation := classifyOperation(path)
+	logger.Warn("slow request",
+		slog.String("operation", operation),
+		slog.String("method", method),
+		slog.String("route_class", routeClass),
+		slog.String("status_class", statusClass),
+		slog.Duration("duration", duration),
+	)
 }
 
 // ------------------------------------------------------------------

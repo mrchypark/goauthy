@@ -18,7 +18,7 @@ require (
 	github.com/go-webauthn/webauthn v0.18.0
 	github.com/minio/minio-go/v7 v7.0.95
 	github.com/mrchypark/elysdui v0.22.3
-	github.com/mrchypark/rhiza v0.28.1-0.20261205133928-67f1935bcff5
+	github.com/mrchypark/rhiza v0.30.3
 	github.com/ncruces/go-sqlite3 v0.35.3
 	github.com/ory/fosite v0.49.0
 	github.com/oschwald/maxminddb-golang v1.13.1
