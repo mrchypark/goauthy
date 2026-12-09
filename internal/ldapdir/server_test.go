@@ -9,15 +9,21 @@ import (
 	"github.com/go-ldap/ldap/v3"
 	"github.com/mrchypark/goauthy/internal/identity"
 	"github.com/mrchypark/goauthy/internal/rbac"
-	"github.com/mrchypark/rhiza"
 	"github.com/vjeantet/ldapserver"
 )
 
-type fakeDB struct{}
+type fakeIDs struct{}
 
-func (fakeDB) Query(context.Context, rhiza.QueryRequest) (rhiza.QueryResponse, error) {
-	return rhiza.QueryResponse{}, errors.New("query not used")
+func (fakeIDs) Subjects(context.Context, int) ([]string, error) {
+	return []string{"user-1", "user-2"}, nil
 }
+func (fakeIDs) EnsureUserID(_ context.Context, subject string) (int64, int64, error) {
+	if subject == "user-2" {
+		return 20002, 30002, nil
+	}
+	return 20001, 30001, nil
+}
+func (fakeIDs) EnsureGroupID(context.Context, string) (int64, error) { return 40001, nil }
 
 type fakeIdentity struct {
 	passwords map[string]string
@@ -90,11 +96,10 @@ func testDirectory(t *testing.T) (*Server, string) {
 		"user-2": {Roles: []rbac.Entity{{Name: pamRole}}, Groups: []rbac.Entity{{Name: "other/b"}}},
 	}}
 	clients := &fakeClients{secrets: map[string]string{"client-a": "client-secret-a"}, prefix: map[string]string{"client-a": "team/"}, found: map[string]bool{"client-a": true}}
-	directory, err := New(Config{BaseDN: "dc=example,dc=test", MaxResults: 50}, identityStore, rbacStore, clients, fakeDB{})
+	directory, err := New(Config{BaseDN: "dc=example,dc=test", MaxResults: 50}, identityStore, rbacStore, clients, fakeIDs{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	directory.listSubjects = func(context.Context, int) ([]string, error) { return []string{"user-1", "user-2"}, nil }
 	srv := ldapserver.NewServer()
 	srv.Handler = directory.Handler()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -121,8 +126,8 @@ func TestLDAPBindAndSearch(t *testing.T) {
 	if err := conn.Bind(userDN, "password-1"); err != nil {
 		t.Fatalf("user bind: %v", err)
 	}
-	result, err := conn.Search(ldap.NewSearchRequest(clientDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", []string{"uid", "cn", "mail", "memberOf"}, nil))
-	if err != nil || len(result.Entries) != 2 {
+	result, err := conn.Search(ldap.NewSearchRequest(clientDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", []string{"uid", "cn", "mail", "memberOf", "uidNumber", "gidNumber", "homeDirectory"}, nil))
+	if err != nil || len(result.Entries) != 3 {
 		t.Fatalf("user search entries=%d err=%v", len(result.Entries), err)
 	}
 	var userEntry *ldap.Entry
@@ -131,7 +136,7 @@ func TestLDAPBindAndSearch(t *testing.T) {
 			userEntry = entry
 		}
 	}
-	if userEntry == nil || userEntry.GetAttributeValue("uid") != "alice" || userEntry.GetAttributeValue("mail") != "alice@example.test" || userEntry.GetAttributeValue("memberOf") == "" {
+	if userEntry == nil || userEntry.GetAttributeValue("uid") != "alice" || userEntry.GetAttributeValue("mail") != "alice@example.test" || userEntry.GetAttributeValue("memberOf") == "" || userEntry.GetAttributeValue("uidNumber") != "20001" || userEntry.GetAttributeValue("gidNumber") != "30001" || userEntry.GetAttributeValue("homeDirectory") != "/home/alice" {
 		t.Fatalf("user entry=%+v", userEntry)
 	}
 	if other, err := conn.Search(ldap.NewSearchRequest(clientDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, "(uid=bob)", []string{"uid"}, nil)); err != nil || len(other.Entries) != 0 {

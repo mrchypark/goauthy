@@ -14,6 +14,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/identity"
 	"github.com/mrchypark/goauthy/internal/ldapdir"
 	"github.com/mrchypark/goauthy/internal/oauth"
+	"github.com/mrchypark/goauthy/internal/pamids"
 	"github.com/mrchypark/goauthy/internal/rbac"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/vjeantet/ldapserver"
@@ -86,7 +87,7 @@ func (c *ldapCloser) Close() error {
 }
 
 func startLDAP(ctx context.Context, cfg *ldapConfig, identityStore *identity.Store, rbacStore *rbac.Store, oauthServer *oauth.Server, db storage.Database) (io.Closer, error) {
-	directory, err := ldapdir.New(ldapdir.Config{BaseDN: cfg.baseDN, MaxResults: cfg.maxResults}, identityStore, rbacStore, oauthServer, db)
+	directory, err := ldapdir.New(ldapdir.Config{BaseDN: cfg.baseDN, MaxResults: cfg.maxResults}, identityStore, rbacStore, oauthServer, pamids.New(db))
 	if err != nil {
 		return nil, err
 	}
