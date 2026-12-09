@@ -54,6 +54,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/metrics"
 	"github.com/mrchypark/goauthy/internal/oauth"
 	"github.com/mrchypark/goauthy/internal/oidc"
+	"github.com/mrchypark/goauthy/internal/pamhttp"
 	"github.com/mrchypark/goauthy/internal/passkey"
 	"github.com/mrchypark/goauthy/internal/rbac"
 	"github.com/mrchypark/goauthy/internal/recovery"
@@ -786,6 +787,28 @@ func run() (err error) {
 	if err := oauthServer.SetConsentClients(consentClients); err != nil {
 		return fmt.Errorf("configure consent clients: %w", err)
 	}
+	ldapCfg, err := ldapConfigFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
+	if ldapCfg != nil {
+		ldapCloser, err := startLDAP(ctx, ldapCfg, identityStore, rbacStore, oauthServer, db)
+		if err != nil {
+			return fmt.Errorf("start LDAP directory: %w", err)
+		}
+		defer func() { _ = ldapCloser.Close() }()
+	}
+	var pamHandler *pamhttp.Handler
+	if pamTokenPath := os.Getenv("GOAUTHY_PAM_TOKEN_FILE"); pamTokenPath != "" {
+		pamToken, err := securefile.Read(pamTokenPath, 4096)
+		if err != nil {
+			return fmt.Errorf("read PAM token: %w", err)
+		}
+		pamHandler, err = pamhttp.New(strings.TrimSpace(string(pamToken)), identityStore, rbacStore, db)
+		if err != nil {
+			return fmt.Errorf("configure PAM endpoint: %w", err)
+		}
+	}
 	tokenEvents, tokenEventLevel, err := tokenIssuedConfigFromEnv(os.Getenv)
 	if err != nil {
 		return err
@@ -1362,6 +1385,10 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/profile", loginHandler.Profile)
 	handler.HandleFunc("GET /auth/consent", loginHandler.Consent)
 	handler.HandleFunc("POST /auth/consent", loginHandler.Consent)
+	if pamHandler != nil {
+		handler.Handle("GET /pam/preflight", pamHandler)
+		handler.Handle("POST /pam/login", pamHandler)
+	}
 	if fedcmRuntime != nil {
 		handler.Handle(fedcm.ManifestPath, fedcmRuntime.handler)
 		handler.Handle(fedcm.ConfigPath, fedcmRuntime.handler)

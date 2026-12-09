@@ -57,6 +57,9 @@ func Document(issuer string, features Features) ([]byte, error) {
 			return nil, fmt.Errorf("build API contract: %w", err)
 		}
 	}
+	if err := addPAMOperations(doc); err != nil {
+		return nil, fmt.Errorf("build PAM contract: %w", err)
+	}
 	if err := addAuthCollectionOperations(doc); err != nil {
 		return nil, fmt.Errorf("build API contract: %w", err)
 	}
