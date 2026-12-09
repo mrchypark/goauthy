@@ -804,7 +804,15 @@ func run() (err error) {
 		if err != nil {
 			return fmt.Errorf("read PAM token: %w", err)
 		}
-		pamHandler, err = pamhttp.New(strings.TrimSpace(string(pamToken)), identityStore, rbacStore, db)
+		var nssToken string
+		if nssTokenPath := os.Getenv("GOAUTHY_NSS_TOKEN_FILE"); nssTokenPath != "" {
+			data, readErr := os.ReadFile(nssTokenPath)
+			if readErr != nil {
+				return fmt.Errorf("read NSS token: %w", readErr)
+			}
+			nssToken = strings.TrimSpace(string(data))
+		}
+		pamHandler, err = pamhttp.New(strings.TrimSpace(string(pamToken)), nssToken, identityStore, rbacStore, db)
 		if err != nil {
 			return fmt.Errorf("configure PAM endpoint: %w", err)
 		}

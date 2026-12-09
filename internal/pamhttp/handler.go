@@ -38,23 +38,28 @@ type DB interface {
 type Handler struct {
 	identity IdentityStore
 	rbac     RBACStore
-	token    string
+	pamToken string
+	nssToken string
 	db       DB
 }
 
-func New(token string, identityStore IdentityStore, rbacStore RBACStore, db DB) (*Handler, error) {
-	if len(token) < 32 {
+func New(pamToken, nssToken string, identityStore IdentityStore, rbacStore RBACStore, db DB) (*Handler, error) {
+	if len(pamToken) < 32 {
 		return nil, errors.New("PAM token must be at least 32 bytes")
+	}
+	if nssToken != "" && len(nssToken) < 32 {
+		return nil, errors.New("NSS token must be at least 32 bytes")
 	}
 	if identityStore == nil || rbacStore == nil || db == nil {
 		return nil, errors.New("PAM stores are required")
 	}
-	return &Handler{identity: identityStore, rbac: rbacStore, token: token, db: db}, nil
+	return &Handler{identity: identityStore, rbac: rbacStore, pamToken: pamToken, nssToken: nssToken, db: db}, nil
 }
 
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if !h.authorized(r) {
+	kind := h.authorize(r)
+	if kind == "" {
 		h.write(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 		return
 	}
@@ -67,6 +72,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		h.write(w, http.StatusOK, map[string]any{"version": 1, "login": "/pam/login"})
 	case "/pam/login":
+		if kind != "pam" {
+			h.write(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+			return
+		}
 		if r.Method != http.MethodPost {
 			w.Header().Set("Allow", http.MethodPost)
 			h.write(w, http.StatusMethodNotAllowed, map[string]any{"error": "method not allowed"})
@@ -85,16 +94,19 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) authorized(r *http.Request) bool {
+func (h *Handler) authorize(r *http.Request) string {
 	header := r.Header.Get("Authorization")
 	if !strings.HasPrefix(header, "Bearer ") {
-		return false
+		return ""
 	}
 	presented := strings.TrimPrefix(header, "Bearer ")
-	if len(presented) != len(h.token) {
-		return false
+	if len(presented) == len(h.pamToken) && subtle.ConstantTimeCompare([]byte(presented), []byte(h.pamToken)) == 1 {
+		return "pam"
 	}
-	return subtle.ConstantTimeCompare([]byte(presented), []byte(h.token)) == 1
+	if h.nssToken != "" && len(presented) == len(h.nssToken) && subtle.ConstantTimeCompare([]byte(presented), []byte(h.nssToken)) == 1 {
+		return "nss"
+	}
+	return ""
 }
 
 type loginRequest struct {

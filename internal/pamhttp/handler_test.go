@@ -54,7 +54,7 @@ func (f fakeRBAC) ResolvePrincipal(context.Context, string) (rbac.Principal, err
 func testHandler(t *testing.T, pam bool) (*Handler, string) {
 	t.Helper()
 	const token = "0123456789abcdef0123456789abcdef"
-	h, err := New(token, fakeIdentity{}, fakeRBAC{pam: pam}, fakeDB{})
+	h, err := New(token, "", fakeIdentity{}, fakeRBAC{pam: pam}, fakeDB{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,8 +121,33 @@ func TestPAMRequiresRole(t *testing.T) {
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
-	if _, err := New("short", fakeIdentity{}, fakeRBAC{}, fakeDB{}); err == nil {
+	if _, err := New("short", "", fakeIdentity{}, fakeRBAC{}, fakeDB{}); err == nil {
 		t.Fatal("short token accepted")
+	}
+}
+
+func TestNSSTokenIsReadOnly(t *testing.T) {
+	t.Parallel()
+	const pamToken = "0123456789abcdef0123456789abcdef"
+	const nssToken = "fedcba9876543210fedcba9876543210"
+	h, err := New(pamToken, nssToken, fakeIdentity{}, fakeRBAC{pam: true}, fakeDB{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preflight := httptest.NewRecorder()
+	h.ServeHTTP(preflight, request(http.MethodGet, "/pam/preflight", "", nssToken))
+	if preflight.Code != http.StatusOK {
+		t.Fatalf("nss preflight status=%d", preflight.Code)
+	}
+	login := httptest.NewRecorder()
+	h.ServeHTTP(login, request(http.MethodPost, "/pam/login", `{"username":"alice","password":"correct"}`, nssToken))
+	if login.Code != http.StatusUnauthorized {
+		t.Fatalf("nss login status=%d", login.Code)
+	}
+	getent := httptest.NewRecorder()
+	h.ServeHTTP(getent, request(http.MethodPost, "/pam/getent", `{"kind":"passwd"}`, nssToken))
+	if getent.Code == http.StatusUnauthorized {
+		t.Fatal("nss token cannot read getent")
 	}
 }
 

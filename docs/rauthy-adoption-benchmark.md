@@ -68,7 +68,7 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | Passkeys and MFA step-up | Preview | Registration, login, and step-up exist. Resident-key and attestation parity are incomplete. | 2 |
 | Delegated group administration | Partial | Membership PATCH and delegated create/update policy exist. A three-pod Kind gate (`TestDelegatedGroupAdminHA`, before and after pod-0 replacement) is wired; its live run is not yet recorded. | 2 |
 | Consent and Terms of Service grants | Missing | No consent grant table or login consent screen. ToS acceptance is not a durable grant. | 2 |
-| LDAP server and PAM/NSS host login | Preview | `GOAUTHY_LDAP_ENABLED` serves a read-only LDAPS directory with client and user binds under `cn=<client>,ou=clients,<base>`. `GOAUTHY_PAM_TOKEN_FILE` enables `/pam/preflight`, `/pam/login`, and `/pam/getent` with stable POSIX IDs. Both paths require the `goauthy_pam` role and a local password. The host PAM/NSS module remains separate work. | 3 |
+| LDAP server and PAM/NSS host login | Preview | `GOAUTHY_LDAP_ENABLED` serves a read-only LDAPS directory with client and user binds under `cn=<client>,ou=clients,<base>`. `GOAUTHY_PAM_TOKEN_FILE` enables `/pam/preflight`, `/pam/login`, and `/pam/getent`; `GOAUTHY_NSS_TOKEN_FILE` grants a read-only getent token for host NSS modules. Both paths require the `goauthy_pam` role and a local password. The host module lives in the separate `goauthy-pam-nss` repository. | 3 |
 | Open registration | Preview | PoW and domain restrictions exist. Captcha and passkey-first registration remain open. | 2 |
 | Custom claims, roles, and scoped groups | Qualified / Preview | JWT claims and RBAC exist. Delegated assignment and full Kind evidence remain bounded. | 2 |
 
