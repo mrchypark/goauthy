@@ -55,7 +55,7 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | Metrics and slow-stage diagnostics | Preview | Internal metrics and bounded slow request/stage logs exist. External dashboards and alert contracts remain open. | 3 |
 | Rolling upgrades and mixed-version operation | Not qualified (retained) | The explicit non-qualification stays; [no-pvc-dr.md](no-pvc-dr.md) requires a quiesced, backed-up full-stop upgrade. | 3 |
 | Bootstrap reconcile | Audited | The supported contract is additive-only; removal, credential reset, and ID reuse are deliberately rejected. Details below. | 3 |
-| Rolling application log files | N/A (stdout collection) | Logging stays on process stdout/stderr; the deployment log collector owns rotation. | 3 |
+| Rolling application log files | Preview (opt-in) | `GOAUTHY_LOG_FILE` mirrors slog output into daily files with `GOAUTHY_LOG_FILE_KEEP_FOR` retention. stdout/stderr remains the default. | 3 |
 | Hiqlite 0.17, shutdown delay, backup API | N/A | GoAuthy uses Rhiza, not Hiqlite. | - |
 
 ## 4. Enterprise and passkey
@@ -141,9 +141,10 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 - Rolling upgrades: retain the explicit non-qualification. [no-pvc-dr.md](no-pvc-dr.md)
   already requires quiescing writes, a restorable backup, and no mixed-version
   peers; the manifest `RollingUpdate` strategy is not a qualified procedure.
-- Rolling log files: not implemented. Containers write to stdout/stderr and the
-  platform log collector rotates and ships them. A local file writer would add
-  a second, potentially secret-bearing sink without improving collection.
+- Rolling log files: `GOAUTHY_LOG_FILE` enables a daily file sink that mirrors
+  the same slog records as stdout/stderr. Files are created with mode 0600 and
+  pruned after `GOAUTHY_LOG_FILE_KEEP_FOR` (default 7 days, minimum 1 hour).
+  The directory must exist and is never created implicitly.
 - Bootstrap reconcile: the supported contract is additive and idempotent.
   Every replica submits a byte-identical request keyed by subject, roles, and
   groups, so Rhiza deduplicates instead of materializing one mutation per pod.
