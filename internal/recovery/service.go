@@ -263,9 +263,16 @@ func (s *Service) passwordResetTemplate(language string) EmailTemplate {
 	return defaultEmailTemplates().PasswordReset(language)
 }
 
+func (s *Service) emailStyle(ctx context.Context) emailStyle {
+	if sender, ok := s.sender.(*SMTPSender); ok {
+		return sender.resolveStyle(ctx)
+	}
+	return defaultEmailStyle()
+}
+
 func (s *Service) enqueuePasswordReset(ctx context.Context, message Message) error {
 	template := s.passwordResetTemplate(message.Language)
-	body := passwordMessageData{EmailTemplate: template, ResetURL: message.ResetURL, ExpiresAt: message.ExpiresAt.UTC().Format(time.RFC3339)}
+	body := passwordMessageData{EmailTemplate: template, Style: s.emailStyle(ctx), ResetURL: message.ResetURL, ExpiresAt: message.ExpiresAt.UTC().Format(time.RFC3339)}
 	text, err := renderPasswordText(body)
 	if err != nil {
 		return err
@@ -283,7 +290,7 @@ func (s *Service) dummyPasswordResetWork(email string) {
 	}
 	message := Message{To: email, ResetURL: s.issuer + "/auth/v1/users/reset/unavailable", ExpiresAt: s.now().UTC().Add(passwordResetLifetime)}
 	template := s.passwordResetTemplate("en")
-	body := passwordMessageData{EmailTemplate: template, ResetURL: message.ResetURL, ExpiresAt: message.ExpiresAt.Format(time.RFC3339)}
+	body := passwordMessageData{EmailTemplate: template, Style: s.emailStyle(context.Background()), ResetURL: message.ResetURL, ExpiresAt: message.ExpiresAt.Format(time.RFC3339)}
 	text, textErr := renderPasswordText(body)
 	html, htmlErr := renderPasswordHTML(body)
 	if textErr != nil || htmlErr != nil {

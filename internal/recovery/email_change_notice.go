@@ -33,7 +33,7 @@ func (s *Service) NotifyUserUpdate(ctx context.Context, result identity.UserUpda
 }
 
 var emailChangeText = texttemplate.Must(texttemplate.New("email-change.txt").Parse("{{.Header}}\n\n{{.Text}}\n{{.NewEmail}}\n\n{{.Footer}}\n"))
-var emailChangeHTML = template.Must(template.New("email-change.html").Parse(`<!doctype html><html><head><meta charset="utf-8"></head><body style="background:#f7f5ef;color:#1c2520"><h1>{{.Header}}</h1><p style="color:#4a554f">{{.Text}}</p><p style="color:#2e5241">{{.NewEmail}}</p><p style="color:#5c6660">{{.Footer}}</p></body></html>`))
+var emailChangeHTML = template.Must(template.New("email-change.html").Parse(`<!doctype html><html><head><meta charset="utf-8"></head><body style="background:{{.Style.Bg}};color:{{.Style.TextHigh}};font-family:system-ui,-apple-system,sans-serif;padding:24px;margin:0">{{if .Style.BrandName}}<p style="font-size:12px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:{{.Style.Text}};margin:0 0 8px">{{.Style.BrandName}}</p>{{end}}<h1 style="margin:0 0 12px">{{.Header}}</h1><p style="color:{{.Style.Text}}">{{.Text}}</p><p style="color:{{.Style.Action}};font-weight:600">{{.NewEmail}}</p><p style="color:{{.Style.Text}}">{{.Footer}}</p></body></html>`))
 
 func (s *SMTPSender) SendEmailChange(ctx context.Context, message EmailChangeMessage) error {
 	if s == nil || s.send == nil {
@@ -59,8 +59,9 @@ func (s *SMTPSender) SendEmailChange(ctx context.Context, message EmailChangeMes
 	}
 	data := struct {
 		EmailTemplate
+		Style    emailStyle
 		NewEmail string
-	}{copy, email}
+	}{copy, s.resolveStyle(ctx), email}
 	var text, html strings.Builder
 	if err := emailChangeText.Execute(&text, data); err != nil {
 		return err

@@ -27,9 +27,9 @@ Supported UI languages: English (`en`) and 한국어 (`ko`). Selection uses a ho
 
 HTML receives the same resolved language as JavaScript through `html.lang`; responses are no-store and vary on Cookie/Accept-Language. Translations apply only to explicit application-owned catalog keys, never to user names, provider names, identifiers, scopes, or arbitrary API data. Raw backend diagnostic details may remain English.
 
-- Home, Account, Admin and public request forms: selector reloads only explicitly classified read-only presentation pages; edited forms require confirmation before changing the cookie.
+- Home, Account, Admin, public request forms, and presentation-only reset GET pages: selector reloads only explicitly classified read-only presentation pages; edited forms require confirmation before changing the cookie.
 - Login: selector translates in place without replacing interaction/CSRF, clearing inputs, changing expiry or reloading authentication.
-- OTP/profile continuation, one-time reset and consent/callback results: consume the selected language, but do not offer unsafe reload-based selection.
+- OTP/profile continuation and consent/callback results: consume the selected language, but do not offer unsafe reload-based selection.
 - Pending mutations disable the selector. No credentials are stored to preserve forms across language changes.
 
 ## Independent review
