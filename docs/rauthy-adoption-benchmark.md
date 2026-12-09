@@ -68,7 +68,7 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | Passkeys and MFA step-up | Preview | Registration, login, and step-up exist. Resident-key and attestation parity are incomplete. | 2 |
 | Delegated group administration | Partial | Membership PATCH and delegated create/update policy exist. A three-pod Kind gate (`TestDelegatedGroupAdminHA`, before and after pod-0 replacement) is wired; its live run is not yet recorded. | 2 |
 | Consent and Terms of Service grants | Missing | No consent grant table or login consent screen. ToS acceptance is not a durable grant. | 2 |
-| LDAP server and PAM/NSS host login | Missing | Both are separate product surfaces and are not implemented. | 3 |
+| LDAP server and PAM/NSS host login | Preview | `GOAUTHY_LDAP_ENABLED` serves a read-only LDAPS directory with client and user binds under `cn=<client>,ou=clients,<base>`. `GOAUTHY_PAM_TOKEN_FILE` enables `/pam/preflight` and `/pam/login`. Both paths require the `goauthy_pam` role and a local password. NSS `getent` and the host PAM/NSS module remain separate work. | 3 |
 | Open registration | Preview | PoW and domain restrictions exist. Captcha and passkey-first registration remain open. | 2 |
 | Custom claims, roles, and scoped groups | Qualified / Preview | JWT claims and RBAC exist. Delegated assignment and full Kind evidence remain bounded. | 2 |
 
@@ -132,10 +132,12 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 
 ### Phase 3 decisions
 
-- LDAP, PAM, and NSS are not implemented in this change. Rauthy ships an LDAP
-  bind/search server and a PAM/NSS module pair; matching them requires an LDAP
-  protocol server, a host-side module, and host-level tests. They remain the
-  next Phase 3 implementation work.
+- LDAP and PAM login: implemented as a read-only LDAPS bind/search server and
+  a bearer-token `/pam/login` endpoint. Service binds use
+  the OAuth client secret; user binds use the account password and require the
+  `goauthy_pam` role. The directory exposes the fixed client subtree layout
+  with `inetOrgPerson` users and `groupOfNames` groups. POSIX numeric
+  attributes, NSS `getent`, and the host PAM/NSS module remain separate work.
 - Rolling upgrades: retain the explicit non-qualification. [no-pvc-dr.md](no-pvc-dr.md)
   already requires quiescing writes, a restorable backup, and no mixed-version
   peers; the manifest `RollingUpdate` strategy is not a qualified procedure.

@@ -51,6 +51,7 @@
 ./internal/jsonstrict	1	1.017
 ./internal/kv	1	286.949
 ./internal/login	3	688.985
+./internal/ldapdir	2	0
 ./internal/loginpolicy	3	59.763
 ./internal/logging	1	0
 ./internal/logout	3	277.645
@@ -60,6 +61,7 @@
 ./internal/netsec	2	1.047
 ./internal/notify	1	261.477
 ./internal/oauth	2	404.724
+./internal/pamhttp	1	0
 ./internal/oidc	1	39.453
 ./internal/passkey	2	69.676
 ./internal/rbac	3	248.977
