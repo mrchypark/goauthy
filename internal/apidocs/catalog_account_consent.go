@@ -38,7 +38,9 @@ func addAccountConsentOperations(doc *openapi3.T) error {
 	doc.AddOperation("/auth/consent", http.MethodGet, get)
 
 	post := &openapi3.Operation{OperationID: "consentPost", Summary: "Approve or deny a consent request", Tags: []string{"login"}, Security: browserWrite, Responses: openapi3.NewResponses()}
-	post.RequestBody = &openapi3.RequestBodyRef{Value: openapi3.NewRequestBody().WithRequired(true).WithJSONSchema(openapi3.NewObjectSchema().WithProperty("interaction", str).WithProperty("csrf_token", str).WithProperty("decision", str))}
+	formSchema := &openapi3.SchemaRef{Value: openapi3.NewObjectSchema().WithProperty("interaction", str).WithProperty("csrf_token", str).WithProperty("decision", str)}
+	post.RequestBody = &openapi3.RequestBodyRef{Value: openapi3.NewRequestBody().WithRequired(true)}
+	post.RequestBody.Value.Content = openapi3.Content{"application/x-www-form-urlencoded": openapi3.NewMediaType().WithSchemaRef(formSchema)}
 	post.AddResponse(http.StatusSeeOther, openapi3.NewResponse().WithDescription("Authorization redirect"))
 	for _, status := range []int{400, 403, 503} {
 		post.AddResponse(status, openapi3.NewResponse().WithDescription(http.StatusText(status)))
