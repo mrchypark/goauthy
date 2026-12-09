@@ -101,6 +101,7 @@ For the current wire contract and remaining consumer work, see
 | No-GoAuthy-PVC object-store recovery | Qualified | Backup/restore, empty-disk and corruption/interruption gates exist. |
 | TLS hot reload | Qualified | Certificate/CA/hostname and last-good behavior are exercised. |
 | Metrics | Preview | Dedicated listener and core OAuth/login/readiness metrics are wired; broader observability remains open. |
+| Rolling log files | Preview | Opt-in `GOAUTHY_LOG_FILE` mirrors slog output into daily 0600 files with `GOAUTHY_LOG_FILE_KEEP_FOR` retention. stdout/stderr remains the default. |
 | OpenTelemetry tracing | Preview | Exporter/startup wiring exists; production breadth and operational guidance remain incomplete. |
 | Event log | Preview | Public event records and guarded querying exist. Hash-chain verification code exists, but production append-chain wiring is not complete. |
 | SCIM outbound synchronization | Preview | User/group synchronization and deletion slices have live evidence; full SCIM/chaos contract remains open. |

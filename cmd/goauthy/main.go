@@ -45,6 +45,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/identity"
 	"github.com/mrchypark/goauthy/internal/ipblacklist"
 	"github.com/mrchypark/goauthy/internal/kv"
+	"github.com/mrchypark/goauthy/internal/logging"
 	"github.com/mrchypark/goauthy/internal/login"
 	"github.com/mrchypark/goauthy/internal/loginpolicy"
 	"github.com/mrchypark/goauthy/internal/logout"
@@ -135,6 +136,17 @@ func startupErrorClass(err error) string {
 }
 
 func run() (err error) {
+	logPath, logKeep, logErr := logging.FromEnv(os.Getenv)
+	if logErr != nil {
+		return logErr
+	}
+	if logPath != "" {
+		logCloser, err := logging.Configure(logPath, logKeep, os.Stderr, time.Now)
+		if err != nil {
+			return fmt.Errorf("configure log file: %w", err)
+		}
+		defer func() { _ = logCloser.Close() }()
+	}
 	registry := metrics.NewRegistry()
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
