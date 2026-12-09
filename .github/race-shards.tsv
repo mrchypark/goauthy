@@ -62,6 +62,7 @@
 ./internal/notify	1	261.477
 ./internal/oauth	2	404.724
 ./internal/pamhttp	1	0
+./internal/pamids	1	0
 ./internal/oidc	1	39.453
 ./internal/passkey	2	69.676
 ./internal/rbac	3	248.977

@@ -365,6 +365,7 @@ func (s *Server) directoryEntries(ctx context.Context, state bindState) ([]entry
 	users := make([]userEntry, 0, len(subjects))
 	type groupMember struct{ dn, uid string }
 	groupMembers := map[string][]groupMember{}
+	primaryGID := map[string]int64{}
 	for _, subject := range subjects {
 		profile, err := s.identity.AccountProfileBySubject(ctx, subject)
 		if err != nil {
@@ -435,10 +436,24 @@ func (s *Server) directoryEntries(ctx context.Context, state bindState) ([]entry
 		}
 		entries = append(entries, entry{dn: dn, attrs: attrs})
 	}
+	// A POSIX account needs a primary group entry that carries its gidNumber.
+	// Synthesize one named after the uid unless a real RBAC group already uses
+	// that name.
+	for _, user := range users {
+		if _, exists := groupMembers[user.uidName]; exists {
+			continue
+		}
+		groupMembers[user.uidName] = []groupMember{{dn: s.userDN(user.uidName, state.clientID), uid: user.uidName}}
+		primaryGID[user.uidName] = user.gid
+	}
 	for group, members := range groupMembers {
-		gid, err := s.ids.EnsureGroupID(ctx, group)
-		if err != nil {
-			return nil, err
+		gid, ok := primaryGID[group]
+		if !ok {
+			allocated, err := s.ids.EnsureGroupID(ctx, group)
+			if err != nil {
+				return nil, err
+			}
+			gid = allocated
 		}
 		dns := make([]string, 0, len(members))
 		uids := make([]string, 0, len(members))

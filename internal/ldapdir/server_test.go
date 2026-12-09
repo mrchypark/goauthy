@@ -127,7 +127,7 @@ func TestLDAPBindAndSearch(t *testing.T) {
 		t.Fatalf("user bind: %v", err)
 	}
 	result, err := conn.Search(ldap.NewSearchRequest(clientDN, ldap.ScopeWholeSubtree, ldap.NeverDerefAliases, 0, 0, false, "(objectClass=*)", []string{"uid", "cn", "mail", "memberOf", "uidNumber", "gidNumber", "homeDirectory"}, nil))
-	if err != nil || len(result.Entries) != 2 {
+	if err != nil || len(result.Entries) != 3 {
 		t.Fatalf("user search entries=%d err=%v", len(result.Entries), err)
 	}
 	var userEntry *ldap.Entry
