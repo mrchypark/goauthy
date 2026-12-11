@@ -30,7 +30,9 @@ PUT    /auth/v1/user-tables/{collection_id}
 DELETE /auth/v1/user-tables/{collection_id}
 ```
 
-The administrator console manages user tables inside **Service users** at `/auth/v1/admin/users`. Each table has its own identifier, additional fields, registration policy, and authentication methods. A user table has no separate active state; OAuth clients control which services can use it for sign-in.
+The administrator console manages user tables inside **Service users** at `/auth/v1/admin/users`. Each table has its own identifier, additional fields, registration policy, and authentication methods. A user table has no separate active state. Direct user-table pages remain available according to the table's registration policy, authentication methods, selected providers, and account state.
+
+Rows that were already disabled before this release remain blocked. An authorized `PUT /auth/v1/user-tables/{collection_id}` request with the current `If-Match` revision and the deprecated member `"enabled": true` re-enables such a legacy row. The deprecated member is ignored by the current UI and API responses, and `"enabled": false` is rejected. New tables are always available.
 
 `GET /auth/v1/user-table-providers` returns the enabled provider IDs, display names, and logo URLs available for selection.
 

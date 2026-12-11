@@ -1,5 +1,6 @@
 // User table definitions. admin.js supplies api, shell, and esc.
 const loginCollectionsEndpoint = '/auth/v1/user-tables';
+let loginCollectionFieldToken = 0;
 
 async function userTablesPanel() {
 	const t = globalThis.GoAuthyI18n?.t || ((key, values = {}) => String(key).replace(/\{(\w+)\}/g, (_, name) => Object.hasOwn(values, name) ? String(values[name]) : `{${name}}`));
@@ -89,7 +90,8 @@ function loginCollectionFieldRow(field = {}, index = 0, t = key => key, autoKey 
   const supportsMax = ['string', 'email', 'url'].includes(type);
   const maxHidden = supportsMax ? '' : ' hidden';
   const optionsHidden = type === 'select' ? '' : ' hidden';
-  return `<section class="collection-field" data-login-field="${index}" data-login-field-key-auto="${autoKey}" aria-labelledby="login-field-title-${index}"><div class="collection-field__header"><h3 id="login-field-title-${index}" data-login-field-title>${esc(t('Field {number}', {number: index + 1}))}</h3><button type="button" class="collection-field__remove" data-login-remove-field>${h('Remove field')}</button></div><div class="collection-field__body"><div class="collection-field__primary"><label>${h('Display name')}<input data-login-field-label maxlength="64" value="${esc(label)}"></label><label class="collection-field__type">${h('Type')}<select data-login-field-type><option value="string"${type === 'string' ? ' selected' : ''}>string</option><option value="email"${type === 'email' ? ' selected' : ''}>email</option><option value="url"${type === 'url' ? ' selected' : ''}>url</option><option value="number"${type === 'number' ? ' selected' : ''}>number</option><option value="boolean"${type === 'boolean' ? ' selected' : ''}>boolean</option><option value="date"${type === 'date' ? ' selected' : ''}>date</option><option value="select"${type === 'select' ? ' selected' : ''}>select</option></select></label></div><div class="collection-field__secondary"><label class="collection-field__id">${h('ID')} <span class="hint">${h('Auto from display name')}</span><input data-login-field-name required pattern="[a-z][a-z0-9_]{1,31}" value="${esc(name)}"></label><label data-login-field-max-row${maxHidden}>${h('Max length')}<input data-login-field-max type="number" min="1" max="1024" value="${esc(maxLength)}"${supportsMax ? '' : ' disabled'}></label><label class="collection-field__required checks"><input data-login-field-required type="checkbox"${field.required ? ' checked' : ''}> ${h('Required')}</label></div><label class="collection-field__options" data-login-field-options-row${optionsHidden}>${h('Options')} <span class="hint">${h('Comma-separated values for select fields.')}</span><input data-login-field-options value="${esc(options)}"${type === 'select' ? '' : ' disabled'}></label></div></section>`;
+  const token = ++loginCollectionFieldToken;
+  return `<section class="collection-field" data-login-field="${index}" data-login-field-token="${token}" data-login-field-key-auto="${autoKey}" aria-labelledby="login-field-title-${token}"><div class="collection-field__header"><h3 id="login-field-title-${token}" data-login-field-title>${esc(t('Field {number}', {number: index + 1}))}</h3><button type="button" class="collection-field__remove" data-login-remove-field>${h('Remove field')}</button></div><div class="collection-field__body"><div class="collection-field__primary"><label>${h('Display name')}<input data-login-field-label maxlength="64" value="${esc(label)}"></label><label class="collection-field__type">${h('Type')}<select data-login-field-type><option value="string"${type === 'string' ? ' selected' : ''}>string</option><option value="email"${type === 'email' ? ' selected' : ''}>email</option><option value="url"${type === 'url' ? ' selected' : ''}>url</option><option value="number"${type === 'number' ? ' selected' : ''}>number</option><option value="boolean"${type === 'boolean' ? ' selected' : ''}>boolean</option><option value="date"${type === 'date' ? ' selected' : ''}>date</option><option value="select"${type === 'select' ? ' selected' : ''}>select</option></select></label></div><div class="collection-field__secondary"><label class="collection-field__id">${h('ID')} <span class="hint">${h('Auto from display name')}</span><input data-login-field-name required pattern="[a-z][a-z0-9_]{1,31}" value="${esc(name)}"></label><label data-login-field-max-row${maxHidden}>${h('Max length')}<input data-login-field-max type="number" min="1" max="1024" value="${esc(maxLength)}"${supportsMax ? '' : ' disabled'}></label><label class="collection-field__required checks"><input data-login-field-required type="checkbox"${field.required ? ' checked' : ''}> ${h('Required')}</label></div><label class="collection-field__options" data-login-field-options-row${optionsHidden}>${h('Options')} <span class="hint">${h('Comma-separated values for select fields.')}</span><input data-login-field-options value="${esc(options)}"${type === 'select' ? '' : ' disabled'}></label></div></section>`;
 }
 
 function loginCollectionDefaultFields() {
@@ -104,6 +106,16 @@ function loginCollectionFieldKeyFromDisplayName(value, fallback) {
   const slug = String(value ?? '').trim().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
     .replace(/[^a-z0-9]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32).replace(/_+$/g, '');
   return /^[a-z]/.test(slug) && slug.length >= 2 ? slug : fallback;
+}
+
+function loginCollectionUniqueFieldKey(candidate, used, fallback) {
+  const base = candidate || fallback;
+  if (!used.has(base)) return base;
+  for (let suffix = 2; ; suffix += 1) {
+    const tail = '_' + suffix;
+    const key = base.slice(0, 32 - tail.length) + tail;
+    if (!used.has(key)) return key;
+  }
 }
 
 async function loginCollectionForm(current, t = key => key) {
@@ -155,9 +167,12 @@ async function loginCollectionForm(current, t = key => key) {
     if (optionsRow) optionsRow.hidden = type !== 'select';
   };
   const syncFields = () => fields.querySelectorAll('.collection-field').forEach(syncField);
+  const fieldNames = () => [...fields.querySelectorAll('[data-login-field-name]')].map(input => input.value.trim()).filter(Boolean);
   document.getElementById('add-login-field').onclick = () => {
     if (fields.querySelectorAll('.collection-field').length >= 32) return;
-    fields.insertAdjacentHTML('beforeend', loginCollectionFieldRow({}, fields.querySelectorAll('.collection-field').length, t, true));
+    const count = fields.querySelectorAll('.collection-field').length;
+    const fallback = loginCollectionUniqueFieldKey(`field_${count + 1}`, new Set(fieldNames()), `field_${count + 1}`);
+    fields.insertAdjacentHTML('beforeend', loginCollectionFieldRow({name: fallback}, count, t, true));
     renumber();
     syncFields();
   };
@@ -180,7 +195,11 @@ async function loginCollectionForm(current, t = key => key) {
     if (!event.target.matches('[data-login-field-label]') || row.dataset.loginFieldKeyAuto !== 'true' || row.dataset.loginFieldKeyEdited === 'true') return;
     const rows = [...fields.querySelectorAll('.collection-field')];
     const name = row.querySelector('[data-login-field-name]');
-    if (name) name.value = loginCollectionFieldKeyFromDisplayName(event.target.value, `field_${rows.indexOf(row) + 1}`);
+    if (name) {
+      const fallback = `field_${rows.indexOf(row) + 1}`;
+      const used = new Set([...fields.querySelectorAll('[data-login-field-name]')].filter(input => input !== name).map(input => input.value.trim()).filter(Boolean));
+      name.value = loginCollectionUniqueFieldKey(loginCollectionFieldKeyFromDisplayName(event.target.value, fallback), used, fallback);
+    }
   };
   renumber();
   syncFields();
@@ -207,6 +226,11 @@ async function loginCollectionForm(current, t = key => key) {
         if (type === 'select') field.options = row.querySelector('[data-login-field-options]').value.split(',').map(value => value.trim()).filter(Boolean);
         return field;
       });
+      const fieldIDs = new Set();
+      for (const field of fieldsValue) {
+        if (fieldIDs.has(field.name)) throw Error(t('Field IDs must be unique.'));
+        fieldIDs.add(field.name);
+      }
       const nameValue = document.getElementById('login-collection-name').value.trim();
       const idInput = document.getElementById('login-collection-id');
       if (!edit && !idInput.value.trim() && nameValue) idInput.value = loginCollectionIDFromName(nameValue);

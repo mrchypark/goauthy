@@ -126,6 +126,60 @@ func TestUsernameCollectionFieldsAndDefinitionGuards(t *testing.T) {
 	}
 }
 
+func TestLegacyDisabledDefinitionRemainsBlocked(t *testing.T) {
+	s, ctx := testStore(t)
+	legacyFalse := false
+	invalid := emailCollection()
+	invalid.ID = "legacy-disabled"
+	invalid.LegacyEnabled = &legacyFalse
+	if _, err := validateDefinition(invalid, true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("legacy enabled=false error=%v", err)
+	}
+	created, err := s.CreateDefinition(ctx, emailCollection(), allowAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Register(ctx, created.ID, RegistrationInput{
+		Identifier: "alice@example.test", Password: "X7!cobalt-river", PasswordConfirmation: "X7!cobalt-river",
+		Fields: map[string]any{"display_name": "Alice", "plan": "pro"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.Authenticate(ctx, created.ID, "alice@example.test", "X7!cobalt-river")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "disable-legacy-user-table", SQL: `UPDATE login_collection_definitions SET enabled=0 WHERE id=?`, Args: []any{created.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	definition, err := s.GetDefinition(ctx, created.ID, allowAll())
+	if err != nil || definition.Enabled {
+		t.Fatalf("definition=%+v err=%v", definition, err)
+	}
+	if _, err := s.PublicDefinition(ctx, created.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("public definition error=%v", err)
+	}
+	if _, err := s.Authenticate(ctx, created.ID, "alice@example.test", "X7!cobalt-river"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("authenticate error=%v", err)
+	}
+	if _, err := s.Register(ctx, created.ID, RegistrationInput{Identifier: "bob@example.test", Password: "X7!cobalt-river", PasswordConfirmation: "X7!cobalt-river", Fields: map[string]any{"display_name": "Bob", "plan": "basic"}}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("register error=%v", err)
+	}
+	if _, err := s.UserForToken(ctx, created.ID, session.Token); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("session error=%v", err)
+	}
+	legacyTrue := true
+	recovery := emailCollection()
+	recovery.LegacyEnabled = &legacyTrue
+	updated, err := s.UpdateDefinition(ctx, created.ID, created.Revision, recovery, allowAll())
+	if err != nil || !updated.Enabled {
+		t.Fatalf("legacy recovery=%+v err=%v", updated, err)
+	}
+	if _, err := s.PublicDefinition(ctx, created.ID); err != nil {
+		t.Fatalf("recovered public definition error=%v", err)
+	}
+}
+
 func TestDefinitionValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name string
