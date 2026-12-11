@@ -175,7 +175,7 @@ func TestAPIKeyMethodIsPerCollection(t *testing.T) {
 
 func TestAPIKeyOnlySignupOmitsPasswordFields(t *testing.T) {
 	s, _, handler, ctx := testHandler(t)
-	def := DefinitionInput{ID: "devices", Name: "Devices", Identifier: "email", RegistrationEnabled: true, AuthMethods: []string{"api_key"}, Enabled: true, Fields: []Field{{Name: "display_name", Type: "string", Required: true, MaxLength: 64}}}
+	def := DefinitionInput{ID: "devices", Name: "Devices", Identifier: "email", RegistrationEnabled: true, AuthMethods: []string{"api_key"}, Fields: []Field{{Name: "display_name", Type: "string", Required: true, MaxLength: 64}}}
 	if _, err := s.CreateDefinition(ctx, def, allowAll()); err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ func TestAPIKeyOnlySignupOmitsPasswordFields(t *testing.T) {
 
 func TestUsernamePageChangesIdentifierLabel(t *testing.T) {
 	s, h, _, ctx := testHandler(t)
-	def := DefinitionInput{ID: "staff", Name: "Staff", Identifier: "username", RegistrationEnabled: true, AuthMethods: []string{"password"}, Enabled: true, Fields: []Field{{Name: "employee_id", Type: "string", Required: true, MaxLength: 32}}}
+	def := DefinitionInput{ID: "staff", Name: "Staff", Identifier: "username", RegistrationEnabled: true, AuthMethods: []string{"password"}, Fields: []Field{{Name: "employee_id", Type: "string", Required: true, MaxLength: 32}}}
 	if _, err := s.CreateDefinition(ctx, def, allowAll()); err != nil {
 		t.Fatal(err)
 	}

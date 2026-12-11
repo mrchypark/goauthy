@@ -27,8 +27,8 @@ const ctx = {
     if (!options.method) {
       if (url === '/auth/v1/user-table-providers') return [{id: 'google', name: 'Google', logo_url: '/google.svg'}, {id: 'github', name: 'GitHub', logo_url: '/github.svg'}];
       if (url.endsWith('/members/users')) return [{id: 'user-1', collection_id: 'members', identifier: 'member@example.test', fields: {display_name: 'Member'}, disabled: false, created_at: '2026-12-10T00:00:00Z'}];
-      if (url.endsWith('/members')) return {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, auth_methods: ['password'], provider_ids: ['google'], enabled: true, revision: 4, fields: [{name: 'display_name', label: 'Display name', type: 'string', required: true, max_length: 64}]};
-      return [{id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, auth_methods: ['password', 'api_key'], provider_ids: ['google'], enabled: true, revision: 4, fields: []}];
+      if (url.endsWith('/members')) return {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, auth_methods: ['password'], provider_ids: ['google'], revision: 4, fields: [{name: 'display_name', label: 'Display name', type: 'string', required: true, max_length: 64}]};
+      return [{id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, auth_methods: ['password', 'api_key'], provider_ids: ['google'], revision: 4, fields: []}];
     }
     return {};
   },
@@ -52,10 +52,12 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   assert.equal(element('user-table-account-status').textContent, '1 accounts');
   await ctx.loginCollections();
   assert.match(element('login-collection-list').innerHTML, /Members/);
+  assert.doesNotMatch(element('login-collection-list').innerHTML, /<th>Status<\/th>/);
   assert.equal(element('login-collection-status').textContent, '1 user tables');
 
   await ctx.loginCollections('members', 'edit');
   assert.match(root.innerHTML, /login-collection-form/);
+  assert.doesNotMatch(root.innerHTML, /login-collection-enabled/);
   assert.match(root.innerHTML, /display_name/);
   assert.match(root.innerHTML, /data-login-provider/);
   assert.match(root.innerHTML, /Google/);
@@ -63,7 +65,6 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   element('login-collection-name').value = 'Members';
   element('login-collection-identifier').value = 'email';
   element('login-collection-registration').checked = true;
-  element('login-collection-enabled').checked = true;
   element('login-collection-method-password').checked = true;
   element('login-collection-method-api-key').checked = true;
   element('login-provider-google').value = 'google';
@@ -88,6 +89,7 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   assert.equal(body.identifier, 'email');
   assert.deepEqual(body.auth_methods, ['password', 'api_key']);
   assert.deepEqual(body.provider_ids, ['google']);
+  assert.equal(body.enabled, undefined);
   assert.equal(body.fields[0].max_length, 64);
   assert.equal(ctx.location.href, '/auth/v1/admin/user-tables');
 })();

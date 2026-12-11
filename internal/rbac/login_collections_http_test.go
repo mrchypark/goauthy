@@ -17,12 +17,15 @@ func TestLoginCollectionsHTTPAdminCRUD(t *testing.T) {
 	if err := h.BindLoginCollections(logincollection.NewStore(store.db)); err != nil {
 		t.Fatal(err)
 	}
-	create := `{"id":"members","name":"Members","identifier":"email","registration_enabled":true,"auth_methods":["password"],"provider_ids":["google"],"fields":[{"name":"display_name","label":"Display name","type":"string","required":true,"max_length":64}],"enabled":true}`
+	create := `{"id":"members","name":"Members","identifier":"email","registration_enabled":true,"auth_methods":["password"],"provider_ids":["google"],"fields":[{"name":"display_name","label":"Display name","type":"string","required":true,"max_length":64}]}`
 	request := authCollectionRequest(http.MethodPost, "/auth/v1/user-tables", create, cookie, csrf)
 	response := httptest.NewRecorder()
 	h.LoginCollections(response, request)
 	if response.Code != http.StatusCreated || response.Header().Get("ETag") != `"1"` {
 		t.Fatalf("create status=%d etag=%q body=%s", response.Code, response.Header().Get("ETag"), response.Body.String())
+	}
+	if strings.Contains(response.Body.String(), `"enabled"`) {
+		t.Fatalf("user table response exposes activation state: %s", response.Body.String())
 	}
 	var created logincollection.Definition
 	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil {
@@ -37,7 +40,7 @@ func TestLoginCollectionsHTTPAdminCRUD(t *testing.T) {
 	if response.Code != http.StatusOK || response.Body.String() == "[]\n" {
 		t.Fatalf("list status=%d body=%s", response.Code, response.Body.String())
 	}
-	update := `{"name":"Members","identifier":"email","registration_enabled":false,"auth_methods":["password"],"provider_ids":["google"],"fields":[{"name":"display_name","label":"Display name","type":"string","required":true,"max_length":64}],"enabled":true}`
+	update := `{"name":"Members","identifier":"email","registration_enabled":false,"auth_methods":["password"],"provider_ids":["google"],"fields":[{"name":"display_name","label":"Display name","type":"string","required":true,"max_length":64}]}`
 	request = authCollectionRequestWithPath(http.MethodPut, "/auth/v1/user-tables/members", update, cookie, csrf, map[string]string{"collection_id": "members"})
 	request.Header.Set("If-Match", `"1"`)
 	response = httptest.NewRecorder()
@@ -61,7 +64,7 @@ func TestLoginCollectionUsersHTTP(t *testing.T) {
 	if err := h.BindLoginCollections(loginStore); err != nil {
 		t.Fatal(err)
 	}
-	create := `{"id":"members","name":"Members","identifier":"email","registration_enabled":true,"auth_methods":["password"],"provider_ids":[],"fields":[],"enabled":true}`
+	create := `{"id":"members","name":"Members","identifier":"email","registration_enabled":true,"auth_methods":["password"],"provider_ids":[],"fields":[]}`
 	request := authCollectionRequest(http.MethodPost, "/auth/v1/user-tables", create, cookie, csrf)
 	response := httptest.NewRecorder()
 	h.LoginCollections(response, request)

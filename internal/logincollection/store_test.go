@@ -29,7 +29,7 @@ func allowAll() func() (string, []any) { return func() (string, []any) { return 
 func emailCollection() DefinitionInput {
 	return DefinitionInput{
 		ID: "members", Name: "Members", Identifier: "email", RegistrationEnabled: true,
-		AuthMethods: []string{"password"}, Enabled: true,
+		AuthMethods: []string{"password"},
 		Fields: []Field{
 			{Name: "display_name", Label: "Display name", Type: "string", Required: true, MaxLength: 64},
 			{Name: "plan", Label: "Plan", Type: "select", Required: false, Options: []string{"basic", "pro"}},
@@ -90,7 +90,7 @@ func TestPasswordOnlyCollectionRegistrationLoginAndLogout(t *testing.T) {
 
 func TestUsernameCollectionFieldsAndDefinitionGuards(t *testing.T) {
 	s, ctx := testStore(t)
-	def := DefinitionInput{ID: "staff", Name: "Staff", Identifier: "username", RegistrationEnabled: true, AuthMethods: []string{"password"}, Enabled: true, Fields: []Field{{Name: "employee_id", Type: "string", Required: true, MaxLength: 32}}}
+	def := DefinitionInput{ID: "staff", Name: "Staff", Identifier: "username", RegistrationEnabled: true, AuthMethods: []string{"password"}, Fields: []Field{{Name: "employee_id", Type: "string", Required: true, MaxLength: 32}}}
 	created, err := s.CreateDefinition(ctx, def, allowAll())
 	if err != nil {
 		t.Fatal(err)
@@ -131,14 +131,14 @@ func TestDefinitionValidation(t *testing.T) {
 		name string
 		in   DefinitionInput
 	}{
-		{"unsupported auth", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"oauth2"}, Enabled: true}},
-		{"duplicate auth", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password", "password"}, Enabled: true}},
-		{"missing identifier", DefinitionInput{ID: "bad", Name: "Bad", AuthMethods: []string{"password"}, Enabled: true}},
-		{"reserved field", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, Enabled: true, Fields: []Field{{Name: "password", Type: "string"}}}},
-		{"invalid select", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, Enabled: true, Fields: []Field{{Name: "choice", Type: "select"}}}},
-		{"duplicate provider", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, ProviderIDs: []string{"google", "google"}, Enabled: true}},
-		{"invalid provider", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, ProviderIDs: []string{"bad provider"}, Enabled: true}},
-		{"no authentication", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", Enabled: true}},
+		{"unsupported auth", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"oauth2"}}},
+		{"duplicate auth", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password", "password"}}},
+		{"missing identifier", DefinitionInput{ID: "bad", Name: "Bad", AuthMethods: []string{"password"}}},
+		{"reserved field", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, Fields: []Field{{Name: "password", Type: "string"}}}},
+		{"invalid select", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, Fields: []Field{{Name: "choice", Type: "select"}}}},
+		{"duplicate provider", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, ProviderIDs: []string{"google", "google"}}},
+		{"invalid provider", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, ProviderIDs: []string{"bad provider"}}},
+		{"no authentication", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := validateDefinition(tc.in, true); !errors.Is(err, ErrInvalid) {

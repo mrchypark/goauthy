@@ -64,7 +64,6 @@ type Definition struct {
 	AuthMethods         []string `json:"auth_methods"`
 	ProviderIDs         []string `json:"provider_ids"`
 	Fields              []Field  `json:"fields"`
-	Enabled             bool     `json:"enabled"`
 	Revision            int64    `json:"revision"`
 }
 
@@ -76,7 +75,6 @@ type DefinitionInput struct {
 	AuthMethods         []string `json:"auth_methods"`
 	ProviderIDs         []string `json:"provider_ids"`
 	Fields              []Field  `json:"fields"`
-	Enabled             bool     `json:"enabled"`
 }
 
 type RegistrationInput struct {
@@ -224,8 +222,8 @@ func (s *Store) CreateDefinition(ctx context.Context, in DefinitionInput, guard 
 	requestArgs = append(requestArgs, in.ID)
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-definition-create-" + randomID(),
-		SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision,enabled,created_at_unix_ms,updated_at_unix_ms)
-			SELECT ?,?,?,?,?,?,?,1,1,?,? WHERE (` + g + `) AND NOT EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=?)`,
+		SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision,created_at_unix_ms,updated_at_unix_ms)
+			SELECT ?,?,?,?,?,?,?,1,?,? WHERE (` + g + `) AND NOT EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=?)`,
 		Args: requestArgs,
 	})
 	if err != nil {
@@ -240,7 +238,7 @@ func (s *Store) CreateDefinition(ctx context.Context, in DefinitionInput, guard 
 		}
 		return Definition{}, ErrUnauthorized
 	}
-	return Definition{ID: in.ID, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, Fields: in.Fields, Enabled: true, Revision: 1}, nil
+	return Definition{ID: in.ID, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, Fields: in.Fields, Revision: 1}, nil
 }
 
 func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64, in DefinitionInput, guard func() (string, []any)) (Definition, error) {
@@ -272,7 +270,7 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	providerIDs, _ := json.Marshal(in.ProviderIDs)
 	g, args := collectionGuard(guard)
 	now := s.now().UTC().UnixMilli()
-	params := []any{in.Name, in.Identifier, boolInt(in.RegistrationEnabled), string(methods), string(providerIDs), string(fields), boolInt(in.Enabled), now, id, revision}
+	params := []any{in.Name, in.Identifier, boolInt(in.RegistrationEnabled), string(methods), string(providerIDs), string(fields), now, id, revision}
 	params = append(params, args...)
 	schemaChanged := old.Identifier != in.Identifier || !reflect.DeepEqual(old.Fields, in.Fields)
 	noUsers := ""
@@ -282,7 +280,7 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	}
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-definition-update-" + randomID(),
-		SQL:       `UPDATE login_collection_definitions SET name=?,identifier=?,registration_enabled=?,auth_methods_json=?,provider_ids_json=?,fields_json=?,enabled=?,revision=revision+1,updated_at_unix_ms=? WHERE id=? AND revision=? AND (` + g + `)` + noUsers,
+		SQL:       `UPDATE login_collection_definitions SET name=?,identifier=?,registration_enabled=?,auth_methods_json=?,provider_ids_json=?,fields_json=?,revision=revision+1,updated_at_unix_ms=? WHERE id=? AND revision=? AND (` + g + `)` + noUsers,
 		Args:      params,
 	})
 	if err != nil {
@@ -291,13 +289,13 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	if result.RowsAffected != 1 {
 		return Definition{}, ErrConflict
 	}
-	return Definition{ID: id, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, Fields: in.Fields, Enabled: in.Enabled, Revision: revision + 1}, nil
+	return Definition{ID: id, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, Fields: in.Fields, Revision: revision + 1}, nil
 }
 
 func (s *Store) GetDefinition(ctx context.Context, id string, guard func() (string, []any)) (Definition, error) {
 	g, args := collectionGuard(guard)
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,enabled,revision FROM login_collection_definitions WHERE id=? AND (` + g + `)`,
+		SQL:  `SELECT id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision FROM login_collection_definitions WHERE id=? AND (` + g + `)`,
 		Args: append([]any{id}, args...), Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -312,7 +310,7 @@ func (s *Store) GetDefinition(ctx context.Context, id string, guard func() (stri
 func (s *Store) ListDefinitions(ctx context.Context, guard func() (string, []any)) ([]Definition, error) {
 	g, args := collectionGuard(guard)
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,enabled,revision FROM login_collection_definitions WHERE (` + g + `) ORDER BY id`,
+		SQL:  `SELECT id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision FROM login_collection_definitions WHERE (` + g + `) ORDER BY id`,
 		Args: args, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -353,7 +351,7 @@ func (s *Store) ListUsers(ctx context.Context, collectionID string, guard func()
 
 func (s *Store) UserByID(ctx context.Context, collectionID, userID string) (User, error) {
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT u.id,u.collection_id,u.identifier,'',COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.collection_id=? AND u.id=? AND d.enabled=1`,
+		SQL:  `SELECT u.id,u.collection_id,u.identifier,'',COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u WHERE u.collection_id=? AND u.id=?`,
 		Args: []any{collectionID, userID}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -400,7 +398,7 @@ func (s *Store) FindExternalUser(ctx context.Context, collectionID, providerID, 
 		SQL: `SELECT u.id,u.collection_id,u.identifier,'',COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms
 			FROM login_collection_external_links l
 			JOIN login_collection_users u ON u.id=l.user_id AND u.collection_id=l.collection_id
-			JOIN login_collection_definitions d ON d.id=u.collection_id AND d.enabled=1
+			JOIN login_collection_definitions d ON d.id=u.collection_id
 			WHERE l.collection_id=? AND l.provider_id=? AND l.external_key=?
 			AND EXISTS(SELECT 1 FROM json_each(d.provider_ids_json) j WHERE j.value=l.provider_id)`,
 		Args: []any{collectionID, providerID, externalKey}, Consistency: rhiza.ConsistencyLinearizable,
@@ -454,7 +452,7 @@ func (s *Store) LinkExternal(ctx context.Context, collectionID, userID, provider
 	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-external-link-" + randomID(), Statements: []rhiza.SQLStatement{{SQL: `INSERT INTO login_collection_external_links(collection_id,provider_id,external_key,user_id,linked_at_unix_ms)
 		SELECT ?,?,?,?,? WHERE EXISTS(
 			SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id
-			WHERE u.id=? AND u.collection_id=? AND u.disabled=0 AND d.enabled=1
+			WHERE u.id=? AND u.collection_id=? AND u.disabled=0
 			AND EXISTS(SELECT 1 FROM json_each(d.provider_ids_json) j WHERE j.value=?))
 		AND NOT EXISTS(SELECT 1 FROM login_collection_external_links l WHERE l.collection_id=? AND l.user_id=? AND l.provider_id=?)`,
 		Args: []any{collectionID, providerID, externalKey, userID, now, userID, collectionID, providerID, collectionID, userID, providerID}, ExpectedRowsAffected: &one}}})
@@ -495,11 +493,11 @@ func (s *Store) RegisterExternal(ctx context.Context, collectionID, providerID, 
 	one := int64(1)
 	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-external-user-create-" + id, Statements: []rhiza.SQLStatement{
 		{SQL: `INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,disabled,created_at_unix_ms,updated_at_unix_ms)
-			SELECT ?,?,?,?,NULL,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1)
+			SELECT ?,?,?,?,NULL,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.registration_enabled=1)
 			AND NOT EXISTS(SELECT 1 FROM login_collection_users u WHERE u.collection_id=? AND u.identifier=?)`,
 			Args: []any{id, collectionID, identifier, "!provider-only", string(rawFields), now, now, collectionID, collectionID, identifier}, ExpectedRowsAffected: &one},
 		{SQL: `INSERT INTO login_collection_external_links(collection_id,provider_id,external_key,user_id,linked_at_unix_ms)
-			SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1
+			SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.registration_enabled=1
 			AND EXISTS(SELECT 1 FROM json_each(d.provider_ids_json) j WHERE j.value=?))
 			AND EXISTS(SELECT 1 FROM login_collection_users u WHERE u.id=? AND u.collection_id=?)`,
 			Args: []any{collectionID, providerID, externalKey, id, now, collectionID, providerID, id, collectionID}, ExpectedRowsAffected: &one},
@@ -531,7 +529,7 @@ func (s *Store) DeleteDefinition(ctx context.Context, id string, revision int64,
 
 func (s *Store) PublicDefinition(ctx context.Context, id string) (Definition, error) {
 	d, err := s.GetDefinition(ctx, id, nil)
-	if err != nil || !d.Enabled {
+	if err != nil {
 		return Definition{}, ErrNotFound
 	}
 	return d, nil
@@ -580,7 +578,7 @@ func (s *Store) Register(ctx context.Context, collectionID string, in Registrati
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-user-create-" + id,
 		SQL: `INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,disabled,created_at_unix_ms,updated_at_unix_ms)
-			SELECT ?,?,?,?,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1)
+			SELECT ?,?,?,?,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.registration_enabled=1)
 			AND NOT EXISTS(SELECT 1 FROM login_collection_users u WHERE u.collection_id=? AND u.identifier=?)`,
 		Args: []any{id, collectionID, identifier, phc, apiKeyDigest, string(rawFields), now, now, collectionID, collectionID, identifier},
 	})
@@ -614,7 +612,7 @@ func (s *Store) Authenticate(ctx context.Context, collectionID, identifier, pass
 		return LoginSession{}, ErrUnauthorized
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT u.id,u.collection_id,u.identifier,u.password_phc,COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.collection_id=? AND u.identifier=? AND d.enabled=1`,
+		SQL:  `SELECT u.id,u.collection_id,u.identifier,u.password_phc,COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u WHERE u.collection_id=? AND u.identifier=?`,
 		Args: []any{collectionID, identifier}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -657,7 +655,7 @@ func (s *Store) AuthenticateAPIKey(ctx context.Context, collectionID, identifier
 		return LoginSession{}, ErrUnauthorized
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT u.id,u.collection_id,u.identifier,u.api_key_digest,COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.collection_id=? AND u.identifier=? AND d.enabled=1`,
+		SQL:  `SELECT u.id,u.collection_id,u.identifier,u.api_key_digest,COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u WHERE u.collection_id=? AND u.identifier=?`,
 		Args: []any{collectionID, identifier}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -697,7 +695,7 @@ func (s *Store) UserForToken(ctx context.Context, collectionID, token string) (U
 	}
 	now := s.now().UTC().UnixMilli()
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT u.id,u.collection_id,u.identifier,'',COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_sessions s JOIN login_collection_users u ON u.id=s.user_id AND u.collection_id=s.collection_id JOIN login_collection_definitions d ON d.id=s.collection_id WHERE s.token_digest=? AND s.collection_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>? AND d.enabled=1`,
+		SQL:  `SELECT u.id,u.collection_id,u.identifier,'',COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_sessions s JOIN login_collection_users u ON u.id=s.user_id AND u.collection_id=s.collection_id WHERE s.token_digest=? AND s.collection_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>?`,
 		Args: []any{digest, collectionID, now}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -825,7 +823,7 @@ func validateFieldValue(field Field, value any) (any, error) {
 }
 
 func decodeDefinition(row []any) (Definition, error) {
-	if len(row) != 9 {
+	if len(row) != 8 {
 		return Definition{}, ErrInvalid
 	}
 	id, ok1 := row[0].(string)
@@ -835,9 +833,8 @@ func decodeDefinition(row []any) (Definition, error) {
 	methodsRaw, ok5 := row[4].(string)
 	providerIDsRaw, ok6 := row[5].(string)
 	fieldsRaw, ok7 := row[6].(string)
-	enabled, ok8 := row[7].(int64)
-	revision, ok9 := row[8].(int64)
-	if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9) {
+	revision, ok8 := row[7].(int64)
+	if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8) {
 		return Definition{}, ErrInvalid
 	}
 	var methods []string
@@ -846,7 +843,7 @@ func decodeDefinition(row []any) (Definition, error) {
 	if json.Unmarshal([]byte(methodsRaw), &methods) != nil || json.Unmarshal([]byte(providerIDsRaw), &providerIDs) != nil || json.Unmarshal([]byte(fieldsRaw), &fields) != nil {
 		return Definition{}, ErrInvalid
 	}
-	return Definition{ID: id, Name: name, Identifier: identifier, RegistrationEnabled: registration == 1, AuthMethods: methods, ProviderIDs: providerIDs, Fields: fields, Enabled: enabled == 1, Revision: revision}, nil
+	return Definition{ID: id, Name: name, Identifier: identifier, RegistrationEnabled: registration == 1, AuthMethods: methods, ProviderIDs: providerIDs, Fields: fields, Revision: revision}, nil
 }
 
 func decodeUser(row []any) (User, string, error) {
