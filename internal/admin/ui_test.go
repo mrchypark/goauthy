@@ -48,6 +48,30 @@ func TestUILoginProviderNavigationAndBundle(t *testing.T) {
 	}
 }
 
+func TestUIUserTablesAreIntegratedIntoServiceUsers(t *testing.T) {
+	u, _ := NewUI(func(http.ResponseWriter, *http.Request, bool) bool { return true })
+	u.SetIssuer("https://id.example/tenant")
+	r := httptest.NewRequest(http.MethodGet, "/auth/v1/admin/users", nil)
+	r.Header.Set("Accept-Language", "ko")
+	w := httptest.NewRecorder()
+	u.ServeHTTP(w, r)
+	for _, want := range []string{`href="/tenant/auth/v1/admin/users"`, "서비스 사용자"} {
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("navigation missing %q, status=%d", want, w.Code)
+		}
+	}
+	if strings.Contains(w.Body.String(), `href="/tenant/auth/v1/admin/user-tables"`) {
+		t.Fatal("user tables must not have a separate navigation entry")
+	}
+	w = httptest.NewRecorder()
+	u.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/auth/v1/admin/app.js", nil))
+	for _, want := range []string{"function userTablesPanel()", "if(!operators)userTablesPanel()", "function loginCollections(", "/tenant/auth/v1/user-tables", "kind==='user-tables'"} {
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("bundle missing %q, status=%d", want, w.Code)
+		}
+	}
+}
+
 func TestAccessPageCommonBrand(t *testing.T) {
 	u, _ := NewUI(func(http.ResponseWriter, *http.Request, bool) bool { return false })
 	u.SetIssuer("https://id.example/tenant")
@@ -203,7 +227,7 @@ func TestUnauthorizedBrowserKeepsNavigationAndDenial(t *testing.T) {
 func TestElyAdminScreensPreserveNavigationAndAssets(t *testing.T) {
 	h, _ := NewUI(func(http.ResponseWriter, *http.Request, bool) bool { return true })
 	h.SetIssuer("https://auth.test/tenant")
-	for _, screen := range []string{"dashboard", "users", "users/new", "users/subject", "branding", "clients", "clients/new", "clients/client/theme", "roles", "groups", "api-keys", "scopes", "attributes", "collections", "collections/new", "providers", "login-providers", "login-providers/new", "login-providers/provider/edit", "sessions", "events", "blacklist", "templates"} {
+	for _, screen := range []string{"dashboard", "users", "users/new", "users/subject", "branding", "clients", "clients/new", "clients/client/theme", "roles", "groups", "api-keys", "scopes", "attributes", "collections", "collections/new", "user-tables/new", "user-tables/members/edit", "providers", "login-providers", "login-providers/new", "login-providers/provider/edit", "sessions", "events", "blacklist", "templates"} {
 		t.Run(screen, func(t *testing.T) {
 			r := httptest.NewRequest(http.MethodGet, "/auth/v1/admin/"+screen, nil)
 			r.AddCookie(&http.Cookie{Name: "goauthy_ui_locale", Value: "ko"})

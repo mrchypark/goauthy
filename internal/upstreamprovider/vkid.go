@@ -35,6 +35,12 @@ func callbackExchangeContext(ctx context.Context, state, rawQuery string, cfg Co
 	return context.WithValue(ctx, vkidDeviceIDKey{}, query.Get("device_id")), nil
 }
 
+// CallbackExchangeContext prepares provider-specific values required by the
+// token exchanger while validating the callback query.
+func CallbackExchangeContext(ctx context.Context, state, rawQuery string, cfg Config) (context.Context, error) {
+	return callbackExchangeContext(ctx, state, rawQuery, cfg)
+}
+
 func validVKIDDeviceID(value string) bool {
 	if len(value) == 0 || len(value) > 1024 {
 		return false

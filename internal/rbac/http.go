@@ -24,6 +24,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/device"
 	"github.com/mrchypark/goauthy/internal/identity"
 	"github.com/mrchypark/goauthy/internal/jsonstrict"
+	"github.com/mrchypark/goauthy/internal/logincollection"
 	"github.com/mrchypark/goauthy/internal/passkey"
 	"github.com/mrchypark/goauthy/internal/recovery"
 	"github.com/mrchypark/goauthy/internal/saas"
@@ -38,6 +39,8 @@ type Handler struct {
 	clients                       *clients.Store
 	deviceSessions                *device.Store
 	authCollections               *authcollection.Store
+	loginCollections              *logincollection.Store
+	loginCollectionProviders      func(context.Context) ([]logincollection.ProviderInfo, error)
 	connectionResourceAuthorizer  func(*http.Request, string) (string, func() (string, []any), error)
 	browser                       *browser.Store
 	identity                      *identity.Store

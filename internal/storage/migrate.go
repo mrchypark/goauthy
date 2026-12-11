@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 120
+const schemaVersion = 122
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -477,6 +477,12 @@ func Migrate(ctx context.Context, db Database) error {
 	}
 	if err := migratePAMDirectoryIDs(ctx, db); err != nil {
 		return fmt.Errorf("migrate schema v120: %w", err)
+	}
+	if err := migrateLoginCollections(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v121: %w", err)
+	}
+	if err := migrateLoginCollectionProviders(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v122: %w", err)
 	}
 	return nil
 }
@@ -4089,5 +4095,120 @@ func migrateAuthProviderDisplayOrder(ctx context.Context, db Database) error {
 		) STRICT`},
 		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(117)`},
 	}})
+	return err
+}
+
+// migrateLoginCollections adds user tables. Table users and sessions stay
+// separate from the global OIDC identity tables so each table can define its
+// own identifier, authentication methods, and additional field schema.
+func migrateLoginCollections(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=121)`, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 121 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v121", Statements: []rhiza.SQLStatement{
+		{SQL: `CREATE TABLE login_collection_definitions (
+			id TEXT PRIMARY KEY NOT NULL CHECK(length(id) BETWEEN 2 AND 64),
+			name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 128),
+			identifier TEXT NOT NULL CHECK(identifier IN ('email','username')),
+			registration_enabled INTEGER NOT NULL DEFAULT 0 CHECK(registration_enabled IN (0,1)),
+			auth_methods_json TEXT NOT NULL CHECK(length(auth_methods_json) BETWEEN 2 AND 256 AND json_valid(auth_methods_json) AND json_type(auth_methods_json)='array'),
+			fields_json TEXT NOT NULL CHECK(length(fields_json) BETWEEN 2 AND 16384 AND json_valid(fields_json) AND json_type(fields_json)='array'),
+			revision INTEGER NOT NULL CHECK(revision >= 1),
+			enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+			created_at_unix_ms INTEGER NOT NULL CHECK(created_at_unix_ms >= 0),
+			updated_at_unix_ms INTEGER NOT NULL CHECK(updated_at_unix_ms >= created_at_unix_ms)
+		) STRICT`},
+		{SQL: `CREATE TABLE login_collection_users (
+			id TEXT PRIMARY KEY NOT NULL CHECK(length(id) BETWEEN 1 AND 64),
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			identifier TEXT NOT NULL CHECK(length(identifier) BETWEEN 1 AND 254),
+			password_phc TEXT NOT NULL CHECK(length(password_phc) BETWEEN 1 AND 1024),
+			api_key_digest TEXT CHECK(api_key_digest IS NULL OR (length(api_key_digest)=43)),
+			fields_json TEXT NOT NULL CHECK(length(fields_json) BETWEEN 2 AND 32768 AND json_valid(fields_json) AND json_type(fields_json)='object'),
+			disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)),
+			created_at_unix_ms INTEGER NOT NULL CHECK(created_at_unix_ms >= 0),
+			updated_at_unix_ms INTEGER NOT NULL CHECK(updated_at_unix_ms >= created_at_unix_ms)
+		) STRICT`},
+		{SQL: `CREATE UNIQUE INDEX login_collection_users_identifier ON login_collection_users(collection_id, identifier)`},
+		{SQL: `CREATE INDEX login_collection_users_collection ON login_collection_users(collection_id, created_at_unix_ms)`},
+		{SQL: `CREATE TABLE login_collection_sessions (
+			token_digest TEXT PRIMARY KEY NOT NULL CHECK(length(token_digest) = 43),
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 64),
+			created_at_unix_ms INTEGER NOT NULL CHECK(created_at_unix_ms >= 0),
+			expires_at_unix_ms INTEGER NOT NULL CHECK(expires_at_unix_ms > created_at_unix_ms),
+			auth_method TEXT NOT NULL CHECK(auth_method IN ('password','api_key')),
+			revoked_at_unix_ms INTEGER
+		) STRICT`},
+		{SQL: `CREATE INDEX login_collection_sessions_user ON login_collection_sessions(collection_id, user_id)`},
+		{SQL: `CREATE INDEX login_collection_sessions_expiry ON login_collection_sessions(expires_at_unix_ms)`},
+		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(121)`},
+	}})
+	return err
+}
+
+func migrateLoginCollectionProviders(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=122)`, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 122 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	steps := []struct{ id, sql string }{
+		{"sessions-copy-table", `CREATE TABLE login_collection_sessions_copy (
+			token_digest TEXT PRIMARY KEY NOT NULL CHECK(length(token_digest) = 43),
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 64),
+			created_at_unix_ms INTEGER NOT NULL CHECK(created_at_unix_ms >= 0),
+			expires_at_unix_ms INTEGER NOT NULL CHECK(expires_at_unix_ms > created_at_unix_ms),
+			auth_method TEXT NOT NULL,
+			revoked_at_unix_ms INTEGER
+		) STRICT`},
+		{"sessions-copy", `INSERT INTO login_collection_sessions_copy(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method,revoked_at_unix_ms) SELECT token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method,revoked_at_unix_ms FROM login_collection_sessions`},
+		{"sessions-old-index", `DROP INDEX login_collection_sessions_user`},
+		{"sessions-expiry-index", `DROP INDEX login_collection_sessions_expiry`},
+		{"sessions-old-table", `DROP TABLE login_collection_sessions`},
+		{"sessions-table", `CREATE TABLE login_collection_sessions (
+			token_digest TEXT PRIMARY KEY NOT NULL CHECK(length(token_digest) = 43),
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 64),
+			created_at_unix_ms INTEGER NOT NULL CHECK(created_at_unix_ms >= 0),
+			expires_at_unix_ms INTEGER NOT NULL CHECK(expires_at_unix_ms > created_at_unix_ms),
+			auth_method TEXT NOT NULL CHECK(auth_method IN ('password','api_key','provider')),
+			revoked_at_unix_ms INTEGER
+		) STRICT`},
+		{"sessions-restore", `INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method,revoked_at_unix_ms) SELECT token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method,revoked_at_unix_ms FROM login_collection_sessions_copy`},
+		{"sessions-copy-drop", `DROP TABLE login_collection_sessions_copy`},
+		{"sessions-new-index", `CREATE INDEX login_collection_sessions_user ON login_collection_sessions(collection_id, user_id)`},
+		{"sessions-new-expiry", `CREATE INDEX login_collection_sessions_expiry ON login_collection_sessions(expires_at_unix_ms)`},
+		{"external-links", `CREATE TABLE login_collection_external_links (
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			provider_id TEXT NOT NULL CHECK(length(provider_id) BETWEEN 1 AND 64),
+			external_key TEXT NOT NULL CHECK(length(external_key)=43),
+			user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 64),
+			linked_at_unix_ms INTEGER NOT NULL CHECK(linked_at_unix_ms >= 0),
+			PRIMARY KEY(collection_id, provider_id, external_key),
+			UNIQUE(collection_id, user_id, provider_id)
+		) STRICT`},
+		{"external-links-index", `CREATE INDEX login_collection_external_links_user ON login_collection_external_links(collection_id, user_id)`},
+		{"marker", `INSERT INTO goauthy_schema_migrations(version) VALUES(122)`},
+	}
+	statements := make([]rhiza.SQLStatement, 0, len(steps)+1)
+	statements = append(statements, rhiza.SQLStatement{SQL: `ALTER TABLE login_collection_definitions ADD COLUMN provider_ids_json TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(provider_ids_json) AND json_type(provider_ids_json)='array')`})
+	for _, step := range steps {
+		statements = append(statements, rhiza.SQLStatement{SQL: step.sql})
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v122", Statements: statements})
 	return err
 }

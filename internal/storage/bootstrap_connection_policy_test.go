@@ -118,6 +118,22 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v120 state must not satisfy v121 readiness")
+	}
+	for range 2 {
+		if err := migrateLoginCollections(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v121 state must not satisfy v122 readiness")
+	}
+	for range 2 {
+		if err := migrateLoginCollectionProviders(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := Ready(ctx, db); err != nil {
 		t.Fatal(err)
 	}

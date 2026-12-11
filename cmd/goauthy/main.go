@@ -47,6 +47,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/kv"
 	"github.com/mrchypark/goauthy/internal/logging"
 	"github.com/mrchypark/goauthy/internal/login"
+	"github.com/mrchypark/goauthy/internal/logincollection"
 	"github.com/mrchypark/goauthy/internal/loginpolicy"
 	"github.com/mrchypark/goauthy/internal/logout"
 	"github.com/mrchypark/goauthy/internal/managedha"
@@ -965,6 +966,17 @@ func run() (err error) {
 	if err := rbacHandler.BindAuthCollections(authcollection.NewStore(db)); err != nil {
 		return fmt.Errorf("configure authentication collections: %w", err)
 	}
+	loginCollections := logincollection.NewStore(db)
+	if err := rbacHandler.BindLoginCollections(loginCollections); err != nil {
+		return fmt.Errorf("configure user tables: %w", err)
+	}
+	loginCollectionHandler, err := logincollection.NewHandler(loginCollections, issuer, func(r *http.Request) branding.Brand {
+		return branding.ResolveOptional(r.Context(), commonBrand)
+	})
+	if err != nil {
+		return fmt.Errorf("configure user table pages: %w", err)
+	}
+	loginCollectionHandler.SetPolicy(loginPolicyStore)
 	saasProviders, err := loadSaaSProviders(os.Getenv("GOAUTHY_SAAS_PROVIDERS_FILE"))
 	if err != nil {
 		return fmt.Errorf("configure SaaS providers: %w", err)
@@ -1283,6 +1295,11 @@ func run() (err error) {
 		localHooks, linkHooks,
 		oauthServer.RevokeUpstreamSessions,
 	)
+	userTableOIDCProviders := &userTableOIDCProviderSource{registry: providerRegistryStore, logos: providerLogoStore, runtime: upstreamRuntime, issuer: issuer}
+	if err := loginCollectionHandler.ConfigureOIDC(userTableOIDCProviders, dynamicRhizaStore, nil); err != nil {
+		return fmt.Errorf("configure user table OIDC: %w", err)
+	}
+	rbacHandler.SetLoginCollectionProviderCatalog(userTableOIDCProviders.ListProviders)
 	if upstreamRuntime != nil {
 		if err := accountHandler.ConfigureExternalLinks(upstreamRuntime.handler.LinkStartHandler(), upstreamRuntime.providerIDs()); err != nil {
 			return fmt.Errorf("configure upstream account links: %w", err)
@@ -1409,7 +1426,7 @@ func run() (err error) {
 			handler.Handle("POST "+fedcmRuntime.loginURL, fedcmLanding)
 		}
 	}
-	mountUpstreamRoutes(handler, upstreamRuntime, accountHandler, oauthServer.RevokeUpstreamSessions)
+	mountUpstreamRoutes(handler, upstreamRuntime, accountHandler, oauthServer.RevokeUpstreamSessions, loginCollectionHandler.OIDCCallbackOr)
 	// When static upstream is present the static mount already registers the
 	// POST/DELETE link routes; pass nil to avoid a ServeMux duplicate-pattern
 	// panic.  The accountHandler is already wired via ConfigureDynamicExternalLinks
@@ -1418,7 +1435,7 @@ func run() (err error) {
 	if upstreamRuntime != nil {
 		dynamicLinkAccount = nil
 	}
-	mountDynamicUpstreamRoutes(handler, dynamicDispatcher, dynamicLinkAccount)
+	mountDynamicUpstreamRoutes(handler, dynamicDispatcher, dynamicLinkAccount, loginCollectionHandler.OIDCCallbackOr)
 	if passkeyService != nil {
 		handler.HandleFunc("POST /auth/v1/users/webauthn_start", loginHandler.WebAuthnStart)
 		handler.HandleFunc("POST /auth/v1/users/webauthn_finish", loginHandler.WebAuthnFinish)
@@ -1514,6 +1531,23 @@ func run() (err error) {
 	handler.HandleFunc("GET /auth/v1/auth-collections/{collection_id}", rbacHandler.AuthCollection)
 	handler.HandleFunc("PUT /auth/v1/auth-collections/{collection_id}", rbacHandler.AuthCollection)
 	handler.HandleFunc("DELETE /auth/v1/auth-collections/{collection_id}", rbacHandler.AuthCollection)
+	handler.HandleFunc("GET /auth/v1/user-tables", rbacHandler.LoginCollections)
+	handler.HandleFunc("GET /auth/v1/user-table-providers", rbacHandler.LoginCollectionProviders)
+	handler.HandleFunc("POST /auth/v1/user-tables", rbacHandler.LoginCollections)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}", rbacHandler.LoginCollection)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/users", rbacHandler.LoginCollectionUsers)
+	handler.HandleFunc("PUT /auth/v1/user-tables/{collection_id}", rbacHandler.LoginCollection)
+	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}", rbacHandler.LoginCollection)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection}/config", loginCollectionHandler.Config)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/register", loginCollectionHandler.RegisterAPI)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/login", loginCollectionHandler.LoginAPI)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection}/me", loginCollectionHandler.MeAPI)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/logout", loginCollectionHandler.LogoutAPI)
+	handler.HandleFunc("GET /auth/user-tables/{collection}/signup", loginCollectionHandler.SignupPage)
+	handler.HandleFunc("GET /auth/user-tables/{collection}/login", loginCollectionHandler.LoginPage)
+	handler.HandleFunc("GET /auth/user-tables/{collection}/oidc/{provider}/start", loginCollectionHandler.OIDCStart)
+	handler.HandleFunc("GET /auth/user-tables/{collection}/account", loginCollectionHandler.AccountPage)
+	handler.HandleFunc("POST /auth/user-tables/{collection}/{mode}", loginCollectionHandler.SubmitForm)
 	handler.HandleFunc("GET /auth/v1/account/auth-collections", rbacHandler.AccountAuthCollections)
 	handler.HandleFunc("GET /auth/v1/connection-collections", rbacHandler.UserResourceAuthCollections)
 	handler.HandleFunc("GET /auth/v1/connections/{collection_id}", rbacHandler.UserResourceConnections)

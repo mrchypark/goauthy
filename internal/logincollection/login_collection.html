@@ -1,0 +1,41 @@
+{{define "login-collection"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "goauthy-head" .IssuerPath}}<link rel="stylesheet" href="{{.IssuerPath}}/auth/v1/theme/global.css">{{if .Brand.ThemeURL}}<link rel="stylesheet" href="{{.IssuerPath}}{{.Brand.ThemeURL}}">{{end}}<title>{{.Collection.Name}}</title></head>
+<body class="auth-page"><header class="auth-topbar"><a class="auth-brand" href="{{.HomeURL}}">{{template "goauthy-brand" (dict "Base" "" "LogoURL" .Brand.LogoURL "Name" .Brand.Name)}}</a></header>
+<main class="auth-panel">
+{{if .Collection.ID}}<p class="auth-eyebrow">{{.Collection.Name}}</p>{{end}}
+{{if .Error}}<p class="auth-error" role="alert">{{.Error}}</p>{{end}}
+{{if eq .Mode "account"}}
+<h1 class="auth-account-identifier">{{.User.Identifier}}</h1>
+<dl>{{range $field := .Collection.Fields}}<dt>{{if $field.Label}}{{$field.Label}}{{else}}{{$field.Name}}{{end}}</dt><dd>{{loginCollectionValue $.User.Fields $field.Name}}</dd>{{end}}</dl>
+{{if .Providers}}<section class="provider-options" aria-label="Identity providers"><div class="auth-divider"><span>Identity providers</span></div><div class="provider-list">{{range .Providers}}{{$display := providerPresentation .Name .LogoURL $.IssuerPath}}{{if .Linked}}<span class="provider-button provider-button--connected" aria-disabled="true"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">{{$display.Name}} connected</span></span>{{else}}<a class="provider-button" data-provider-brand="{{$display.Brand}}" href="{{.URL}}"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">Connect {{$display.Name}}</span></a>{{end}}{{end}}</div></section>{{end}}
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
+{{else if eq .Mode "created"}}
+<h1>Account created</h1>
+<p>Save this API key now. It is shown once.</p>
+<code>{{.APIKey}}</code>
+<p><a data-slot="button" href="{{.LoginURL}}">Sign in</a></p>
+{{else}}
+<h1>{{if eq .Mode "signup"}}Create account{{else}}Sign in{{end}}</h1>
+{{if eq .Mode "signup"}}
+{{if .LocalSignup}}
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>{{.IdentifierLabel}}<input name="identifier" type="{{if eq .Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254" value="{{index .Values "identifier"}}"></label>
+{{if .PasswordSignup}}
+<label>Password<input name="password" type="password" autocomplete="new-password" required></label>
+<label>Confirm password<input name="password_confirmation" type="password" autocomplete="new-password" required></label>
+{{end}}
+{{if and .APIKeySignup (not .PasswordSignup)}}<p>An API key will be issued after account creation.</p>{{end}}
+{{range .Collection.Fields}}<label>{{if .Label}}{{.Label}}{{else}}{{.Name}}{{end}}{{if eq .Type "boolean"}}<select name="{{.Name}}"{{if .Required}} required{{end}}><option value="">Select</option><option value="true">Yes</option><option value="false">No</option></select>{{else if eq .Type "select"}}<select name="{{.Name}}"{{if .Required}} required{{end}}><option value="">Select</option>{{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input name="{{.Name}}" type="{{if eq .Type "date"}}date{{else if eq .Type "number"}}number{{else if eq .Type "email"}}email{{else if eq .Type "url"}}url{{else}}text{{end}}"{{if .Required}} required{{end}}{{if .MaxLength}} maxlength="{{.MaxLength}}"{{end}}>{{end}}</label>{{end}}
+<button type="submit">{{.Submit}}</button></form>
+<a href="{{.LoginURL}}">Sign in</a>
+{{end}}
+{{else}}
+{{range .Methods}}<form method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="method" value="{{.}}">
+<label>{{$.IdentifierLabel}}<input name="identifier" type="{{if eq $.Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254"></label>
+{{if eq . "password"}}<label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in with password</button>
+{{else}}<label>API key<input name="api_key" type="password" autocomplete="off" required></label><button type="submit">Sign in with API key</button>{{end}}</form>{{end}}
+{{if .Collection.RegistrationEnabled}}<a href="{{.SignupURL}}">Create account</a>{{end}}
+{{end}}
+{{if .Providers}}<section class="provider-options" aria-label="Other sign-in options"><div class="auth-divider"><span>or continue with</span></div><div class="provider-list">{{range .Providers}}{{$display := providerPresentation .Name .LogoURL $.IssuerPath}}<a class="provider-button" data-provider-brand="{{$display.Brand}}" href="{{.URL}}"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">Continue with {{$display.Name}}</span></a>{{end}}</div></section>{{end}}
+{{end}}
+</main></body></html>{{end}}

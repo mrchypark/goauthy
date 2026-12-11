@@ -41,6 +41,10 @@ type Transaction struct {
 	LinkSubject       string
 	LinkSessionDigest string
 
+	UserTableID                string
+	UserTableLinkUserID        string
+	UserTableLinkSessionDigest string
+
 	// ProviderID identifies the upstream provider (e.g., "google").
 	ProviderID string
 
@@ -71,7 +75,6 @@ type Transaction struct {
 
 	// RuntimeVersion is a bounded opaque version string for managed providers.
 	RuntimeVersion string
-
 
 	// ExpiresAt is the transaction expiry time.
 	ExpiresAt time.Time
@@ -132,6 +135,19 @@ func validPurposeBinding(purpose, browserBindingDigest, sessionDigest, interacti
 	}
 }
 
+func validUserTableBinding(tableID, linkUserID, linkSessionDigest string) bool {
+	if tableID == "" {
+		return linkUserID == "" && linkSessionDigest == ""
+	}
+	if len(tableID) > 64 || strings.TrimSpace(tableID) != tableID {
+		return false
+	}
+	if linkUserID == "" {
+		return linkSessionDigest == ""
+	}
+	return len(linkUserID) <= 512 && strings.TrimSpace(linkUserID) == linkUserID && validDigest(linkSessionDigest)
+}
+
 func validLinkSubject(subject string) bool {
 	return len(subject) <= 512 && subject != "" && strings.TrimSpace(subject) == subject
 }
@@ -141,6 +157,12 @@ func digestEqual(left, right string) bool {
 		return false
 	}
 	return subtle.ConstantTimeCompare([]byte(left), []byte(right)) == 1
+}
+
+// ValidateRuntimeBinding checks that an immutable runtime config still matches
+// the binding captured when an authorization transaction was created.
+func ValidateRuntimeBinding(cfg Config, tx Transaction) error {
+	return checkRuntimeBinding(cfg, tx)
 }
 
 // Store defines the interface for persisting and consuming upstream OAuth
