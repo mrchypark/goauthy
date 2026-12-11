@@ -4,14 +4,6 @@ metadata:
   name: goauthy
   namespace: goauthy
 spec:
-  volumeClaimTemplates:
-    - metadata:
-        name: data
-      spec:
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: 1Gi
   template:
     spec:
       # Kind schedules all three pods on one node; prefer spreading without
@@ -70,8 +62,6 @@ spec:
               mountPath: /etc/goauthy/email-templates
               readOnly: true
       volumes:
-        - name: data
-          $patch: delete
         - name: password-reset-key
           secret:
             secretName: goauthy-secrets
