@@ -1433,6 +1433,7 @@ func run() (err error) {
 	if pamHandler != nil {
 		handler.Handle("GET /pam/preflight", pamHandler)
 		handler.Handle("POST /pam/login", pamHandler)
+		handler.Handle("POST /pam/getent", pamHandler)
 	}
 	if fedcmRuntime != nil {
 		handler.Handle(fedcm.ManifestPath, fedcmRuntime.handler)
