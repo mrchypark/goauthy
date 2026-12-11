@@ -82,9 +82,22 @@ function loginCollectionFieldRows(fields, t = key => key) {
 function loginCollectionFieldRow(field = {}, index = 0, t = key => key) {
   const h = key => esc(t(key));
   const type = field.type || 'string';
-  const maxDisabled = ['string', 'email', 'url'].includes(type) ? '' : ' disabled';
-  const optionsDisabled = type === 'select' ? '' : ' disabled';
-  return `<fieldset class="collection-field" data-login-field="${index}"><legend>${esc(t('Field {number}', {number: index + 1}))}</legend><label>${h('Key')}<input data-login-field-name required pattern="[a-z][a-z0-9_]{1,31}" value="${esc(field.name)}"></label><label>${h('Label')}<input data-login-field-label maxlength="64" value="${esc(field.label)}"></label><label>${h('Type')}<select data-login-field-type><option value="string"${type === 'string' ? ' selected' : ''}>string</option><option value="email"${type === 'email' ? ' selected' : ''}>email</option><option value="url"${type === 'url' ? ' selected' : ''}>url</option><option value="number"${type === 'number' ? ' selected' : ''}>number</option><option value="boolean"${type === 'boolean' ? ' selected' : ''}>boolean</option><option value="date"${type === 'date' ? ' selected' : ''}>date</option><option value="select"${type === 'select' ? ' selected' : ''}>select</option></select></label><label>${h('Max length')}<input data-login-field-max type="number" min="1" max="1024" value="${field.max_length || ''}"${maxDisabled}></label><label class="checks"><input data-login-field-required type="checkbox"${field.required ? ' checked' : ''}> ${h('Required')}</label><label>${h('Options')} <span class="hint">${h('Comma-separated values for select fields.')}</span><input data-login-field-options value="${esc((field.options || []).join(', '))}"${optionsDisabled}></label><button type="button" data-slot="button" data-variant="secondary" data-login-remove-field>${h('Remove field')}</button></fieldset>`;
+  const name = field.name || `field_${index + 1}`;
+  const label = field.label || t('Field {number}', {number: index + 1});
+  const maxLength = field.max_length ?? loginCollectionDefaultMaxLength(type);
+  const options = (field.options || []).join(', ');
+  const supportsMax = ['string', 'email', 'url'].includes(type);
+  const maxHidden = supportsMax ? '' : ' hidden';
+  const optionsHidden = type === 'select' ? '' : ' hidden';
+  return `<section class="collection-field" data-login-field="${index}" aria-labelledby="login-field-title-${index}"><div class="collection-field__header"><h3 id="login-field-title-${index}" data-login-field-title>${esc(t('Field {number}', {number: index + 1}))}</h3><button type="button" class="collection-field__remove" data-login-remove-field>${h('Remove field')}</button></div><div class="collection-field__body"><div class="collection-field__main"><label>${h('Key')}<input data-login-field-name required pattern="[a-z][a-z0-9_]{1,31}" value="${esc(name)}"></label><label>${h('Label')}<input data-login-field-label maxlength="64" value="${esc(label)}"></label><label>${h('Type')}<select data-login-field-type><option value="string"${type === 'string' ? ' selected' : ''}>string</option><option value="email"${type === 'email' ? ' selected' : ''}>email</option><option value="url"${type === 'url' ? ' selected' : ''}>url</option><option value="number"${type === 'number' ? ' selected' : ''}>number</option><option value="boolean"${type === 'boolean' ? ' selected' : ''}>boolean</option><option value="date"${type === 'date' ? ' selected' : ''}>date</option><option value="select"${type === 'select' ? ' selected' : ''}>select</option></select></label></div><div class="collection-field__settings"><label data-login-field-max-row${maxHidden}>${h('Max length')}<input data-login-field-max type="number" min="1" max="1024" value="${esc(maxLength)}"${supportsMax ? '' : ' disabled'}></label><label class="collection-field__required checks"><input data-login-field-required type="checkbox"${field.required ? ' checked' : ''}> ${h('Required')}</label></div><label class="collection-field__options" data-login-field-options-row${optionsHidden}>${h('Options')} <span class="hint">${h('Comma-separated values for select fields.')}</span><input data-login-field-options value="${esc(options)}"${type === 'select' ? '' : ' disabled'}></label></div></section>`;
+}
+
+function loginCollectionDefaultFields() {
+  return [{name: 'display_name', label: 'Display name', type: 'string', required: false, max_length: 80}];
+}
+
+function loginCollectionDefaultMaxLength(type) {
+  return type === 'email' ? 254 : type === 'url' ? 2048 : 255;
 }
 
 async function loginCollectionForm(current, t = key => key) {
@@ -101,7 +114,7 @@ async function loginCollectionForm(current, t = key => key) {
 	}
 	const selectedProviders = new Set(current?.provider_ids || []);
 	const providerChoices = providerError ? `<p class="error" role="alert">${esc(providerError)}</p>` : providers.length ? `<div class="checks">${providers.map(provider => `<label><input data-login-provider type="checkbox" value="${esc(provider.id)}"${selectedProviders.has(provider.id) ? ' checked' : ''}> ${esc(provider.name)} <span class="hint">${esc(provider.id)}</span></label>`).join('')}</div>` : `<p class="hint">${h('No enabled login providers are available.')}</p>`;
-	shell(edit ? t('Edit user table') : t('New user table'), edit ? t('Change user table {name}. Field and identifier changes are rejected after users exist.', {name: esc(current.name)}) : t('Create a user table with its own fields, sign-in methods, and login screen.'), `<div class="panel"><form id="login-collection-form"><label for="login-collection-name">${h('Name')}<input id="login-collection-name" required maxlength="128" value="${esc(current?.name)}"></label><label for="login-collection-id">${h('ID')} <span class="hint">${h('Generated from the name. Edit if needed.')}</span><input id="login-collection-id" required pattern="[a-z][a-z0-9_-]{1,63}" value="${esc(id)}"${edit ? ' readonly' : ''}></label><label for="login-collection-identifier">${h('Identifier')}<select id="login-collection-identifier"><option value="email"${current?.identifier !== 'username' ? ' selected' : ''}>${h('Email')}</option><option value="username"${current?.identifier === 'username' ? ' selected' : ''}>${h('Username')}</option></select></label><div class="checks"><strong>${h('Authentication methods')}</strong><label><input id="login-collection-method-password" type="checkbox"${!edit || (current.auth_methods || ['password']).includes('password') ? ' checked' : ''}> ${h('Password')}</label><label><input id="login-collection-method-api-key" type="checkbox"${edit && (current.auth_methods || []).includes('api_key') ? ' checked' : ''}> ${h('API key')}</label></div><div><div class="toolbar"><h2>${h('Identity providers')}</h2></div>${providerChoices}</div><div class="checks"><label><input id="login-collection-registration" type="checkbox"${!edit || current.registration_enabled ? ' checked' : ''}> ${h('Allow account creation')}</label></div><div><div class="toolbar"><h2>${h('Profile fields')}</h2><button type="button" data-slot="button" data-variant="secondary" id="add-login-field">${h('Add field')}</button></div><div id="login-collection-fields">${loginCollectionFieldRows(current?.fields, t)}</div></div><div class="actions"><button id="login-collection-save">${h(edit ? 'Save changes' : 'Create user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/user-tables">${h('Cancel')}</a>${edit ? `<button type="button" data-slot="button" data-variant="secondary" id="login-collection-delete">${h('Delete user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/login">${h('Open login page')}</a>${current.registration_enabled ? `<a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/signup">${h('Open signup page')}</a>` : ''}` : ''}<span id="login-collection-result" role="status"></span></div></form></div>`);
+	shell(edit ? t('Edit user table') : t('New user table'), edit ? t('Change user table {name}. Field and identifier changes are rejected after users exist.', {name: esc(current.name)}) : t('Create a user table with its own fields, sign-in methods, and login screen.'), `<div class="panel"><form id="login-collection-form"><label for="login-collection-name">${h('Name')}<input id="login-collection-name" required maxlength="128" value="${esc(current?.name)}"></label><label for="login-collection-id">${h('ID')} <span class="hint">${h('Generated from the name. Edit if needed.')}</span><input id="login-collection-id" required pattern="[a-z][a-z0-9_-]{1,63}" value="${esc(id)}"${edit ? ' readonly' : ''}></label><label for="login-collection-identifier">${h('Identifier')}<select id="login-collection-identifier"><option value="email"${current?.identifier !== 'username' ? ' selected' : ''}>${h('Email')}</option><option value="username"${current?.identifier === 'username' ? ' selected' : ''}>${h('Username')}</option></select></label><div class="checks"><strong>${h('Authentication methods')}</strong><label><input id="login-collection-method-password" type="checkbox"${!edit || (current.auth_methods || ['password']).includes('password') ? ' checked' : ''}> ${h('Password')}</label><label><input id="login-collection-method-api-key" type="checkbox"${edit && (current.auth_methods || []).includes('api_key') ? ' checked' : ''}> ${h('API key')}</label></div><div><div class="toolbar"><h2>${h('Identity providers')}</h2></div>${providerChoices}</div><div class="checks"><label><input id="login-collection-registration" type="checkbox"${!edit || current.registration_enabled ? ' checked' : ''}> ${h('Allow account creation')}</label></div><div><div class="toolbar"><h2>${h('Profile fields')}</h2><button type="button" data-slot="button" data-variant="secondary" id="add-login-field">${h('Add field')}</button></div><div id="login-collection-fields">${loginCollectionFieldRows(edit ? current?.fields : loginCollectionDefaultFields(), t)}</div></div><div class="actions"><button id="login-collection-save">${h(edit ? 'Save changes' : 'Create user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/user-tables">${h('Cancel')}</a>${edit ? `<button type="button" data-slot="button" data-variant="secondary" id="login-collection-delete">${h('Delete user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/login">${h('Open login page')}</a>${current.registration_enabled ? `<a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/signup">${h('Open signup page')}</a>` : ''}` : ''}<span id="login-collection-result" role="status"></span></div></form></div>`);
   const form = document.getElementById('login-collection-form');
   const fields = document.getElementById('login-collection-fields');
   const result = document.getElementById('login-collection-result');
@@ -117,17 +130,23 @@ async function loginCollectionForm(current, t = key => key) {
     idInput.oninput = () => { idEdited = idInput.value.trim().length > 0; };
   }
   const renumber = () => fields.querySelectorAll('.collection-field').forEach((row, index) => {
-    const legend = row.querySelector('legend');
-    if (legend) legend.textContent = t('Field {number}', {number: index + 1});
+    const title = row.querySelector('[data-login-field-title]');
+    if (title) title.textContent = t('Field {number}', {number: index + 1});
   });
   const syncField = row => {
     const type = row.querySelector('[data-login-field-type]')?.value;
     const max = row.querySelector('[data-login-field-max]');
+    const maxRow = row.querySelector('[data-login-field-max-row]');
     const options = row.querySelector('[data-login-field-options]');
-    if (max) max.disabled = !['string', 'email', 'url'].includes(type);
-    if (max?.disabled) max.value = '';
+    const optionsRow = row.querySelector('[data-login-field-options-row]');
+    const supportsMax = ['string', 'email', 'url'].includes(type);
+    if (max) {
+      max.disabled = !supportsMax;
+      if (supportsMax && !max.value) max.value = loginCollectionDefaultMaxLength(type);
+    }
+    if (maxRow) maxRow.hidden = !supportsMax;
     if (options) options.disabled = type !== 'select';
-    if (options?.disabled) options.value = '';
+    if (optionsRow) optionsRow.hidden = type !== 'select';
   };
   const syncFields = () => fields.querySelectorAll('.collection-field').forEach(syncField);
   document.getElementById('add-login-field').onclick = () => {
