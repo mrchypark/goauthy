@@ -20,7 +20,7 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	definition := func(includeID, includeRevision bool, required ...string) *openapi3.Schema {
 		props := map[string]*openapi3.Schema{
 			"name": str, "identifier": openapi3.NewStringSchema().WithEnum("email", "username"),
-			"registration_enabled": openapi3.NewBoolSchema(), "auth_methods": methods, "provider_ids": providerIDs, "fields": fields, "enabled": openapi3.NewBoolSchema(),
+			"registration_enabled": openapi3.NewBoolSchema(), "auth_methods": methods, "provider_ids": providerIDs, "fields": fields,
 		}
 		if includeID {
 			props["id"] = str
@@ -80,14 +80,14 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 		}
 		doc.AddOperation(path, method, op)
 	}
-	resp := definition(true, true, "id", "name", "identifier", "registration_enabled", "auth_methods", "provider_ids", "fields", "enabled", "revision")
+	resp := definition(true, true, "id", "name", "identifier", "registration_enabled", "auth_methods", "provider_ids", "fields", "revision")
 	providerOption := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{"id": str, "name": str, "logo_url": str}).WithRequired([]string{"id", "name"})
 	add("GET", "/auth/v1/user-table-providers", "listUserTableProviders", "List enabled providers available to user tables", nil, openapi3.NewArraySchema().WithItems(providerOption), adminRead, 200)
 	add("GET", "/auth/v1/user-tables", "listLoginCollections", "List user tables", nil, openapi3.NewArraySchema().WithItems(resp), adminRead, 200)
-	add("POST", "/auth/v1/user-tables", "createLoginCollection", "Create a user table", definition(true, false, "id", "name", "identifier", "registration_enabled", "auth_methods", "provider_ids", "fields", "enabled"), resp, adminWrite, 201)
+	add("POST", "/auth/v1/user-tables", "createLoginCollection", "Create a user table", definition(true, false, "id", "name", "identifier", "registration_enabled", "auth_methods", "provider_ids", "fields"), resp, adminWrite, 201)
 	add("GET", "/auth/v1/user-tables/{collection_id}", "getLoginCollection", "Read a user table", nil, resp, adminRead, 200)
 	add("GET", "/auth/v1/user-tables/{collection_id}/users", "listLoginCollectionUsers", "List sanitized accounts in one user table", nil, openapi3.NewArraySchema().WithMaxItems(200).WithItems(user), adminRead, 200)
-	add("PUT", "/auth/v1/user-tables/{collection_id}", "updateLoginCollection", "Replace a user table", definition(false, false, "name", "identifier", "registration_enabled", "auth_methods", "provider_ids", "fields", "enabled"), resp, adminWrite, 200)
+	add("PUT", "/auth/v1/user-tables/{collection_id}", "updateLoginCollection", "Replace a user table", definition(false, false, "name", "identifier", "registration_enabled", "auth_methods", "provider_ids", "fields"), resp, adminWrite, 200)
 	add("DELETE", "/auth/v1/user-tables/{collection_id}", "deleteLoginCollection", "Delete an unused user table", nil, nil, adminWrite, 204)
 	add("GET", "/auth/v1/user-tables/{collection}/config", "getLoginCollectionConfig", "Read public user table configuration", nil, openapi3.NewObjectSchema(), public, 200)
 	add("POST", "/auth/v1/user-tables/{collection}/register", "registerLoginCollectionUser", "Create an account in a user table", register, user, public, 201)

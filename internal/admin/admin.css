@@ -48,8 +48,20 @@ legend { padding-inline: 5px; font-weight: 600; }
 .checks { display: flex; flex-wrap: wrap; gap: 12px 20px; min-width: 0; }
 .checks > fieldset { flex: 1 1 150px; display: grid; gap: 8px; }
 .checks label { font-weight: 400; }
-.collection-field { margin-bottom: 16px; }
-.collection-field .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+#login-collection-fields { display: grid; gap: 12px; }
+.collection-field { padding: 14px 16px 16px; margin: 0; border-radius: 9px; background: var(--color-paper); }
+.collection-field__header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; margin-bottom: 10px; }
+.collection-field__header h3 { margin: 0; color: var(--color-muted); font-size: 13px; font-weight: 600; }
+.collection-field__body { display: grid; gap: 10px; }
+.collection-field__primary { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(180px, .7fr); gap: 12px; align-items: end; }
+.collection-field__secondary { display: grid; grid-template-columns: minmax(240px, 1fr) minmax(140px, 190px) auto; gap: 12px; align-items: end; }
+.collection-field__type { max-width: 240px; justify-self: end; width: 100%; }
+.collection-field__id .hint { margin-left: 4px; font-size: 12px; }
+.collection-field__required { align-self: end; min-height: 36px; white-space: nowrap; }
+.collection-field__remove { justify-self: end; min-height: 0; padding: 6px 0; border: 0; background: transparent; color: var(--color-muted); font: inherit; font-size: 13px; text-decoration: underline; text-underline-offset: 3px; }
+.collection-field__remove:hover { color: var(--goauthy-error); }
+.collection-field__options { max-width: 720px; }
+@media (max-width: 760px) { .collection-field__primary, .collection-field__secondary { grid-template-columns: 1fr; } .collection-field__type { max-width: none; justify-self: stretch; } .collection-field__remove { justify-self: start; } }
 .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin: 16px 0 12px; min-width: 0; }
 form.toolbar { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); align-items: end; gap: 16px; margin: 0; }
 form.toolbar > [role=status] { grid-column: 1 / -1; }

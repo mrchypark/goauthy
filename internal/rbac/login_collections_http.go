@@ -189,7 +189,7 @@ func (h *Handler) LoginCollectionUsers(w http.ResponseWriter, r *http.Request) {
 func decodeLoginCollection(r *http.Request, create bool) (logincollection.DefinitionInput, error) {
 	var in logincollection.DefinitionInput
 	fields := map[string]bool{"name": true, "identifier": true, "registration_enabled": true, "auth_methods": true, "provider_ids": true, "fields": true, "enabled": true}
-	required := []string{"name", "identifier", "registration_enabled", "auth_methods", "provider_ids", "fields", "enabled"}
+	required := []string{"name", "identifier", "registration_enabled", "auth_methods", "provider_ids", "fields"}
 	if create {
 		fields["id"] = true
 		required = append(required, "id")

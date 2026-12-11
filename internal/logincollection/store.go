@@ -64,7 +64,7 @@ type Definition struct {
 	AuthMethods         []string `json:"auth_methods"`
 	ProviderIDs         []string `json:"provider_ids"`
 	Fields              []Field  `json:"fields"`
-	Enabled             bool     `json:"enabled"`
+	Enabled             bool     `json:"-"`
 	Revision            int64    `json:"revision"`
 }
 
@@ -76,7 +76,7 @@ type DefinitionInput struct {
 	AuthMethods         []string `json:"auth_methods"`
 	ProviderIDs         []string `json:"provider_ids"`
 	Fields              []Field  `json:"fields"`
-	Enabled             bool     `json:"enabled"`
+	LegacyEnabled       *bool    `json:"enabled,omitempty"`
 }
 
 type RegistrationInput struct {
@@ -124,6 +124,9 @@ func NewStore(db database) *Store { return &Store{db: db, now: time.Now} }
 func validateDefinition(in DefinitionInput, create bool) (DefinitionInput, error) {
 	in.ID = strings.TrimSpace(in.ID)
 	in.Name = strings.TrimSpace(in.Name)
+	if in.LegacyEnabled != nil && !*in.LegacyEnabled {
+		return DefinitionInput{}, ErrInvalid
+	}
 	if create && !collectionIDPattern.MatchString(in.ID) {
 		return DefinitionInput{}, ErrInvalid
 	}
@@ -224,8 +227,8 @@ func (s *Store) CreateDefinition(ctx context.Context, in DefinitionInput, guard 
 	requestArgs = append(requestArgs, in.ID)
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-definition-create-" + randomID(),
-		SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision,enabled,created_at_unix_ms,updated_at_unix_ms)
-			SELECT ?,?,?,?,?,?,?,1,1,?,? WHERE (` + g + `) AND NOT EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=?)`,
+		SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision,created_at_unix_ms,updated_at_unix_ms)
+			SELECT ?,?,?,?,?,?,?,1,?,? WHERE (` + g + `) AND NOT EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=?)`,
 		Args: requestArgs,
 	})
 	if err != nil {
@@ -272,7 +275,11 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	providerIDs, _ := json.Marshal(in.ProviderIDs)
 	g, args := collectionGuard(guard)
 	now := s.now().UTC().UnixMilli()
-	params := []any{in.Name, in.Identifier, boolInt(in.RegistrationEnabled), string(methods), string(providerIDs), string(fields), boolInt(in.Enabled), now, id, revision}
+	enabled := old.Enabled
+	if in.LegacyEnabled != nil && *in.LegacyEnabled {
+		enabled = true
+	}
+	params := []any{in.Name, in.Identifier, boolInt(in.RegistrationEnabled), string(methods), string(providerIDs), string(fields), boolInt(enabled), now, id, revision}
 	params = append(params, args...)
 	schemaChanged := old.Identifier != in.Identifier || !reflect.DeepEqual(old.Fields, in.Fields)
 	noUsers := ""
@@ -291,7 +298,7 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	if result.RowsAffected != 1 {
 		return Definition{}, ErrConflict
 	}
-	return Definition{ID: id, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, Fields: in.Fields, Enabled: in.Enabled, Revision: revision + 1}, nil
+	return Definition{ID: id, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, Fields: in.Fields, Enabled: enabled, Revision: revision + 1}, nil
 }
 
 func (s *Store) GetDefinition(ctx context.Context, id string, guard func() (string, []any)) (Definition, error) {

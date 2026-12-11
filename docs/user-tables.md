@@ -16,7 +16,7 @@ An administrator creates a user table with one identifier mode and an ordered li
 - A field can be required and can define `max_length` or select `options`.
 - Field names cannot reuse `identifier`, `password`, `password_confirmation`, `fields`, or `id`.
 - Identifier or field-schema changes are rejected after the user table has users.
-- A selected provider cannot be removed while an account in the table is linked to it. Name, registration, enabled state, and local authentication-method changes remain available.
+- A selected provider cannot be removed while an account in the table is linked to it. Name, registration, and local authentication-method changes remain available.
 
 The authenticated browser-admin API is:
 
@@ -30,7 +30,9 @@ PUT    /auth/v1/user-tables/{collection_id}
 DELETE /auth/v1/user-tables/{collection_id}
 ```
 
-The administrator console manages user tables inside **Service users** at `/auth/v1/admin/users`. Each table has its own identifier, additional fields, registration policy, enabled state, and authentication methods.
+The administrator console manages user tables inside **Service users** at `/auth/v1/admin/users`. Each table has its own identifier, additional fields, registration policy, and authentication methods. A user table has no separate active state. Direct user-table pages remain available according to the table's registration policy, authentication methods, selected providers, and account state.
+
+Rows that were already disabled before this release remain blocked. An authorized `PUT /auth/v1/user-tables/{collection_id}` request with the current `If-Match` revision and the deprecated member `"enabled": true` re-enables such a legacy row. The deprecated member is ignored by the current UI and API responses, and `"enabled": false` is rejected. New tables are always available.
 
 `GET /auth/v1/user-table-providers` returns the enabled provider IDs, display names, and logo URLs available for selection.
 
@@ -48,7 +50,6 @@ Example user table creation:
   "registration_enabled": true,
   "auth_methods": ["password", "api_key"],
   "provider_ids": ["google", "github"],
-  "enabled": true,
   "fields": [
     {"name": "display_name", "label": "Display name", "type": "string", "required": true, "max_length": 64},
     {"name": "plan", "label": "Plan", "type": "select", "required": false, "options": ["basic", "pro"]}

@@ -29,7 +29,7 @@ func allowAll() func() (string, []any) { return func() (string, []any) { return 
 func emailCollection() DefinitionInput {
 	return DefinitionInput{
 		ID: "members", Name: "Members", Identifier: "email", RegistrationEnabled: true,
-		AuthMethods: []string{"password"}, Enabled: true,
+		AuthMethods: []string{"password"},
 		Fields: []Field{
 			{Name: "display_name", Label: "Display name", Type: "string", Required: true, MaxLength: 64},
 			{Name: "plan", Label: "Plan", Type: "select", Required: false, Options: []string{"basic", "pro"}},
@@ -90,7 +90,7 @@ func TestPasswordOnlyCollectionRegistrationLoginAndLogout(t *testing.T) {
 
 func TestUsernameCollectionFieldsAndDefinitionGuards(t *testing.T) {
 	s, ctx := testStore(t)
-	def := DefinitionInput{ID: "staff", Name: "Staff", Identifier: "username", RegistrationEnabled: true, AuthMethods: []string{"password"}, Enabled: true, Fields: []Field{{Name: "employee_id", Type: "string", Required: true, MaxLength: 32}}}
+	def := DefinitionInput{ID: "staff", Name: "Staff", Identifier: "username", RegistrationEnabled: true, AuthMethods: []string{"password"}, Fields: []Field{{Name: "employee_id", Type: "string", Required: true, MaxLength: 32}}}
 	created, err := s.CreateDefinition(ctx, def, allowAll())
 	if err != nil {
 		t.Fatal(err)
@@ -126,19 +126,73 @@ func TestUsernameCollectionFieldsAndDefinitionGuards(t *testing.T) {
 	}
 }
 
+func TestLegacyDisabledDefinitionRemainsBlocked(t *testing.T) {
+	s, ctx := testStore(t)
+	legacyFalse := false
+	invalid := emailCollection()
+	invalid.ID = "legacy-disabled"
+	invalid.LegacyEnabled = &legacyFalse
+	if _, err := validateDefinition(invalid, true); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("legacy enabled=false error=%v", err)
+	}
+	created, err := s.CreateDefinition(ctx, emailCollection(), allowAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Register(ctx, created.ID, RegistrationInput{
+		Identifier: "alice@example.test", Password: "X7!cobalt-river", PasswordConfirmation: "X7!cobalt-river",
+		Fields: map[string]any{"display_name": "Alice", "plan": "pro"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.Authenticate(ctx, created.ID, "alice@example.test", "X7!cobalt-river")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "disable-legacy-user-table", SQL: `UPDATE login_collection_definitions SET enabled=0 WHERE id=?`, Args: []any{created.ID}}); err != nil {
+		t.Fatal(err)
+	}
+	definition, err := s.GetDefinition(ctx, created.ID, allowAll())
+	if err != nil || definition.Enabled {
+		t.Fatalf("definition=%+v err=%v", definition, err)
+	}
+	if _, err := s.PublicDefinition(ctx, created.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("public definition error=%v", err)
+	}
+	if _, err := s.Authenticate(ctx, created.ID, "alice@example.test", "X7!cobalt-river"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("authenticate error=%v", err)
+	}
+	if _, err := s.Register(ctx, created.ID, RegistrationInput{Identifier: "bob@example.test", Password: "X7!cobalt-river", PasswordConfirmation: "X7!cobalt-river", Fields: map[string]any{"display_name": "Bob", "plan": "basic"}}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("register error=%v", err)
+	}
+	if _, err := s.UserForToken(ctx, created.ID, session.Token); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("session error=%v", err)
+	}
+	legacyTrue := true
+	recovery := emailCollection()
+	recovery.LegacyEnabled = &legacyTrue
+	updated, err := s.UpdateDefinition(ctx, created.ID, created.Revision, recovery, allowAll())
+	if err != nil || !updated.Enabled {
+		t.Fatalf("legacy recovery=%+v err=%v", updated, err)
+	}
+	if _, err := s.PublicDefinition(ctx, created.ID); err != nil {
+		t.Fatalf("recovered public definition error=%v", err)
+	}
+}
+
 func TestDefinitionValidation(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		in   DefinitionInput
 	}{
-		{"unsupported auth", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"oauth2"}, Enabled: true}},
-		{"duplicate auth", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password", "password"}, Enabled: true}},
-		{"missing identifier", DefinitionInput{ID: "bad", Name: "Bad", AuthMethods: []string{"password"}, Enabled: true}},
-		{"reserved field", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, Enabled: true, Fields: []Field{{Name: "password", Type: "string"}}}},
-		{"invalid select", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, Enabled: true, Fields: []Field{{Name: "choice", Type: "select"}}}},
-		{"duplicate provider", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, ProviderIDs: []string{"google", "google"}, Enabled: true}},
-		{"invalid provider", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, ProviderIDs: []string{"bad provider"}, Enabled: true}},
-		{"no authentication", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", Enabled: true}},
+		{"unsupported auth", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"oauth2"}}},
+		{"duplicate auth", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password", "password"}}},
+		{"missing identifier", DefinitionInput{ID: "bad", Name: "Bad", AuthMethods: []string{"password"}}},
+		{"reserved field", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, Fields: []Field{{Name: "password", Type: "string"}}}},
+		{"invalid select", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, Fields: []Field{{Name: "choice", Type: "select"}}}},
+		{"duplicate provider", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, ProviderIDs: []string{"google", "google"}}},
+		{"invalid provider", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email", AuthMethods: []string{"password"}, ProviderIDs: []string{"bad provider"}}},
+		{"no authentication", DefinitionInput{ID: "bad", Name: "Bad", Identifier: "email"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if _, err := validateDefinition(tc.in, true); !errors.Is(err, ErrInvalid) {
