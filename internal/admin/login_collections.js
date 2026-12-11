@@ -1,0 +1,192 @@
+// User table definitions. admin.js supplies api, shell, and esc.
+const loginCollectionsEndpoint = '/auth/v1/user-tables';
+
+async function userTablesPanel() {
+	const t = globalThis.GoAuthyI18n?.t || ((key, values = {}) => String(key).replace(/\{(\w+)\}/g, (_, name) => Object.hasOwn(values, name) ? String(values[name]) : `{${name}}`));
+	const h = (key, values) => esc(t(key, values));
+  const usersTable = document.getElementById('table');
+  const identityHeading = document.getElementById('identity-accounts-heading');
+  if (identityHeading?.previousElementSibling?.classList?.contains('toolbar')) {
+    identityHeading.parentNode.insertBefore(identityHeading.previousElementSibling, identityHeading.nextSibling);
+  }
+  const anchor = identityHeading || usersTable;
+  if (!anchor || !anchor.parentNode) return;
+  const panel = document.createElement('section');
+  panel.id = 'user-tables-panel';
+  panel.innerHTML = `<div class="toolbar"><h2>${h('User tables')}</h2><a data-slot="button" data-variant="primary" href="/auth/v1/admin/user-tables/new">${h('New user table')}</a></div><div id="user-tables" aria-live="polite"></div><div class="user-table-account-controls"><label for="user-table-account-select">${h('View accounts')}<select id="user-table-account-select" data-slot="select" disabled><option>${h('Loading…')}</option></select></label><span class="hint" id="user-table-account-status" role="status"></span></div><div id="user-table-accounts" aria-live="polite"></div>`;
+  anchor.parentNode.insertBefore(panel, anchor);
+  const select = document.getElementById('user-table-account-select');
+  const accountStatus = document.getElementById('user-table-account-status');
+  const accounts = document.getElementById('user-table-accounts');
+  const loadAccounts = async id => {
+    if (!id || !accounts) return;
+    accounts.innerHTML = `<p class="state">${h('Loading…')}</p>`;
+    accountStatus.textContent = '';
+    try {
+      const users = await api(loginCollectionsEndpoint + '/' + encodeURIComponent(id) + '/users');
+      const list = Array.isArray(users) ? users : [];
+      accountStatus.textContent = t('{count} accounts', {count: list.length});
+      accounts.innerHTML = list.length ? `<table><thead><tr><th>${h('Identifier')}</th><th>${h('Fields')}</th><th>${h('Status')}</th><th>${h('Created')}</th></tr></thead><tbody>${list.map(user => `<tr><td>${esc(user.identifier)}</td><td>${esc(Object.entries(user.fields || {}).map(([key, value]) => `${key}: ${value}`).join(', '))}</td><td>${h(user.disabled ? 'Disabled' : 'Enabled')}</td><td>${esc(user.created_at ? new Date(user.created_at).toLocaleString() : '')}</td></tr>`).join('')}</tbody></table>` : `<p class="state">${h('No accounts in this user table.')}</p>`;
+    } catch (error) {
+      accounts.innerHTML = `<p class="error" role="alert">${esc(error.message)}</p>`;
+    }
+  };
+  if (select) select.onchange = () => loadAccounts(select.value);
+  try {
+    const rows = await api(loginCollectionsEndpoint);
+    const list = Array.isArray(rows) ? rows : [];
+    const target = document.getElementById('user-tables');
+    if (!target) return;
+    target.innerHTML = list.length ? `<table><thead><tr><th>${h('Name')}</th><th>${h('Identifier')}</th><th>${h('Methods')}</th><th>${h('Fields')}</th></tr></thead><tbody>${list.map(item => `<tr><td><a href="/auth/v1/admin/user-tables/${encodeURIComponent(item.id)}/edit">${esc(item.name)}</a></td><td>${h(item.identifier)}</td><td>${esc((item.auth_methods || []).join(', '))}</td><td>${esc((item.fields || []).length)}</td></tr>`).join('')}</tbody></table>` : `<p class="state">${h('No user tables yet.')}</p>`;
+    if (select) {
+      select.innerHTML = list.length ? list.map(item => `<option value="${esc(item.id)}">${esc(item.name)} (${esc(item.id)})</option>`).join('') : `<option>${h('No user tables yet.')}</option>`;
+      select.disabled = list.length === 0;
+      if (list.length) {
+        select.value = list[0].id;
+        await loadAccounts(list[0].id);
+      } else if (accounts) {
+        accounts.innerHTML = `<p class="state">${h('Select a user table to view its accounts.')}</p>`;
+      }
+    }
+  } catch (error) {
+    const target = document.getElementById('user-tables');
+    if (target) target.innerHTML = `<p class="error">${esc(error.message)}</p>`;
+  }
+}
+
+function loginCollections(id, mode) {
+  const t = globalThis.GoAuthyI18n?.t || ((key, values = {}) => String(key).replace(/\{(\w+)\}/g, (_, name) => Object.hasOwn(values, name) ? String(values[name]) : `{${name}}`));
+  const h = (key, values) => esc(t(key, values));
+  if (mode === 'new' || (id === 'new' && mode !== 'edit')) return loginCollectionForm(null, t);
+  if (id !== undefined) {
+    return api(loginCollectionsEndpoint + '/' + encodeURIComponent(id))
+      .then(item => loginCollectionForm(item, t))
+      .catch(error => {
+        shell(t('User table unavailable'), t('The requested user table could not be loaded.'), `<p class="error" role="alert">${esc(error.message)}</p><p><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/user-tables">${h('Back to user tables')}</a></p>`);
+      });
+  }
+  shell(t('User tables'), t('Configure the account identifier, registration policy, and profile fields independently for each user table.'), `<div class="toolbar"><span class="hint" id="login-collection-status">${h('Loading…')}</span><a data-slot="button" data-variant="primary" href="/auth/v1/admin/user-tables/new">${h('New user table')}</a></div><div id="login-collection-list" aria-live="polite"></div>`);
+  return api(loginCollectionsEndpoint).then(rows => {
+    const list = Array.isArray(rows) ? rows : [];
+    document.getElementById('login-collection-status').textContent = t('{count} user tables', {count: list.length});
+    document.getElementById('login-collection-list').innerHTML = list.length ? `<table><thead><tr><th>${h('Name')}</th><th>${h('ID')}</th><th>${h('Identifier')}</th><th>${h('Methods')}</th><th>${h('Registration')}</th><th>${h('Status')}</th><th>${h('Fields')}</th></tr></thead><tbody>${list.map(item => `<tr><td><a href="/auth/v1/admin/user-tables/${encodeURIComponent(item.id)}/edit">${esc(item.name)}</a></td><td>${esc(item.id)}</td><td>${h(item.identifier)}</td><td>${esc((item.auth_methods || []).join(', '))}</td><td>${h(item.registration_enabled ? 'Enabled' : 'Disabled')}</td><td>${h(item.enabled ? 'Enabled' : 'Disabled')}</td><td>${esc((item.fields || []).length)}</td></tr>`).join('')}</tbody></table>` : `<p class="state">${h('No user tables yet.')}</p>`;
+  }).catch(error => {
+    document.getElementById('login-collection-list').innerHTML = `<p class="error" role="alert">${esc(error.message)}</p>`;
+  });
+}
+
+function loginCollectionFieldRows(fields, t = key => key) {
+  return (fields || []).map((field, index) => loginCollectionFieldRow(field, index, t)).join('');
+}
+
+function loginCollectionFieldRow(field = {}, index = 0, t = key => key) {
+  const h = key => esc(t(key));
+  const type = field.type || 'string';
+  const maxDisabled = ['string', 'email', 'url'].includes(type) ? '' : ' disabled';
+  const optionsDisabled = type === 'select' ? '' : ' disabled';
+  return `<fieldset class="collection-field" data-login-field="${index}"><legend>${esc(t('Field {number}', {number: index + 1}))}</legend><label>${h('Key')}<input data-login-field-name required pattern="[a-z][a-z0-9_]{1,31}" value="${esc(field.name)}"></label><label>${h('Label')}<input data-login-field-label maxlength="64" value="${esc(field.label)}"></label><label>${h('Type')}<select data-login-field-type><option value="string"${type === 'string' ? ' selected' : ''}>string</option><option value="email"${type === 'email' ? ' selected' : ''}>email</option><option value="url"${type === 'url' ? ' selected' : ''}>url</option><option value="number"${type === 'number' ? ' selected' : ''}>number</option><option value="boolean"${type === 'boolean' ? ' selected' : ''}>boolean</option><option value="date"${type === 'date' ? ' selected' : ''}>date</option><option value="select"${type === 'select' ? ' selected' : ''}>select</option></select></label><label>${h('Max length')}<input data-login-field-max type="number" min="1" max="1024" value="${field.max_length || ''}"${maxDisabled}></label><label class="checks"><input data-login-field-required type="checkbox"${field.required ? ' checked' : ''}> ${h('Required')}</label><label>${h('Options')} <span class="hint">${h('Comma-separated values for select fields.')}</span><input data-login-field-options value="${esc((field.options || []).join(', '))}"${optionsDisabled}></label><button type="button" data-slot="button" data-variant="secondary" data-login-remove-field>${h('Remove field')}</button></fieldset>`;
+}
+
+async function loginCollectionForm(current, t = key => key) {
+  const h = (key, values) => esc(t(key, values));
+  const edit = !!current;
+  const id = current?.id || '';
+	let providers = [];
+	let providerError = '';
+	try {
+		const response = await api('/auth/v1/user-table-providers');
+		providers = Array.isArray(response) ? response : [];
+	} catch (error) {
+		providerError = error.message;
+	}
+	const selectedProviders = new Set(current?.provider_ids || []);
+	const providerChoices = providerError ? `<p class="error" role="alert">${esc(providerError)}</p>` : providers.length ? `<div class="checks">${providers.map(provider => `<label><input data-login-provider type="checkbox" value="${esc(provider.id)}"${selectedProviders.has(provider.id) ? ' checked' : ''}> ${esc(provider.name)} <span class="hint">${esc(provider.id)}</span></label>`).join('')}</div>` : `<p class="hint">${h('No enabled login providers are available.')}</p>`;
+	shell(edit ? t('Edit user table') : t('New user table'), edit ? t('Change user table {name}. Field and identifier changes are rejected after users exist.', {name: esc(current.name)}) : t('Create a user table with its own fields, sign-in methods, and login screen.'), `<div class="panel"><form id="login-collection-form"><label for="login-collection-id">${h('ID')}<input id="login-collection-id" required pattern="[a-z][a-z0-9_-]{1,63}" value="${esc(id)}"${edit ? ' readonly' : ''}></label><label for="login-collection-name">${h('Name')}<input id="login-collection-name" required maxlength="128" value="${esc(current?.name)}"></label><label for="login-collection-identifier">${h('Identifier')}<select id="login-collection-identifier"><option value="email"${current?.identifier !== 'username' ? ' selected' : ''}>${h('Email')}</option><option value="username"${current?.identifier === 'username' ? ' selected' : ''}>${h('Username')}</option></select></label><div class="checks"><strong>${h('Authentication methods')}</strong><label><input id="login-collection-method-password" type="checkbox"${!edit || (current.auth_methods || ['password']).includes('password') ? ' checked' : ''}> ${h('Password')}</label><label><input id="login-collection-method-api-key" type="checkbox"${edit && (current.auth_methods || []).includes('api_key') ? ' checked' : ''}> ${h('API key')}</label></div><div><div class="toolbar"><h2>${h('Identity providers')}</h2></div>${providerChoices}</div><div class="checks"><label><input id="login-collection-registration" type="checkbox"${!edit || current.registration_enabled ? ' checked' : ''}> ${h('Allow account creation')}</label><label><input id="login-collection-enabled" type="checkbox"${!edit || current.enabled ? ' checked' : ''}> ${h('Enabled')}</label></div><div><div class="toolbar"><h2>${h('Profile fields')}</h2><button type="button" data-slot="button" data-variant="secondary" id="add-login-field">${h('Add field')}</button></div><div id="login-collection-fields">${loginCollectionFieldRows(current?.fields, t)}</div></div><div class="actions"><button id="login-collection-save">${h(edit ? 'Save changes' : 'Create user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/user-tables">${h('Cancel')}</a>${edit ? `<button type="button" data-slot="button" data-variant="secondary" id="login-collection-delete">${h('Delete user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/login">${h('Open login page')}</a>${current.registration_enabled ? `<a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/signup">${h('Open signup page')}</a>` : ''}` : ''}<span id="login-collection-result" role="status"></span></div></form></div>`);
+  const form = document.getElementById('login-collection-form');
+  const fields = document.getElementById('login-collection-fields');
+  const result = document.getElementById('login-collection-result');
+  let pending = false;
+  const renumber = () => fields.querySelectorAll('.collection-field').forEach((row, index) => {
+    const legend = row.querySelector('legend');
+    if (legend) legend.textContent = t('Field {number}', {number: index + 1});
+  });
+  const syncField = row => {
+    const type = row.querySelector('[data-login-field-type]')?.value;
+    const max = row.querySelector('[data-login-field-max]');
+    const options = row.querySelector('[data-login-field-options]');
+    if (max) max.disabled = !['string', 'email', 'url'].includes(type);
+    if (max?.disabled) max.value = '';
+    if (options) options.disabled = type !== 'select';
+    if (options?.disabled) options.value = '';
+  };
+  const syncFields = () => fields.querySelectorAll('.collection-field').forEach(syncField);
+  document.getElementById('add-login-field').onclick = () => {
+    if (fields.querySelectorAll('.collection-field').length >= 32) return;
+    fields.insertAdjacentHTML('beforeend', loginCollectionFieldRow({}, fields.querySelectorAll('.collection-field').length, t));
+    renumber();
+    syncFields();
+  };
+  fields.onclick = event => {
+    if (event.target.matches('[data-login-remove-field]')) {
+      event.target.closest('.collection-field')?.remove();
+      renumber();
+    }
+  };
+  fields.onchange = event => {
+    if (event.target.matches('[data-login-field-type]')) syncField(event.target.closest('.collection-field'));
+  };
+  renumber();
+  syncFields();
+  const busy = state => {
+    form.querySelectorAll('input,select,textarea,button,a').forEach(control => { control.disabled = state || (edit && control.id === 'login-collection-id'); });
+    if (!state) syncFields();
+  };
+  form.onsubmit = async event => {
+    event.preventDefault();
+    if (pending) return;
+    pending = true;
+    busy(true);
+    result.className = '';
+    result.textContent = t('Saving…');
+    try {
+      const methods = [...document.querySelectorAll('#login-collection-form input[id^=login-collection-method-]:checked')].map(box => box.id.endsWith('-api-key') ? 'api_key' : 'password');
+	  const providerIDs = [...document.querySelectorAll('#login-collection-form input[data-login-provider]:checked')].map(box => box.value);
+	  if (methods.length === 0 && providerIDs.length === 0) throw Error(t('Select at least one authentication method or provider.'));
+      const fieldsValue = [...fields.querySelectorAll('.collection-field')].map(row => {
+        const type = row.querySelector('[data-login-field-type]').value;
+        const field = {name: row.querySelector('[data-login-field-name]').value.trim(), label: row.querySelector('[data-login-field-label]').value.trim(), type, required: row.querySelector('[data-login-field-required]').checked};
+        const max = row.querySelector('[data-login-field-max]').value;
+        if (['string', 'email', 'url'].includes(type) && max) field.max_length = Number(max);
+        if (type === 'select') field.options = row.querySelector('[data-login-field-options]').value.split(',').map(value => value.trim()).filter(Boolean);
+        return field;
+      });
+      const body = {id: document.getElementById('login-collection-id').value.trim(), name: document.getElementById('login-collection-name').value.trim(), identifier: document.getElementById('login-collection-identifier').value, registration_enabled: document.getElementById('login-collection-registration').checked, auth_methods: methods, provider_ids: providerIDs, fields: fieldsValue, enabled: document.getElementById('login-collection-enabled').checked};
+      const request = {method: edit ? 'PUT' : 'POST', body: JSON.stringify(edit ? (({id: _, ...rest}) => rest)(body) : body)};
+      if (edit) request.headers = {'If-Match': `"${current.revision}"`};
+      await api(edit ? loginCollectionsEndpoint + '/' + encodeURIComponent(id) : loginCollectionsEndpoint, request);
+      location.href = '/auth/v1/admin/user-tables';
+    } catch (error) {
+      result.className = 'error';
+      result.textContent = error.message;
+    } finally {
+      pending = false;
+      busy(false);
+    }
+  };
+  if (edit) document.getElementById('login-collection-delete').onclick = async () => {
+    if (pending || !confirm(t('Delete user table {name}?', {name: current.name}))) return;
+    pending = true;
+    busy(true);
+    result.textContent = t('Deleting…');
+    try {
+      await api(loginCollectionsEndpoint + '/' + encodeURIComponent(id), {method: 'DELETE', headers: {'If-Match': `"${current.revision}"`}});
+      location.href = '/auth/v1/admin/user-tables';
+    } catch (error) {
+      result.className = 'error';
+      result.textContent = error.message;
+      pending = false;
+      busy(false);
+    }
+  };
+}
+

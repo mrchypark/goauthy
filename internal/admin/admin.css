@@ -147,6 +147,12 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 #event-filter #ev-status{grid-column:1 / -1;align-self:center}
 #ev-table th,#ev-table td{padding:8px 10px}
 #ev-table td:nth-child(2),#ev-table td:nth-child(4){min-width:0;white-space:nowrap}
+#user-tables-panel{display:grid;gap:16px;margin:4px 0 28px;padding-bottom:24px;border-bottom:1px solid var(--color-line)}
+#user-tables-panel>.toolbar{margin:0}
+.user-table-account-controls{display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px;margin-top:4px}
+.user-table-account-controls label{display:flex;flex:none;flex-wrap:nowrap;align-items:center;gap:8px;white-space:nowrap;font-weight:500}
+.user-table-account-controls select{min-width:220px}
+#user-table-accounts .state{margin:0}
 @media(max-width:1000px){.nav-footer{display:flex;margin:0;padding:0 0 12px;border:0}.nav-footer a{display:inline-flex;align-items:center;min-height:36px}}
 @media(max-width:700px){#event-filter{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:540px){.nav-footer{gap:8px 16px}.nav-footer a{min-height:44px}}

@@ -51,6 +51,7 @@
 ./internal/jsonstrict	1	1.017
 ./internal/kv	1	286.949
 ./internal/login	3	688.985
+./internal/logincollection	1	120.000
 ./internal/ldapdir	2	0
 ./internal/loginpolicy	3	59.763
 ./internal/logging	1	0

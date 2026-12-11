@@ -62,6 +62,8 @@ type upstreamRuntime struct {
 	handler      *upstreamprovider.Handler
 	callbacks    map[string]string
 	logos        map[string]string
+	configs      map[string]upstreamprovider.Config
+	secrets      map[string]string
 	providerIDs_ []string
 	localHooks   upstreamprovider.LocalLoginHooks
 	linkHooks    upstreamprovider.LinkHooks
@@ -137,7 +139,7 @@ func upstreamHandlerFromEnv(getenv func(string) string, db storage.Database, key
 	if err != nil {
 		return nil, fmt.Errorf("configure upstream local login: %w", err)
 	}
-	return &upstreamRuntime{handler: handler, callbacks: callbacks, logos: logos, providerIDs_: providerIDs, localHooks: localHooks, linkHooks: linkHooks}, nil
+	return &upstreamRuntime{handler: handler, callbacks: callbacks, logos: logos, configs: configs, secrets: secrets, providerIDs_: providerIDs, localHooks: localHooks, linkHooks: linkHooks}, nil
 }
 func loadUpstreamProviders(path, issuer string) (map[string]configuredUpstreamProvider, error) {
 	f, err := os.Open(path)
@@ -387,7 +389,7 @@ func loadUpstreamClientSecret(path string) (string, error) {
 	return secret, nil
 }
 
-func mountUpstreamRoutes(mux *http.ServeMux, runtime *upstreamRuntime, accountHandler *account.Handler, revoke func(context.Context, oauth.UpstreamLogout) error) {
+func mountUpstreamRoutes(mux *http.ServeMux, runtime *upstreamRuntime, accountHandler *account.Handler, revoke func(context.Context, oauth.UpstreamLogout) error, wrappers ...func(http.Handler) http.Handler) {
 	if runtime == nil {
 		return
 	}
@@ -400,6 +402,9 @@ func mountUpstreamRoutes(mux *http.ServeMux, runtime *upstreamRuntime, accountHa
 	for _, id := range runtime.providerIDs_ {
 		callbackURI := runtime.callbacks[id]
 		start, callback := runtime.handler.LocalStartHandler(), runtime.handler.CombinedCallbackHandler()
+		if len(wrappers) > 0 && wrappers[0] != nil {
+			callback = wrappers[0](callback)
+		}
 		mux.Handle("GET /upstream/"+id+"/start", upstreamStartRoute(id, callbackURI, start))
 		mux.Handle("GET /upstream/"+id+"/callback", upstreamCallbackRoute(id, callback))
 		mux.Handle("POST /upstream/"+id+"/callback", upstreamCallbackRoute(id, callback))
@@ -409,13 +414,18 @@ func mountUpstreamRoutes(mux *http.ServeMux, runtime *upstreamRuntime, accountHa
 	mux.HandleFunc("DELETE /auth/v1/providers/{providerID}/link", accountHandler.UnlinkExternal)
 }
 
-func mountDynamicUpstreamRoutes(mux *http.ServeMux, dynamic *dynamicUpstreamDispatcher, accountHandler *account.Handler) {
+func mountDynamicUpstreamRoutes(mux *http.ServeMux, dynamic *dynamicUpstreamDispatcher, accountHandler *account.Handler, wrappers ...func(http.Handler) http.Handler) {
 	if dynamic == nil {
 		return
 	}
 	mux.Handle("GET /upstream/{providerID}/start", dynamic)
-	mux.Handle("GET /upstream/{providerID}/callback", dynamic)
-	mux.Handle("POST /upstream/{providerID}/callback", dynamic)
+	getCallback, postCallback := http.Handler(dynamic), http.Handler(dynamic)
+	if len(wrappers) > 0 && wrappers[0] != nil {
+		getCallback = wrappers[0](getCallback)
+		postCallback = wrappers[0](postCallback)
+	}
+	mux.Handle("GET /upstream/{providerID}/callback", getCallback)
+	mux.Handle("POST /upstream/{providerID}/callback", postCallback)
 	mux.Handle("POST /upstream/{providerID}/backchannel-logout", dynamic)
 	if accountHandler != nil {
 		mux.HandleFunc("POST /auth/v1/providers/{providerID}/link", accountHandler.StartExternalLink)

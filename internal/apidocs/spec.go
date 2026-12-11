@@ -41,11 +41,12 @@ func Document(issuer string, features Features) ([]byte, error) {
 		"error_uri":         openapi3.NewStringSchema(),
 	})}
 	components.SecuritySchemes = openapi3.SecuritySchemes{
-		"browserSession": {Value: &openapi3.SecurityScheme{Type: "apiKey", In: "cookie", Name: cookieName, Description: "Authenticated, active browser session. Administrative operations also require the goauthy_admin role; Init sessions are not sufficient."}},
-		"csrfToken":      {Value: &openapi3.SecurityScheme{Type: "apiKey", In: "header", Name: "X-CSRF-Token", Description: "Session-bound CSRF token; required together with the browser session for the documented mutations."}},
-		"bearerToken":    {Value: &openapi3.SecurityScheme{Type: "http", Scheme: "bearer", Description: "OAuth access token with the required audience, scopes and proof binding."}},
-		"apiKey":         {Value: &openapi3.SecurityScheme{Type: "apiKey", In: "header", Name: "Authorization", Description: "Use API-Key <name>$<secret>. Only the operation's explicitly permitted access rights are accepted."}},
-		"kvBearer":       {Value: &openapi3.SecurityScheme{Type: "http", Scheme: "bearer", Description: "Namespace-scoped KV access credential in the form <id>$<secret>; not an OAuth access token."}},
+		"browserSession":       {Value: &openapi3.SecurityScheme{Type: "apiKey", In: "cookie", Name: cookieName, Description: "Authenticated, active browser session. Administrative operations also require the goauthy_admin role; Init sessions are not sufficient."}},
+		"csrfToken":            {Value: &openapi3.SecurityScheme{Type: "apiKey", In: "header", Name: "X-CSRF-Token", Description: "Session-bound CSRF token; required together with the browser session for the documented mutations."}},
+		"bearerToken":          {Value: &openapi3.SecurityScheme{Type: "http", Scheme: "bearer", Description: "OAuth access token with the required audience, scopes and proof binding."}},
+		"apiKey":               {Value: &openapi3.SecurityScheme{Type: "apiKey", In: "header", Name: "Authorization", Description: "Use API-Key <name>$<secret>. Only the operation's explicitly permitted access rights are accepted."}},
+		"kvBearer":             {Value: &openapi3.SecurityScheme{Type: "http", Scheme: "bearer", Description: "Namespace-scoped KV access credential in the form <id>$<secret>; not an OAuth access token."}},
+		"loginCollectionToken": {Value: &openapi3.SecurityScheme{Type: "http", Scheme: "bearer", Description: "Opaque session token returned by a user table's login endpoint."}},
 	}
 	doc := &openapi3.T{
 		OpenAPI: "3.0.3", Info: &openapi3.Info{Title: "GoAuthy API", Version: runtimeVersion(),
@@ -61,6 +62,9 @@ func Document(issuer string, features Features) ([]byte, error) {
 		return nil, fmt.Errorf("build PAM contract: %w", err)
 	}
 	if err := addAuthCollectionOperations(doc); err != nil {
+		return nil, fmt.Errorf("build API contract: %w", err)
+	}
+	if err := addLoginCollectionOperations(doc); err != nil {
 		return nil, fmt.Errorf("build API contract: %w", err)
 	}
 	describeErrorResponses(doc)

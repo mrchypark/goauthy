@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 const assert = require('node:assert/strict');
 const source = fs.readFileSync(__dirname + '/admin.js', 'utf8');
+const loginCollectionsSource = fs.readFileSync(__dirname + '/login_collections.js', 'utf8');
 const calls = [], elements = new Map(), timers = [];
 const koreanPermissionLabels = {Blacklist: 'IP 차단 목록', Clients: '클라이언트', Events: '이벤트', Generic: '일반',
   Groups: '그룹', Roles: '역할', Secrets: '비밀 값', Sessions: '세션', Scopes: '범위', UserAttributes: '사용자 속성',
@@ -84,6 +85,7 @@ const ctx = {document, console, FormData, confirm: () => true, setTimeout: fn =>
     return {ok: true, headers: ctx.pageHeaders || {get: () => null}, json: async () => replies.shift() || {}};
   }};
 vm.runInNewContext(fs.readFileSync(__dirname + '/themes.js', 'utf8'), ctx);
+vm.runInNewContext(loginCollectionsSource, ctx);
 const ready = vm.runInNewContext(source, ctx);
 (async () => {
   await ready; // The actual route promise, no wall-clock delay.

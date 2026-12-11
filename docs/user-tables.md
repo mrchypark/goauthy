@@ -1,0 +1,161 @@
+# User tables
+
+User tables provide table-local account authentication with independently enabled password, API-key, and upstream identity-provider methods. They are separate from OAuth clients, the global OIDC user store, and the SaaS connection collections described in [auth-collections.md](auth-collections.md).
+
+## User table definition
+
+An administrator creates a user table with one identifier mode and an ordered list of additional fields.
+
+- `identifier` is `email` or `username`.
+- Identifiers are trimmed and normalized to lowercase before uniqueness and login lookup.
+- `auth_methods` accepts zero, one, or both of `password` and `api_key`.
+- `provider_ids` selects up to 16 enabled login providers. Provider order controls the order of buttons on the table login and account pages.
+- At least one local authentication method or provider is required.
+- `registration_enabled` controls the public signup endpoint and signup page.
+- `fields` accepts `string`, `email`, `url`, `number`, `boolean`, `date`, and `select`.
+- A field can be required and can define `max_length` or select `options`.
+- Field names cannot reuse `identifier`, `password`, `password_confirmation`, `fields`, or `id`.
+- Identifier or field-schema changes are rejected after the user table has users.
+- A selected provider cannot be removed while an account in the table is linked to it. Name, registration, enabled state, and local authentication-method changes remain available.
+
+The authenticated browser-admin API is:
+
+```text
+GET    /auth/v1/user-tables
+POST   /auth/v1/user-tables
+GET    /auth/v1/user-tables/{collection_id}
+GET    /auth/v1/user-tables/{collection_id}/users
+GET    /auth/v1/user-table-providers
+PUT    /auth/v1/user-tables/{collection_id}
+DELETE /auth/v1/user-tables/{collection_id}
+```
+
+The administrator console manages user tables inside **Service users** at `/auth/v1/admin/users`. Each table has its own identifier, additional fields, registration policy, enabled state, and authentication methods.
+
+`GET /auth/v1/user-table-providers` returns the enabled provider IDs, display names, and logo URLs available for selection.
+
+The authenticated users endpoint returns up to 200 sanitized accounts for one user table. It never returns password hashes, API-key digests, sessions, or plaintext credentials. Select a table in **Service users** to view its accounts without mixing them with another table.
+
+`PUT` and `DELETE` require `If-Match` with the returned strong `ETag` revision. Definitions are limited to 32 fields and the administrator API request-body limit.
+
+Example user table creation:
+
+```json
+{
+  "id": "members",
+  "name": "Members",
+  "identifier": "email",
+  "registration_enabled": true,
+  "auth_methods": ["password", "api_key"],
+  "provider_ids": ["google", "github"],
+  "enabled": true,
+  "fields": [
+    {"name": "display_name", "label": "Display name", "type": "string", "required": true, "max_length": 64},
+    {"name": "plan", "label": "Plan", "type": "select", "required": false, "options": ["basic", "pro"]}
+  ]
+}
+```
+
+## Account API
+
+Account creation and login do not require a browser session.
+
+```text
+GET  /auth/v1/user-tables/{collection}/config
+POST /auth/v1/user-tables/{collection}/register
+POST /auth/v1/user-tables/{collection}/login
+GET  /auth/v1/user-tables/{collection}/me
+POST /auth/v1/user-tables/{collection}/logout
+```
+
+When `password` is enabled, registration requires matching password values.
+
+```json
+{
+  "identifier": "alice@example.test",
+  "password": "current strong password",
+  "password_confirmation": "current strong password",
+  "fields": {
+    "display_name": "Alice"
+  }
+}
+```
+
+If the user table enables `api_key`, registration creates an API key and returns it in `api_key`. The plaintext key is shown only in that registration response. Only its SHA-256 digest is stored. A table can enable `api_key` without `password`; its registration request can omit both password fields.
+
+```json
+{
+  "identifier": "device@example.test",
+  "fields": {
+    "display_name": "Device"
+  }
+}
+```
+
+Login returns a random opaque token. Only its SHA-256 digest is stored.
+
+```json
+{
+  "method": "password",
+  "identifier": "alice@example.test",
+  "password": "current strong password"
+}
+```
+
+For a user table that enables API-key login, use the key returned during registration:
+
+```json
+{
+  "method": "api_key",
+  "identifier": "alice@example.test",
+  "api_key": "opaque registration response value"
+}
+```
+
+Use the returned token as `Authorization: Bearer <token>` for `/me` and `/logout`. The default session lifetime is 24 hours.
+
+## Provider sign-in and account linking
+
+The user table login and signup pages render only the providers selected in `provider_ids`. Provider authorization reuses the provider's registered `/upstream/{provider_id}/callback` URI.
+
+After the verified callback, the provider and subject are hashed into a table-local external key. A matching linked account receives a `provider` session.
+
+- If the table has `registration_enabled: true` and uses an email identifier, an unlinked OIDC identity can create a new account only when the provider supplies a verified email.
+- Required fields named `email`, `given_name`/`first_name`, `family_name`/`last_name`, or `name`/`display_name` are populated from verified claims when available. Other required fields block automatic creation.
+- With `registration_enabled: false`, an unknown provider identity is rejected. The user must sign in with an existing account and connect the provider from the account page.
+- Username tables do not invent a username from provider data. Provider login is available for linked accounts, and unknown identities require an existing-account link.
+- An account page connection starts at `/auth/user-tables/{collection}/oidc/{provider}/start?mode=link` and is bound to the current table session and browser transaction.
+- Provider removal is rejected while the table has links for that provider.
+
+```text
+GET /auth/user-tables/{collection}/oidc/{provider}/start
+GET /auth/user-tables/{collection}/oidc/{provider}/start?mode=link
+```
+
+## Browser pages
+
+The same user table configuration renders the browser pages.
+
+```text
+GET  /auth/user-tables/{collection}/signup
+POST /auth/user-tables/{collection}/signup
+GET  /auth/user-tables/{collection}/login
+POST /auth/user-tables/{collection}/login
+GET  /auth/user-tables/{collection}/account
+POST /auth/user-tables/{collection}/logout
+```
+
+The signup page asks for the configured identifier and dynamic fields. It also asks for password and confirmation when `password` is enabled. When API-key login is enabled, the signup result shows the API key once. The login page emits a separate form for each local method and a button for each selected provider. Forms use a session-independent CSRF cookie and hidden token.
+
+## Security boundaries
+
+- User table users, credentials, and sessions are separate from `identity_users`.
+- User table sessions use opaque bearer tokens and do not mint OIDC access tokens.
+- User table external links are scoped by table and provider. A provider identity linked in one table is not automatically linked in another.
+- Provider callbacks use a one-use transaction, browser binding cookie, PKCE where supported, nonce and ID-token verification for OIDC, and live provider-version checks.
+- Email is not required for a username user table.
+- Password-enabled tables use GoAuthy's Argon2id hash and default password policy.
+- Login attempts use the deployment login-attempt quota. Public registration uses the separate open-registration quota.
+- Field names, types, lengths, select options, unknown fields, and required values are validated before writes.
+- A user table and its users are limited to its own path used at account creation and login.
+- Dynamic fields are profile data. They do not grant roles or bypass the existing RBAC boundary.
