@@ -68,7 +68,7 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 | Passkeys and MFA step-up | Preview | Registration, login, and step-up exist. Resident-key and attestation parity are incomplete. | 2 |
 | Delegated group administration | Partial | Membership PATCH and delegated create/update policy exist. A three-pod Kind gate (`TestDelegatedGroupAdminHA`, before and after pod-0 replacement) is wired; its live run is not yet recorded. | 2 |
 | Consent and Terms of Service grants | Missing | No consent grant table or login consent screen. ToS acceptance is not a durable grant. | 2 |
-| LDAP server and PAM/NSS host login | Preview | `GOAUTHY_LDAP_ENABLED` serves a read-only LDAPS directory with client and user binds under `cn=<client>,ou=clients,<base>`. `GOAUTHY_PAM_TOKEN_FILE` enables `/pam/preflight`, `/pam/login`, and `/pam/getent`; `GOAUTHY_NSS_TOKEN_FILE` grants a read-only getent token for host NSS modules. Both paths require the `goauthy_pam` role and a local password. The host module lives in the separate `goauthy-pam-nss` repository. | 3 |
+| LDAP server and PAM/NSS host login | Preview | `GOAUTHY_LDAP_ENABLED` serves a read-only LDAPS directory with client and user binds under `cn=<client>,ou=clients,<base>`. Entries include `posixAccount`/`posixGroup` with stable `uidNumber`/`gidNumber`, so SSSD's LDAP provider can own NSS. `GOAUTHY_PAM_TOKEN_FILE` enables `/pam/preflight`, `/pam/login`, and `/pam/getent`; `GOAUTHY_NSS_TOKEN_FILE` grants a read-only getent token. Both paths require the `goauthy_pam` role and a local password. The PAM module and local agent live in `goauthy-pam-nss`. | 3 |
 | Open registration | Preview | PoW and domain restrictions exist. Captcha and passkey-first registration remain open. | 2 |
 | Custom claims, roles, and scoped groups | Qualified / Preview | JWT claims and RBAC exist. Delegated assignment and full Kind evidence remain bounded. | 2 |
 
@@ -136,9 +136,12 @@ metrics. This benchmark was checked against the source on 2026-12-09.
   a bearer-token `/pam/login` endpoint. Service binds use
   the OAuth client secret; user binds use the account password and require the
   `goauthy_pam` role. The directory exposes the fixed client subtree layout
-  with `inetOrgPerson` users and `groupOfNames` groups. Schema v120 stores
-  stable POSIX IDs for the PAM `getent` endpoint. The host PAM/NSS module
-  remains separate work.
+  with `inetOrgPerson`/`posixAccount` users and `groupOfNames`/`posixGroup`
+  groups. Schema v120 stores stable POSIX IDs. A user's primary group is named
+  after the uid; if that name already belongs to an RBAC group, the primary
+  group uses `<uid>-primary`. SSSD can use the LDAP provider for NSS and
+  password authentication; MFA/passkey PAM goes through the local agent in
+  `goauthy-pam-nss`.
 - Rolling upgrades: retain the explicit non-qualification. [no-pvc-dr.md](no-pvc-dr.md)
   already requires quiescing writes, a restorable backup, and no mixed-version
   peers; the manifest `RollingUpdate` strategy is not a qualified procedure.
