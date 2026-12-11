@@ -101,11 +101,21 @@ async function loginCollectionForm(current, t = key => key) {
 	}
 	const selectedProviders = new Set(current?.provider_ids || []);
 	const providerChoices = providerError ? `<p class="error" role="alert">${esc(providerError)}</p>` : providers.length ? `<div class="checks">${providers.map(provider => `<label><input data-login-provider type="checkbox" value="${esc(provider.id)}"${selectedProviders.has(provider.id) ? ' checked' : ''}> ${esc(provider.name)} <span class="hint">${esc(provider.id)}</span></label>`).join('')}</div>` : `<p class="hint">${h('No enabled login providers are available.')}</p>`;
-	shell(edit ? t('Edit user table') : t('New user table'), edit ? t('Change user table {name}. Field and identifier changes are rejected after users exist.', {name: esc(current.name)}) : t('Create a user table with its own fields, sign-in methods, and login screen.'), `<div class="panel"><form id="login-collection-form"><label for="login-collection-id">${h('ID')}<input id="login-collection-id" required pattern="[a-z][a-z0-9_-]{1,63}" value="${esc(id)}"${edit ? ' readonly' : ''}></label><label for="login-collection-name">${h('Name')}<input id="login-collection-name" required maxlength="128" value="${esc(current?.name)}"></label><label for="login-collection-identifier">${h('Identifier')}<select id="login-collection-identifier"><option value="email"${current?.identifier !== 'username' ? ' selected' : ''}>${h('Email')}</option><option value="username"${current?.identifier === 'username' ? ' selected' : ''}>${h('Username')}</option></select></label><div class="checks"><strong>${h('Authentication methods')}</strong><label><input id="login-collection-method-password" type="checkbox"${!edit || (current.auth_methods || ['password']).includes('password') ? ' checked' : ''}> ${h('Password')}</label><label><input id="login-collection-method-api-key" type="checkbox"${edit && (current.auth_methods || []).includes('api_key') ? ' checked' : ''}> ${h('API key')}</label></div><div><div class="toolbar"><h2>${h('Identity providers')}</h2></div>${providerChoices}</div><div class="checks"><label><input id="login-collection-registration" type="checkbox"${!edit || current.registration_enabled ? ' checked' : ''}> ${h('Allow account creation')}</label></div><div><div class="toolbar"><h2>${h('Profile fields')}</h2><button type="button" data-slot="button" data-variant="secondary" id="add-login-field">${h('Add field')}</button></div><div id="login-collection-fields">${loginCollectionFieldRows(current?.fields, t)}</div></div><div class="actions"><button id="login-collection-save">${h(edit ? 'Save changes' : 'Create user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/user-tables">${h('Cancel')}</a>${edit ? `<button type="button" data-slot="button" data-variant="secondary" id="login-collection-delete">${h('Delete user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/login">${h('Open login page')}</a>${current.registration_enabled ? `<a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/signup">${h('Open signup page')}</a>` : ''}` : ''}<span id="login-collection-result" role="status"></span></div></form></div>`);
+	shell(edit ? t('Edit user table') : t('New user table'), edit ? t('Change user table {name}. Field and identifier changes are rejected after users exist.', {name: esc(current.name)}) : t('Create a user table with its own fields, sign-in methods, and login screen.'), `<div class="panel"><form id="login-collection-form"><label for="login-collection-name">${h('Name')}<input id="login-collection-name" required maxlength="128" value="${esc(current?.name)}"></label><label for="login-collection-id">${h('ID')} <span class="hint">${h('Generated from the name. Edit if needed.')}</span><input id="login-collection-id" required pattern="[a-z][a-z0-9_-]{1,63}" value="${esc(id)}"${edit ? ' readonly' : ''}></label><label for="login-collection-identifier">${h('Identifier')}<select id="login-collection-identifier"><option value="email"${current?.identifier !== 'username' ? ' selected' : ''}>${h('Email')}</option><option value="username"${current?.identifier === 'username' ? ' selected' : ''}>${h('Username')}</option></select></label><div class="checks"><strong>${h('Authentication methods')}</strong><label><input id="login-collection-method-password" type="checkbox"${!edit || (current.auth_methods || ['password']).includes('password') ? ' checked' : ''}> ${h('Password')}</label><label><input id="login-collection-method-api-key" type="checkbox"${edit && (current.auth_methods || []).includes('api_key') ? ' checked' : ''}> ${h('API key')}</label></div><div><div class="toolbar"><h2>${h('Identity providers')}</h2></div>${providerChoices}</div><div class="checks"><label><input id="login-collection-registration" type="checkbox"${!edit || current.registration_enabled ? ' checked' : ''}> ${h('Allow account creation')}</label></div><div><div class="toolbar"><h2>${h('Profile fields')}</h2><button type="button" data-slot="button" data-variant="secondary" id="add-login-field">${h('Add field')}</button></div><div id="login-collection-fields">${loginCollectionFieldRows(current?.fields, t)}</div></div><div class="actions"><button id="login-collection-save">${h(edit ? 'Save changes' : 'Create user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/user-tables">${h('Cancel')}</a>${edit ? `<button type="button" data-slot="button" data-variant="secondary" id="login-collection-delete">${h('Delete user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/login">${h('Open login page')}</a>${current.registration_enabled ? `<a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/signup">${h('Open signup page')}</a>` : ''}` : ''}<span id="login-collection-result" role="status"></span></div></form></div>`);
   const form = document.getElementById('login-collection-form');
   const fields = document.getElementById('login-collection-fields');
   const result = document.getElementById('login-collection-result');
   let pending = false;
+  if (!edit) {
+    const nameInput = document.getElementById('login-collection-name');
+    const idInput = document.getElementById('login-collection-id');
+    let idEdited = false;
+    nameInput.oninput = () => {
+      if (idEdited) return;
+      idInput.value = nameInput.value.trim() ? loginCollectionIDFromName(nameInput.value) : '';
+    };
+    idInput.oninput = () => { idEdited = idInput.value.trim().length > 0; };
+  }
   const renumber = () => fields.querySelectorAll('.collection-field').forEach((row, index) => {
     const legend = row.querySelector('legend');
     if (legend) legend.textContent = t('Field {number}', {number: index + 1});
@@ -160,7 +170,10 @@ async function loginCollectionForm(current, t = key => key) {
         if (type === 'select') field.options = row.querySelector('[data-login-field-options]').value.split(',').map(value => value.trim()).filter(Boolean);
         return field;
       });
-      const body = {id: document.getElementById('login-collection-id').value.trim(), name: document.getElementById('login-collection-name').value.trim(), identifier: document.getElementById('login-collection-identifier').value, registration_enabled: document.getElementById('login-collection-registration').checked, auth_methods: methods, provider_ids: providerIDs, fields: fieldsValue};
+      const nameValue = document.getElementById('login-collection-name').value.trim();
+      const idInput = document.getElementById('login-collection-id');
+      if (!edit && !idInput.value.trim() && nameValue) idInput.value = loginCollectionIDFromName(nameValue);
+      const body = {id: idInput.value.trim(), name: nameValue, identifier: document.getElementById('login-collection-identifier').value, registration_enabled: document.getElementById('login-collection-registration').checked, auth_methods: methods, provider_ids: providerIDs, fields: fieldsValue};
       const request = {method: edit ? 'PUT' : 'POST', body: JSON.stringify(edit ? (({id: _, ...rest}) => rest)(body) : body)};
       if (edit) request.headers = {'If-Match': `"${current.revision}"`};
       await api(edit ? loginCollectionsEndpoint + '/' + encodeURIComponent(id) : loginCollectionsEndpoint, request);
@@ -188,5 +201,23 @@ async function loginCollectionForm(current, t = key => key) {
       busy(false);
     }
   };
+}
+
+function loginCollectionIDFromName(value) {
+  const source = String(value ?? '').trim();
+  const slug = source.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-').replace(/_+/g, '-').replace(/-+/g, '-')
+    .replace(/^[-]+|[-]+$/g, '');
+  if (slug) {
+    let id = /^[a-z]/.test(slug) ? slug : 'table-' + slug;
+    if (id.length < 2) id = 'table-' + id;
+    return id.slice(0, 64).replace(/[-_]+$/g, '') || 'user-table';
+  }
+  let hash = 2166136261;
+  for (const character of source) {
+    hash ^= character.codePointAt(0);
+    hash = Math.imul(hash, 16777619);
+  }
+  return 'user-table-' + (hash >>> 0).toString(36);
 }
 

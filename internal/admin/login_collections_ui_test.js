@@ -55,6 +55,18 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   assert.doesNotMatch(element('login-collection-list').innerHTML, /<th>Status<\/th>/);
   assert.equal(element('login-collection-status').textContent, '1 user tables');
 
+  await ctx.loginCollections('new', 'new');
+  assert.ok(root.innerHTML.indexOf('login-collection-name') < root.innerHTML.indexOf('login-collection-id'));
+  assert.match(root.innerHTML, /Generated from the name/);
+  element('login-collection-name').value = 'Customer Accounts';
+  element('login-collection-name').oninput();
+  assert.equal(element('login-collection-id').value, 'customer-accounts');
+  element('login-collection-id').value = 'custom-accounts';
+  element('login-collection-id').oninput();
+  element('login-collection-name').value = 'Changed Name';
+  element('login-collection-name').oninput();
+  assert.equal(element('login-collection-id').value, 'custom-accounts');
+
   await ctx.loginCollections('members', 'edit');
   assert.match(root.innerHTML, /login-collection-form/);
   assert.doesNotMatch(root.innerHTML, /login-collection-enabled/);
