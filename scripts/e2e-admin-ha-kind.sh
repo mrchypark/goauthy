@@ -17,9 +17,11 @@ trap cleanup 0 1 2 15
 e2e_port_lock_acquire
 for offset in 0 1 2; do port=$((E2E_PORT + offset)); ! nc -z 127.0.0.1 "$port" >/dev/null 2>&1 || { echo "port $port is in use" >&2; exit 1; }; done
 docker build --tag "$GOAUTHY_IMAGE" "$root"
+docker build --target smtp-sink --tag goauthy-smtp-sink:e2e "$root"
 kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s; created=true
 context=kind-$KIND_CLUSTER
 kind load docker-image "$GOAUTHY_IMAGE" --name "$KIND_CLUSTER"
+kind load docker-image goauthy-smtp-sink:e2e --name "$KIND_CLUSTER"
 "$root/scripts/e2e-preflight.sh" kind-inotify --cluster "$KIND_CLUSTER"
 api_server=$(kubectl config view --raw --minify --context "$context" -o jsonpath='{.clusters[0].cluster.server}')
 case "$api_server" in https://0.0.0.0:*) kubectl config set-cluster "$context" --server="$(printf '%s' "$api_server" | sed 's#https://0.0.0.0:#https://127.0.0.1:#')" >/dev/null;; esac
@@ -30,6 +32,7 @@ kubectl --context "$context" -n "$K8S_NAMESPACE" create secret generic goauthy-s
   --from-literal=oauth-hmac=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY \
   --from-literal=bootstrap-client=correct-horse-battery-staple \
   --from-literal=dcr-registration-token=0123456789abcdef0123456789abcdef \
+  --from-literal=password-reset-key=0123456789abcdef0123456789abcdef \
   --from-literal=bootstrap-user-password-phc="$phc" \
   --from-literal=rhiza-admin-token=goauthy-e2e-admin-token \
   --from-literal='rhiza-members=[{"node_id":"goauthy-0","peer_url":"quic://goauthy-0.goauthy.goauthy.svc.cluster.local:8444","token":"v0"},{"node_id":"goauthy-1","peer_url":"quic://goauthy-1.goauthy.goauthy.svc.cluster.local:8444","token":"v1"},{"node_id":"goauthy-2","peer_url":"quic://goauthy-2.goauthy.goauthy.svc.cluster.local:8444","token":"v2"}]' \

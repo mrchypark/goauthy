@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"testing"
 )
@@ -136,24 +135,26 @@ func TestAdminIndexHA(t *testing.T) {
 func assertAdminIndex(t *testing.T, client *http.Client, base string) {
 	t.Helper()
 	response := do(t, client, http.MethodGet, base+"/auth/v1/admin", nil, map[string]string{"Sec-Fetch-Site": "same-origin"})
+	response.Body.Close()
+	if response.StatusCode != http.StatusSeeOther {
+		t.Fatalf("admin index status=%d", response.StatusCode)
+	}
+	if got := response.Header.Get("Location"); got != "/auth/v1/admin/dashboard" {
+		t.Fatalf("admin index location=%q", got)
+	}
+	response = do(t, client, http.MethodGet, base+"/auth/v1/admin/dashboard", nil, map[string]string{"Sec-Fetch-Site": "same-origin"})
 	body, err := io.ReadAll(response.Body)
 	response.Body.Close()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if response.StatusCode != http.StatusOK {
-		t.Fatalf("admin index status=%d", response.StatusCode)
+		t.Fatalf("admin dashboard status=%d", response.StatusCode)
 	}
-	want := []string{"/auth/v1/admin/users", "/auth/v1/admin/roles", "/auth/v1/admin/groups", "/auth/v1/roles", "/auth/v1/groups", "/auth/v1/scopes", "/auth/v1/users/attr", "/auth/v1/users", "/auth/v1/api_keys"}
-	links := regexp.MustCompile(`href="([^"]+)"`).FindAllStringSubmatch(string(body), -1)
-	got := make([]string, 0, len(links))
-	for _, match := range links {
-		got = append(got, match[1])
+	if !strings.Contains(string(body), `id="app"`) {
+		t.Fatal("admin dashboard did not render the console root")
 	}
-	if strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Fatalf("admin links=%v want=%v", got, want)
-	}
-	for name, value := range map[string]string{"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Content-Type": "text/html; charset=utf-8"} {
+	for name, value := range map[string]string{"Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'", "X-Frame-Options": "DENY", "X-Content-Type-Options": "nosniff", "Content-Type": "text/html; charset=utf-8"} {
 		if got := response.Header.Get(name); got != value {
 			t.Fatalf("%s=%q want %q", name, got, value)
 		}
