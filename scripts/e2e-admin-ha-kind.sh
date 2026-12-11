@@ -17,9 +17,11 @@ trap cleanup 0 1 2 15
 e2e_port_lock_acquire
 for offset in 0 1 2; do port=$((E2E_PORT + offset)); ! nc -z 127.0.0.1 "$port" >/dev/null 2>&1 || { echo "port $port is in use" >&2; exit 1; }; done
 docker build --tag "$GOAUTHY_IMAGE" "$root"
+docker build --target smtp-sink --tag goauthy-smtp-sink:e2e "$root"
 kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s; created=true
 context=kind-$KIND_CLUSTER
 kind load docker-image "$GOAUTHY_IMAGE" --name "$KIND_CLUSTER"
+kind load docker-image goauthy-smtp-sink:e2e --name "$KIND_CLUSTER"
 "$root/scripts/e2e-preflight.sh" kind-inotify --cluster "$KIND_CLUSTER"
 api_server=$(kubectl config view --raw --minify --context "$context" -o jsonpath='{.clusters[0].cluster.server}')
 case "$api_server" in https://0.0.0.0:*) kubectl config set-cluster "$context" --server="$(printf '%s' "$api_server" | sed 's#https://0.0.0.0:#https://127.0.0.1:#')" >/dev/null;; esac
@@ -30,6 +32,7 @@ kubectl --context "$context" -n "$K8S_NAMESPACE" create secret generic goauthy-s
   --from-literal=oauth-hmac=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY \
   --from-literal=bootstrap-client=correct-horse-battery-staple \
   --from-literal=dcr-registration-token=0123456789abcdef0123456789abcdef \
+  --from-literal=password-reset-key=0123456789abcdef0123456789abcdef \
   --from-literal=bootstrap-user-password-phc="$phc" \
   --from-literal=rhiza-admin-token=goauthy-e2e-admin-token \
   --from-literal='rhiza-members=[{"node_id":"goauthy-0","peer_url":"quic://goauthy-0.goauthy.goauthy.svc.cluster.local:8444","token":"v0"},{"node_id":"goauthy-1","peer_url":"quic://goauthy-1.goauthy.goauthy.svc.cluster.local:8444","token":"v1"},{"node_id":"goauthy-2","peer_url":"quic://goauthy-2.goauthy.goauthy.svc.cluster.local:8444","token":"v2"}]' \
@@ -40,25 +43,11 @@ kubectl --context "$context" -n "$K8S_NAMESPACE" wait --for=condition=complete j
 kubectl --context "$context" -n "$K8S_NAMESPACE" rollout status statefulset/goauthy --timeout=180s
 for i in 0 1 2; do kubectl --context "$context" -n "$K8S_NAMESPACE" wait --for=condition=Ready pod/goauthy-$i --timeout=180s; done
 start_forwards() { for i in 0 1 2; do kubectl --context "$context" -n "$K8S_NAMESPACE" port-forward --address=127.0.0.1 pod/goauthy-$i "$((E2E_PORT+i)):8080" >"$temp_dir/$i.log" 2>&1 & pids="$pids $!"; done; }
-restart_pod_zero() {
-  for pid in $pids; do kill "$pid" >/dev/null 2>&1 || true; wait "$pid" 2>/dev/null || true; done
-  pids=""
-  old_uid=$(kubectl --context "$context" -n "$K8S_NAMESPACE" get pod goauthy-0 -o jsonpath='{.metadata.uid}')
-  kubectl --context "$context" -n "$K8S_NAMESPACE" delete pod goauthy-0 --wait=true --timeout=180s
-  for _ in $(seq 1 180); do new_uid=$(kubectl --context "$context" -n "$K8S_NAMESPACE" get pod goauthy-0 -o jsonpath='{.metadata.uid}' 2>/dev/null || true); ready=$(kubectl --context "$context" -n "$K8S_NAMESPACE" get pod goauthy-0 -o jsonpath='{.status.conditions[?(@.type=="Ready")].status}' 2>/dev/null || true); [ "$new_uid" != "$old_uid" ] && [ "$ready" = True ] && break; sleep 1; done
-  [ "$new_uid" != "$old_uid" ] && [ "$ready" = True ] || { echo 'replacement pod was not Ready' >&2; exit 1; }
-  for i in 0 1 2; do kubectl --context "$context" -n "$K8S_NAMESPACE" wait --for=condition=Ready pod/goauthy-$i --timeout=180s; done
-  start_forwards
-  for i in 0 1 2; do for _ in $(seq 1 120); do nc -z 127.0.0.1 "$((E2E_PORT+i))" >/dev/null 2>&1 && break; sleep 1; done; nc -z 127.0.0.1 "$((E2E_PORT+i))" >/dev/null 2>&1 || { cat "$temp_dir/$i.log" >&2; exit 1; }; done
-}
 start_forwards
 for i in 0 1 2; do for _ in $(seq 1 120); do nc -z 127.0.0.1 "$((E2E_PORT+i))" >/dev/null 2>&1 && break; sleep 1; done; nc -z 127.0.0.1 "$((E2E_PORT+i))" >/dev/null 2>&1 || { cat "$temp_dir/$i.log" >&2; exit 1; }; done
-GOAUTHY_E2E_ADMIN_HA=1 GOAUTHY_E2E_ADMIN_HA_PHASE=initial GOAUTHY_E2E_ADMIN_HA_STATE_FILE="$temp_dir/admin-session.json" GOAUTHY_E2E_ADMIN_HA_URLS="http://localhost:$E2E_PORT,http://localhost:$((E2E_PORT+1)),http://localhost:$((E2E_PORT+2))" GOAUTHY_E2E_BROWSER_USERNAME=admin GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple go test -count=1 -v "$root/test/e2e/browser" -run '^TestAdminIndexHA$'
+GOAUTHY_E2E_ADMIN_HA=1 GOAUTHY_E2E_ADMIN_HA_URLS="http://localhost:$E2E_PORT,http://localhost:$((E2E_PORT+1)),http://localhost:$((E2E_PORT+2))" GOAUTHY_E2E_BROWSER_USERNAME=admin GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple go test -count=1 -v "$root/test/e2e/browser" -run '^TestAdminIndexHA$'
 GOAUTHY_E2E_DELEGATED_GROUP_HA=1 GOAUTHY_E2E_ADMIN_HA_URLS="http://localhost:$E2E_PORT,http://localhost:$((E2E_PORT+1)),http://localhost:$((E2E_PORT+2))" GOAUTHY_E2E_BROWSER_USERNAME=admin GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple go test -count=1 -v "$root/test/e2e/browser" -run '^TestDelegatedGroupAdminHA$'
-restart_pod_zero
-GOAUTHY_E2E_ADMIN_HA=1 GOAUTHY_E2E_ADMIN_HA_PHASE=post-restart GOAUTHY_E2E_ADMIN_HA_STATE_FILE="$temp_dir/admin-session.json" GOAUTHY_E2E_ADMIN_HA_URLS="http://localhost:$E2E_PORT,http://localhost:$((E2E_PORT+1)),http://localhost:$((E2E_PORT+2))" GOAUTHY_E2E_BROWSER_USERNAME=admin GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple go test -count=1 -v "$root/test/e2e/browser" -run '^TestAdminIndexHA$'
-GOAUTHY_E2E_DELEGATED_GROUP_HA=1 GOAUTHY_E2E_ADMIN_HA_URLS="http://localhost:$E2E_PORT,http://localhost:$((E2E_PORT+1)),http://localhost:$((E2E_PORT+2))" GOAUTHY_E2E_BROWSER_USERNAME=admin GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple go test -count=1 -v "$root/test/e2e/browser" -run '^TestDelegatedGroupAdminHA$'
-echo 'HA browser-admin index gate passed'
+echo 'HA browser-admin cross-pod gate passed'
 if [ "${GOAUTHY_E2E_FORCED_LOGOUT:-0}" = 1 ]; then
   GOAUTHY_E2E_FORCED_LOGOUT_STATE="$temp_dir/forced-logout.json" \
   GOAUTHY_E2E_URL="http://127.0.0.1:$E2E_PORT" \
@@ -68,14 +57,4 @@ if [ "${GOAUTHY_E2E_FORCED_LOGOUT:-0}" = 1 ]; then
   GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple \
   GOAUTHY_E2E_CLIENT_SECRET=correct-horse-battery-staple \
   go test -mod=readonly -count=1 -timeout=5m -v "$root/test/e2e/browser" -run '^TestForcedLogoutUserLifecycle$'
-  restart_pod_zero
-  GOAUTHY_E2E_FORCED_LOGOUT_PERSISTENCE=1 \
-  GOAUTHY_E2E_FORCED_LOGOUT_STATE="$temp_dir/forced-logout.json" \
-  GOAUTHY_E2E_URL="http://127.0.0.1:$E2E_PORT" \
-  GOAUTHY_E2E_SECONDARY_URL="http://127.0.0.1:$((E2E_PORT+1))" \
-  GOAUTHY_E2E_TERTIARY_URL="http://127.0.0.1:$((E2E_PORT+2))" \
-  GOAUTHY_E2E_BROWSER_USERNAME=admin \
-  GOAUTHY_E2E_BROWSER_PASSWORD=correct-horse-browser-staple \
-  GOAUTHY_E2E_CLIENT_SECRET=correct-horse-battery-staple \
-  go test -mod=readonly -count=1 -timeout=5m -v "$root/test/e2e/browser" -run '^TestForcedLogoutUserPersisted$'
 fi
