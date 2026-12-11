@@ -185,7 +185,7 @@ func validateCallbackURI(raw string) error {
 	if u.Host == "" || u.Scheme == "" {
 		return ErrInvalidConfig
 	}
-	if u.Scheme != "https" {
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopbackCallbackHost(u)) {
 		return ErrInvalidConfig
 	}
 	if u.User != nil {
@@ -195,6 +195,14 @@ func validateCallbackURI(raw string) error {
 		return ErrInvalidConfig
 	}
 	return nil
+}
+
+func isLoopbackCallbackHost(u *url.URL) bool {
+	if u == nil || u.Port() == "" {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }
 
 // validateScopes checks that each requested scope is present in the
