@@ -939,6 +939,19 @@ func TestCreatePasswordClientWithoutRedirects(t *testing.T) {
 	}
 }
 
+func TestGetClientName(t *testing.T) {
+	t.Parallel()
+	ctx, store, _ := testStore(t)
+	created, err := store.Create(ctx, validRequest("named-client", TokenEndpointAuthNone))
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := store.GetClientName(ctx, created.ClientID)
+	if err != nil || name != "Example RP" {
+		t.Fatalf("name=%q err=%v", name, err)
+	}
+}
+
 func TestBackchannelLogoutURIRoundTripAndRotation(t *testing.T) {
 	t.Parallel()
 	ctx, store, db := testStore(t)

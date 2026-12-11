@@ -169,6 +169,7 @@ type Handler struct {
 	onLoginLocation                 func(*http.Request, string, string, string, string) error
 	themeURLResolver                func(context.Context, string) (string, error)
 	loginBrandingResolver           func(context.Context, string) (LoginBranding, error)
+	clientNameResolver              func(context.Context, string) (string, error)
 	browserIDPolicy                 *browser.BrowserIDPolicy
 	trustedProxies                  []netip.Prefix
 	metrics                         *metrics.Registry
@@ -194,6 +195,12 @@ func (h *Handler) SetMetrics(reg *metrics.Registry) { h.metrics = reg }
 // keeps the legacy page available with only the global stylesheet.
 func (h *Handler) SetThemeURLResolver(resolver func(context.Context, string) (string, error)) {
 	h.themeURLResolver = resolver
+}
+
+// SetClientNameResolver supplies the human-readable OAuth client name used on
+// the login page. The stable client ID remains the fallback.
+func (h *Handler) SetClientNameResolver(resolver func(context.Context, string) (string, error)) {
+	h.clientNameResolver = resolver
 }
 
 func (h *Handler) resolveThemeURL(ctx context.Context, clientID string) (string, error) {
@@ -476,6 +483,13 @@ func (h *Handler) renderAuthenticationPage(w http.ResponseWriter, r *http.Reques
 	issuerURL, _ := url.Parse(h.issuer)
 	issuerPath := strings.TrimRight(issuerURL.Path, "/")
 	messages := i18n.MessagesFor(i18n.UILanguageFromRequest(r))
+	clientName := request.ClientID
+	if h.clientNameResolver != nil {
+		if resolved, err := h.clientNameResolver(r.Context(), request.ClientID); err == nil && strings.TrimSpace(resolved) != "" {
+			clientName = strings.TrimSpace(resolved)
+		}
+	}
+	pageData.ClientID = clientName
 	localizedHTMLHeaders(w, messages.Language)
 	// Chromium applies form-action to the callback redirect after the login
 	// POST too. Use only this already-validated request's callback origin.
@@ -539,13 +553,13 @@ func (h *Handler) renderAuthenticationPage(w http.ResponseWriter, r *http.Reques
 			if brand.English.Description == "" {
 				brand.English.Description = pageData.Intro
 				if brand.English.Description == "" {
-					brand.English.Description = "Continue to " + request.ClientID
+					brand.English.Description = "Continue to " + clientName
 				}
 			}
 			if brand.Korean.Description == "" {
 				brand.Korean.Description = pageData.Intro
 				if brand.Korean.Description == "" {
-					brand.Korean.Description = "연결 서비스: " + request.ClientID
+					brand.Korean.Description = "연결 서비스: " + clientName
 				}
 			}
 		}

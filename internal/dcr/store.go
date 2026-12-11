@@ -859,6 +859,19 @@ func (s *Store) GetClient(ctx context.Context, clientID string) (fosite.Client, 
 	}, TokenEndpointAuthMethod: registration.TokenEndpointAuthMethod}, dpopRequired: registration.DPoPBoundAccessTokens, backchannelLogoutURI: registration.BackchannelLogoutURI}, nil
 }
 
+// GetClientName returns the administrator-visible registration name. An empty
+// name means callers should fall back to the stable client ID.
+func (s *Store) GetClientName(ctx context.Context, clientID string) (string, error) {
+	registration, exists, err := s.load(ctx, clientID)
+	if err != nil {
+		return "", err
+	}
+	if !exists {
+		return "", fosite.ErrNotFound
+	}
+	return registration.Name, nil
+}
+
 // DefaultScopes returns the operator-defined defaults persisted with a dynamic
 // registration. The returned slice is safe for callers to modify.
 func (s *Store) DefaultScopes(ctx context.Context, clientID string) ([]string, error) {
