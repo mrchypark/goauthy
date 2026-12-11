@@ -42,6 +42,11 @@ jobs:
           sudo docker image prune -af || true
           df -h /
 
+      - name: Raise inotify limits for Kind
+        run: |
+          sudo sysctl -w fs.inotify.max_user_instances=512
+          sudo sysctl -w fs.inotify.max_user_watches=524288
+
       - name: Install pinned kind and kubectl (SHA256 verified)
         run: |
           set -eu
