@@ -20,6 +20,18 @@ This project publishes a production container image to GHCR via the `Publish con
 - Grype scans the built image; high/critical vulnerabilities fail the build.
 - Before pushing, the workflow re-verifies `main` HEAD still points at the source SHA.
 
+## Runtime filesystem expectations
+
+The published runtime image starts from `scratch`. It contains the GoAuthy
+binary, the CA bundle, and one writable directory, `/tmp` with mode `1777`.
+Rhiza creates a savepoint during startup and exits with
+`no such savepoint: rhiza_command` when no writable temporary directory is
+available.
+
+A custom `scratch` image needs a writable `/tmp` or a `TMPDIR` that points
+at a writable directory. CA certificates, `/etc/passwd`, and libc are not
+startup requirements.
+
 ## Usage
 
 Pull by tag:
