@@ -166,6 +166,12 @@ func TestHTMLLoginFailureKeepsOAuthInteractionForRetry(t *testing.T) {
 		}
 		return LoginBranding{Name: "Browser Client", LogoURL: "/auth/v1/clients/browser-client/logo?v=2", English: branding.LoginCopy{Description: "Sign in to Browser Client"}}, nil
 	})
+	h.SetClientNameResolver(func(_ context.Context, clientID string) (string, error) {
+		if clientID != "browser-client" {
+			t.Fatalf("client name client=%q", clientID)
+		}
+		return "Browser Client", nil
+	})
 	page := httptest.NewRecorder()
 	h.Authorize(page, httptest.NewRequest(http.MethodGet, authorizePath+"?"+authorizeValues().Encode(), nil))
 	init := page.Result().Cookies()[0]
@@ -184,8 +190,8 @@ func TestHTMLLoginFailureKeepsOAuthInteractionForRetry(t *testing.T) {
 		`id="login-error" class="auth-error" role="alert"`, `data-i18n="Login failed">로그인하지 못했습니다`,
 		`aria-hidden="true">⚠</span>`, `data-i18n="Check your email/username or password">이메일/사용자 이름 또는 비밀번호를 확인하세요.`,
 		`data-i18n="Repeated failed attempts add a security delay before the next response."`,
-		`data-i18n="Check your email/username or password"`, `data-brand-ko="연결 서비스: browser-client"`,
-		`id="login-client-context"`, `data-i18n="Service sign-in">서비스 로그인</span>`, `data-i18n="Continue to">연결 서비스:</span> browser-client</p>`,
+		`data-i18n="Check your email/username or password"`, `data-brand-ko="연결 서비스: Browser Client"`,
+		`id="login-client-context"`, `data-i18n="Service sign-in">서비스 로그인</span>`, `data-i18n="Continue to">연결 서비스:</span> Browser Client</p>`,
 		`data-login-progress hidden data-i18n="Signing in…">Signing in…</p>`,
 		`method="post" action="/auth/login"`, `value="` + interaction + `"`,
 		`href="/auth/v1/theme/browser-client.css?v=2"`,

@@ -1138,6 +1138,26 @@ func run() (err error) {
 		return err
 	}
 	loginHandler.SetPolicy(loginPolicyStore)
+	loginHandler.SetClientNameResolver(func(ctx context.Context, id string) (string, error) {
+		managed, err := managedClients.GetWithGuard(ctx, id, func() (string, []any) { return "1", nil })
+		if err == nil {
+			if managed.Name != nil {
+				return strings.TrimSpace(*managed.Name), nil
+			}
+			return "", nil
+		}
+		if !errors.Is(err, clients.ErrNotFound) {
+			return "", err
+		}
+		if dynamicClientStore == nil {
+			return "", nil
+		}
+		name, err := dynamicClientStore.GetClientName(ctx, id)
+		if errors.Is(err, fosite.ErrNotFound) {
+			return "", nil
+		}
+		return name, err
+	})
 	loginHandler.SetOnPasswordExpired(expiredRecovery)
 	if passkeyService != nil {
 		loginHandler.SetPasskeyService(passkeyService)
