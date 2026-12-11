@@ -148,6 +148,51 @@ func TestCreateProviderSuccess(t *testing.T) {
 	}
 }
 
+func TestCreateProviderAllowsSameTypeInstances(t *testing.T) {
+	t.Parallel()
+	f := newMutationHTTPFixture(t)
+	h, err := NewRegistryHandler(f.store, f.keys, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	create := func(name string) ProviderResponse {
+		t.Helper()
+		var request ProviderRequest
+		if err := json.Unmarshal(validMutationHTTPJSON(), &request); err != nil {
+			t.Fatal(err)
+		}
+		request.Name = name
+		body, err := json.Marshal(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/auth/v1/providers/create", bytes.NewReader(body))
+		req.Header.Set("Authorization", "API-Key "+f.token)
+		rec := httptest.NewRecorder()
+		h.CreateProvider(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("status=%d; body=%s", rec.Code, rec.Body.String())
+		}
+		var response ProviderResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		return response
+	}
+
+	first := create("Google Work")
+	second := create("Google Personal")
+	if first.ID == second.ID {
+		t.Fatal("provider IDs must be unique for separate configurations")
+	}
+	if first.Typ != AuthProviderTypeOIDC || second.Typ != first.Typ {
+		t.Fatalf("types=%q/%q, want the same OIDC type", first.Typ, second.Typ)
+	}
+	if first.Name != "Google Work" || second.Name != "Google Personal" {
+		t.Fatalf("names=%q/%q", first.Name, second.Name)
+	}
+}
+
 func TestCreateProviderWithSecret(t *testing.T) {
 	t.Parallel()
 	f := newMutationHTTPFixture(t)
