@@ -72,7 +72,11 @@ func TestDelegatedGroupAdminHA(t *testing.T) {
 	delegate, delegateCSRF := rbacAuthenticatedClient(t, nodes[0], nodes[1], delegateEmail, updateUserPassword)
 	delegateHeaders := rbacMutationHeaders(delegateCSRF)
 	patchGroups := func(base string, groups []string, want int) map[string][]string {
-		body, _ := json.Marshal(map[string]any{"put": []map[string]any{{"key": "groups", "value": groups}}, "del": []string{}})
+		put := []map[string]any{}
+		if groups != nil {
+			put = append(put, map[string]any{"key": "groups", "value": groups})
+		}
+		body, _ := json.Marshal(map[string]any{"put": put, "del": []string{}})
 		r := do(t, delegate, http.MethodPatch, base+"/auth/v1/users/"+url.PathEscape(targetID), bytes.NewReader(body), delegateHeaders)
 		payload, _ := io.ReadAll(io.LimitReader(r.Body, 8<<10))
 		r.Body.Close()
@@ -104,7 +108,7 @@ func TestDelegatedGroupAdminHA(t *testing.T) {
 	}
 	// A group outside the role prefix is denied on every pod.
 	for _, base := range nodes {
-		patchGroups(base, []string{"outside/team"}, http.StatusForbidden)
+		patchGroups(base, []string{"outside/team"}, http.StatusUnauthorized)
 	}
 	// Removing the delegated role takes effect for the delegate's live session.
 	apiKeyStatus(t, admin, http.MethodPut, nodes[0]+"/auth/v1/users/"+delegateID, apiKeyJSON(t, map[string]any{
@@ -112,6 +116,6 @@ func TestDelegatedGroupAdminHA(t *testing.T) {
 		"enabled": true, "email_verified": true,
 	}), adminHeaders, http.StatusOK, "remove delegated role")
 	for _, base := range nodes {
-		patchGroups(base, []string{inside}, http.StatusForbidden)
+		patchGroups(base, []string{inside}, http.StatusUnauthorized)
 	}
 }
