@@ -173,6 +173,14 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v125 state must not satisfy v126 readiness")
+	}
+	for range 2 {
+		if err := migrateUserTableOIDCSessionSources(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := Ready(ctx, db); err != nil {
 		t.Fatal(err)
 	}

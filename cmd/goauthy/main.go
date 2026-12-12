@@ -1145,7 +1145,6 @@ func run() (err error) {
 	if err := loginCollectionHandler.ConfigureOIDCAuthorization(oauthServer, loginCollections); err != nil {
 		return fmt.Errorf("configure user table authorization: %w", err)
 	}
-	loginCollections.SetOIDCSessionRevoker(oauthServer.RevokeUserTableSessions)
 	loginHandler.SetUserTableAuthorization(loginCollectionHandler.StartOIDCAuthorization)
 	loginHandler.SetPolicy(loginPolicyStore)
 	loginHandler.SetClientNameResolver(func(ctx context.Context, id string) (string, error) {

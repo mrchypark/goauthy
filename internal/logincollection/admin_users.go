@@ -3,11 +3,11 @@ package logincollection
 import (
 	"context"
 	"encoding/json"
-	"log"
 	"slices"
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/credential"
+	"github.com/mrchypark/goauthy/internal/oauth"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
@@ -38,21 +38,6 @@ type SessionInfo struct {
 	ExpiresAt time.Time `json:"expires_at"`
 	Method    string    `json:"method"`
 	Current   bool      `json:"current,omitempty"`
-}
-
-// SetOIDCSessionRevoker connects account changes to OIDC session revocation.
-// It is optional so the store remains usable without an OAuth server.
-func (s *Store) SetOIDCSessionRevoker(revoke func(context.Context, string, string) error) {
-	s.revokeOIDC = revoke
-}
-
-func (s *Store) revokeOIDCSessions(ctx context.Context, collectionID, userID string) {
-	if s.revokeOIDC == nil {
-		return
-	}
-	if err := s.revokeOIDC(ctx, collectionID, userID); err != nil {
-		log.Printf("user table OIDC session revocation failed: %v", err)
-	}
 }
 
 // CreateUser adds an account without the public registration policy. The
@@ -90,12 +75,16 @@ func (s *Store) CreateUser(ctx context.Context, collectionID string, in AdminUse
 	}
 	id := newRecordID()
 	now := s.now().UTC().UnixMilli()
+	g, guardArgs := collectionGuard(guard)
+	args := []any{id, collectionID, identifier, phc, string(rawFields), boolInt(in.EmailVerified), boolInt(in.Disabled), now, now, collectionID}
+	args = append(args, guardArgs...)
+	args = append(args, collectionID, identifier)
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-user-admin-create-" + id,
 		SQL: "INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,email_verified,disabled,created_at_unix_ms,updated_at_unix_ms) " +
 			"SELECT ?,?,?,?,NULL,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=? AND enabled=1) " +
-			"AND NOT EXISTS(SELECT 1 FROM login_collection_users WHERE collection_id=? AND identifier=?)",
-		Args: []any{id, collectionID, identifier, phc, string(rawFields), boolInt(in.EmailVerified), boolInt(in.Disabled), now, now, collectionID, collectionID, identifier},
+			"AND (" + g + ") AND NOT EXISTS(SELECT 1 FROM login_collection_users WHERE collection_id=? AND identifier=?)",
+		Args: args,
 	})
 	if err != nil {
 		return AdminUserView{}, err
@@ -136,7 +125,11 @@ func (s *Store) UpdateUser(ctx context.Context, collectionID, userID string, in 
 		disabled = *in.Disabled
 	}
 	emailVerified := current.EmailVerified
-	if in.EmailVerified != nil {
+	if d.Identifier == "email" && identifier != current.Identifier {
+		// A verification belongs to the normalized email address, not the user ID.
+		emailVerified = false
+	} else if in.EmailVerified != nil {
+		// An administrator may explicitly assert verification for an unchanged address.
 		emailVerified = *in.EmailVerified
 	}
 	rawFields, err := json.Marshal(fields)
@@ -145,14 +138,24 @@ func (s *Store) UpdateUser(ctx context.Context, collectionID, userID string, in 
 	}
 	now := s.now().UTC().UnixMilli()
 	one := int64(1)
+	g, guardArgs := collectionGuard(guard)
+	args := []any{identifier, string(rawFields), boolInt(emailVerified), boolInt(disabled), now, userID, collectionID, collectionID}
+	args = append(args, guardArgs...)
+	args = append(args, identifier, current.Identifier, collectionID, identifier, userID)
 	statements := []rhiza.SQLStatement{
 		{SQL: "UPDATE login_collection_users SET identifier=?,fields_json=?,email_verified=?,disabled=?,updated_at_unix_ms=? " +
-			"WHERE id=? AND collection_id=? AND (?=? OR NOT EXISTS(SELECT 1 FROM login_collection_users WHERE collection_id=? AND identifier=? AND id<>?))",
-			Args:                 []any{identifier, string(rawFields), boolInt(emailVerified), boolInt(disabled), now, userID, collectionID, identifier, current.Identifier, collectionID, identifier, userID},
+			"WHERE id=? AND collection_id=? AND EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=?) " +
+			"AND (" + g + ") AND (?=? OR NOT EXISTS(SELECT 1 FROM login_collection_users WHERE collection_id=? AND identifier=? AND id<>?))",
+			Args:                 args,
 			ExpectedRowsAffected: &one},
 	}
-	if disabled && !current.Disabled {
+	if disabled {
 		statements = append(statements, rhiza.SQLStatement{SQL: "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE collection_id=? AND user_id=? AND revoked_at_unix_ms IS NULL", Args: []any{now, collectionID, userID}})
+		revocations, err := oauth.UserTableSessionRevocationStatements(collectionID, userID, "", "", time.UnixMilli(now))
+		if err != nil {
+			return AdminUserView{}, err
+		}
+		statements = append(statements, revocations...)
 	}
 	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-user-admin-update-" + randomID(), Statements: statements})
 	if err != nil {
@@ -160,9 +163,6 @@ func (s *Store) UpdateUser(ctx context.Context, collectionID, userID string, in 
 			return AdminUserView{}, lookupErr
 		}
 		return AdminUserView{}, ErrConflict
-	}
-	if disabled && !current.Disabled {
-		s.revokeOIDCSessions(ctx, collectionID, userID)
 	}
 	return AdminUserView{User: User{ID: userID, CollectionID: collectionID, Identifier: identifier, Fields: fields, Disabled: disabled, CreatedAt: current.CreatedAt}, EmailVerified: emailVerified}, nil
 }
@@ -177,21 +177,28 @@ func (s *Store) DeleteUser(ctx context.Context, collectionID, userID string, gua
 		return err
 	}
 	one := int64(1)
-	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-		RequestID: "login-collection-user-admin-delete-" + randomID(),
-		Statements: []rhiza.SQLStatement{
-			{SQL: "DELETE FROM login_collection_webauthn_credentials WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
-			{SQL: "DELETE FROM login_collection_webauthn_ceremonies WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
-			{SQL: "DELETE FROM login_collection_webauthn_users WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
-			{SQL: "DELETE FROM login_collection_external_links WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
-			{SQL: "DELETE FROM login_collection_sessions WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
-			{SQL: "DELETE FROM login_collection_users WHERE id=? AND collection_id=?", Args: []any{userID, collectionID}, ExpectedRowsAffected: &one},
-		},
+	g, guardArgs := collectionGuard(guard)
+	args := []any{userID, collectionID, collectionID}
+	args = append(args, guardArgs...)
+	revocations, err := oauth.UserTableSessionRevocationStatements(collectionID, userID, "", "", s.now().UTC())
+	if err != nil {
+		return err
+	}
+	statements := append(revocations, []rhiza.SQLStatement{
+		{SQL: "DELETE FROM login_collection_webauthn_credentials WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
+		{SQL: "DELETE FROM login_collection_webauthn_ceremonies WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
+		{SQL: "DELETE FROM login_collection_webauthn_users WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
+		{SQL: "DELETE FROM login_collection_external_links WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
+		{SQL: "DELETE FROM login_collection_sessions WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
+		{SQL: "DELETE FROM login_collection_users WHERE id=? AND collection_id=? AND EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=?) AND (" + g + ")", Args: args, ExpectedRowsAffected: &one},
+	}...)
+	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+		RequestID:  "login-collection-user-admin-delete-" + randomID(),
+		Statements: statements,
 	})
 	if err != nil {
 		return err
 	}
-	s.revokeOIDCSessions(ctx, collectionID, userID)
 	return nil
 }
 
@@ -213,17 +220,25 @@ func (s *Store) ResetPassword(ctx context.Context, collectionID, userID, passwor
 	}
 	now := s.now().UTC().UnixMilli()
 	one := int64(1)
+	g, guardArgs := collectionGuard(guard)
+	args := []any{phc, now, userID, collectionID, collectionID}
+	args = append(args, guardArgs...)
+	revocations, err := oauth.UserTableSessionRevocationStatements(collectionID, userID, "", "", time.UnixMilli(now))
+	if err != nil {
+		return err
+	}
+	statements := []rhiza.SQLStatement{
+		{SQL: "UPDATE login_collection_users SET password_phc=?,updated_at_unix_ms=? WHERE id=? AND collection_id=? AND EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=?) AND (" + g + ")", Args: args, ExpectedRowsAffected: &one},
+		{SQL: "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE collection_id=? AND user_id=? AND revoked_at_unix_ms IS NULL", Args: []any{now, collectionID, userID}},
+	}
+	statements = append(statements, revocations...)
 	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-		RequestID: "login-collection-user-password-reset-" + randomID(),
-		Statements: []rhiza.SQLStatement{
-			{SQL: "UPDATE login_collection_users SET password_phc=?,updated_at_unix_ms=? WHERE id=? AND collection_id=?", Args: []any{phc, now, userID, collectionID}, ExpectedRowsAffected: &one},
-			{SQL: "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE collection_id=? AND user_id=? AND revoked_at_unix_ms IS NULL", Args: []any{now, collectionID, userID}},
-		},
+		RequestID:  "login-collection-user-password-reset-" + randomID(),
+		Statements: statements,
 	})
 	if err != nil {
 		return err
 	}
-	s.revokeOIDCSessions(ctx, collectionID, userID)
 	return nil
 }
 
@@ -267,14 +282,25 @@ func (s *Store) ChangePassword(ctx context.Context, collectionID, userID, sessio
 	if err != nil {
 		return err
 	}
+	commitNow := s.now().UTC().UnixMilli()
+	needsReauth := phc == adminPasswordSentinel || phc == "!api-key-only"
 	one := int64(1)
-	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-		RequestID: "login-collection-user-password-change-" + randomID(),
-		Statements: []rhiza.SQLStatement{
-			{SQL: "UPDATE login_collection_users SET password_phc=?,updated_at_unix_ms=? WHERE id=? AND collection_id=?", Args: []any{hashed, now.UnixMilli(), userID, collectionID}, ExpectedRowsAffected: &one},
-			{SQL: "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE collection_id=? AND user_id=? AND token_digest<>? AND revoked_at_unix_ms IS NULL", Args: []any{now.UnixMilli(), collectionID, userID, sessionDigest}},
-		},
-	})
+	statements := []rhiza.SQLStatement{
+		{SQL: `UPDATE login_collection_users SET password_phc=?,updated_at_unix_ms=?
+				WHERE id=? AND collection_id=? AND password_phc=? AND disabled=0 AND EXISTS (
+				SELECT 1 FROM login_collection_sessions s JOIN login_collection_definitions d ON d.id=s.collection_id
+				WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL
+				AND s.expires_at_unix_ms>? AND d.enabled=1 AND (?=0 OR s.reauth_until_unix_ms>?))`,
+			Args: []any{hashed, commitNow, userID, collectionID, phc, sessionDigest, collectionID, userID, commitNow, boolInt(needsReauth), commitNow}, ExpectedRowsAffected: &one},
+		{SQL: "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE collection_id=? AND user_id=? AND token_digest<>? AND revoked_at_unix_ms IS NULL", Args: []any{commitNow, collectionID, userID, sessionDigest}},
+		{SQL: "UPDATE login_collection_sessions SET reauth_until_unix_ms=0 WHERE token_digest=? AND collection_id=? AND user_id=? AND revoked_at_unix_ms IS NULL", Args: []any{sessionDigest, collectionID, userID}, ExpectedRowsAffected: &one},
+	}
+	revocations, err := oauth.UserTableSessionRevocationStatements(collectionID, userID, "", sessionDigest, time.UnixMilli(commitNow))
+	if err != nil {
+		return err
+	}
+	statements = append(statements, revocations...)
+	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-user-password-change-" + randomID(), Statements: statements})
 	return err
 }
 
@@ -318,15 +344,26 @@ func (s *Store) RevokeUserSession(ctx context.Context, collectionID, userID, ses
 	if len(sessionID) != 43 {
 		return ErrInvalid
 	}
+	g, guardArgs := collectionGuard(guard)
+	now := s.now().UTC()
+	one := int64(1)
+	revocations, err := oauth.UserTableSessionRevocationStatements(collectionID, userID, sessionID, "", now)
+	if err != nil {
+		return ErrInvalid
+	}
+	statements := []rhiza.SQLStatement{
+		{SQL: "UPDATE login_collection_definitions SET revision=revision WHERE id=? AND (" + g + ")", Args: append([]any{collectionID}, guardArgs...), ExpectedRowsAffected: &one},
+		{SQL: "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE token_digest=? AND collection_id=? AND user_id=? AND revoked_at_unix_ms IS NULL RETURNING token_digest", Args: []any{now.UnixMilli(), sessionID, collectionID, userID}, WantRows: true},
+	}
+	statements = append(statements, revocations...)
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-		RequestID: "login-collection-session-admin-revoke-" + randomID(),
-		SQL:       "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE token_digest=? AND collection_id=? AND user_id=? AND revoked_at_unix_ms IS NULL",
-		Args:      []any{s.now().UTC().UnixMilli(), sessionID, collectionID, userID},
+		RequestID:  "login-collection-session-admin-revoke-" + randomID(),
+		Statements: statements,
 	})
 	if err != nil {
 		return err
 	}
-	if result.RowsAffected != 1 {
+	if len(result.Statements) != len(statements) || len(result.Statements[1].Rows) != 1 {
 		return ErrNotFound
 	}
 	return nil
@@ -338,16 +375,29 @@ func (s *Store) RevokeUserSessions(ctx context.Context, collectionID, userID, ex
 	if _, err := s.GetDefinition(ctx, collectionID, guard); err != nil {
 		return 0, err
 	}
+	g, guardArgs := collectionGuard(guard)
+	now := s.now().UTC()
+	one := int64(1)
+	revocations, err := oauth.UserTableSessionRevocationStatements(collectionID, userID, "", exceptDigest, now)
+	if err != nil {
+		return 0, ErrInvalid
+	}
+	statements := []rhiza.SQLStatement{
+		{SQL: "UPDATE login_collection_definitions SET revision=revision WHERE id=? AND (" + g + ")", Args: append([]any{collectionID}, guardArgs...), ExpectedRowsAffected: &one},
+		{SQL: "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE collection_id=? AND user_id=? AND revoked_at_unix_ms IS NULL AND (?='' OR token_digest<>?) RETURNING token_digest", Args: []any{now.UnixMilli(), collectionID, userID, exceptDigest, exceptDigest}, WantRows: true},
+	}
+	statements = append(statements, revocations...)
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-		RequestID: "login-collection-session-admin-revoke-all-" + randomID(),
-		SQL: "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE collection_id=? AND user_id=? " +
-			"AND revoked_at_unix_ms IS NULL AND (?='' OR token_digest<>?)",
-		Args: []any{s.now().UTC().UnixMilli(), collectionID, userID, exceptDigest, exceptDigest},
+		RequestID:  "login-collection-session-admin-revoke-all-" + randomID(),
+		Statements: statements,
 	})
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected, nil
+	if len(result.Statements) != len(statements) {
+		return 0, ErrInvalid
+	}
+	return int64(len(result.Statements[1].Rows)), nil
 }
 
 type adminUserRecord struct {

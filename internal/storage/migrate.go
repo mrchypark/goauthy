@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 125
+const schemaVersion = 126
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -492,6 +492,9 @@ func Migrate(ctx context.Context, db Database) error {
 	}
 	if err := migrateLoginCollectionOIDC(ctx, db); err != nil {
 		return fmt.Errorf("migrate schema v125: %w", err)
+	}
+	if err := migrateUserTableOIDCSessionSources(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v126: %w", err)
 	}
 	return nil
 }
@@ -4387,5 +4390,27 @@ func migrateLoginCollectionOIDC(ctx context.Context, db Database) error {
 			{SQL: "INSERT INTO goauthy_schema_migrations(version) VALUES(125)"},
 		},
 	})
+	return err
+}
+
+// migrateUserTableOIDCSessionSources invalidates sessions that predate the
+// direct table-session link. They cannot be safely verified after upgrade.
+func migrateUserTableOIDCSessionSources(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: "SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=126)", Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 126 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v126", Statements: []rhiza.SQLStatement{
+		{SQL: "ALTER TABLE user_table_oidc_sessions ADD COLUMN source_session_digest TEXT CHECK(source_session_digest IS NULL OR length(source_session_digest)=43)"},
+		{SQL: "UPDATE user_table_oidc_sessions SET revoked_at_unix_ms=0 WHERE source_session_digest IS NULL AND revoked_at_unix_ms IS NULL"},
+		{SQL: "CREATE INDEX user_table_oidc_sessions_source ON user_table_oidc_sessions(table_id,user_id,source_session_digest)"},
+		{SQL: "INSERT INTO goauthy_schema_migrations(version) VALUES(126)"},
+	}})
 	return err
 }

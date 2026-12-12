@@ -122,11 +122,10 @@ type database interface {
 }
 
 type Store struct {
-	db         database
-	now        func() time.Time
-	webauthn   *tableWebAuthn
-	emailOTP   emailOTPSender
-	revokeOIDC func(context.Context, string, string) error
+	db       database
+	now      func() time.Time
+	webauthn *tableWebAuthn
+	emailOTP emailOTPSender
 }
 
 func NewStore(db database) *Store { return &Store{db: db, now: time.Now} }
@@ -630,53 +629,61 @@ func (s *Store) Register(ctx context.Context, collectionID string, in Registrati
 }
 
 func (s *Store) Authenticate(ctx context.Context, collectionID, identifier, password string) (LoginSession, error) {
-	user, err := s.verifyPassword(ctx, collectionID, identifier, password)
+	user, verifiedPHC, err := s.verifyPasswordForLogin(ctx, collectionID, identifier, password)
 	if err != nil {
 		return LoginSession{}, err
 	}
-	return s.newSession(ctx, collectionID, user, "password")
+	return s.newPasswordSession(ctx, collectionID, user, verifiedPHC)
 }
 
 func (s *Store) verifyPassword(ctx context.Context, collectionID, identifier, password string) (User, error) {
+	user, _, err := s.verifyPasswordForLogin(ctx, collectionID, identifier, password)
+	return user, err
+}
+
+func (s *Store) verifyPasswordForLogin(ctx context.Context, collectionID, identifier, password string) (User, string, error) {
 	d, err := s.PublicDefinition(ctx, collectionID)
 	if err != nil {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	if !slices.Contains(d.AuthMethods, "password") {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	identifier, err = normalizeIdentifier(d.Identifier, identifier)
 	if err != nil {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL:  `SELECT u.id,u.collection_id,u.identifier,u.password_phc,COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.collection_id=? AND u.identifier=? AND d.enabled=1`,
 		Args: []any{collectionID, identifier}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
-		return User{}, err
+		return User{}, "", err
 	}
 	var user User
 	var phc string
 	if len(result.Rows) == 1 {
 		user, phc, err = decodeUser(result.Rows[0])
 		if err != nil {
-			return User{}, err
+			return User{}, "", err
 		}
 	}
 	valid, upgrade, err := credential.VerifyOrDummyContext(ctx, []byte(password), phc)
 	if err != nil {
-		return User{}, err
+		return User{}, "", err
 	}
 	if len(result.Rows) != 1 || user.Disabled || !valid {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	if upgrade {
 		if updated, hashErr := credential.Hash([]byte(password)); hashErr == nil {
-			_, _ = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-password-upgrade-" + user.ID + "-" + randomID(), SQL: `UPDATE login_collection_users SET password_phc=?,updated_at_unix_ms=? WHERE id=? AND collection_id=?`, Args: []any{updated, s.now().UTC().UnixMilli(), user.ID, collectionID}})
+			upgradeResult, upgradeErr := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-password-upgrade-" + user.ID + "-" + randomID(), SQL: `UPDATE login_collection_users SET password_phc=?,updated_at_unix_ms=? WHERE id=? AND collection_id=? AND password_phc=?`, Args: []any{updated, s.now().UTC().UnixMilli(), user.ID, collectionID, phc}})
+			if upgradeErr == nil && upgradeResult.RowsAffected == 1 {
+				phc = updated
+			}
 		}
 	}
-	return user, nil
+	return user, phc, nil
 }
 
 func (s *Store) AuthenticateAPIKey(ctx context.Context, collectionID, identifier, apiKey string) (LoginSession, error) {
@@ -718,16 +725,33 @@ func (s *Store) verifyAPIKey(ctx context.Context, collectionID, identifier, apiK
 }
 
 func (s *Store) newSession(ctx context.Context, collectionID string, user User, method string) (LoginSession, error) {
+	return s.newSessionForUser(ctx, collectionID, user, method, "")
+}
+
+func (s *Store) newPasswordSession(ctx context.Context, collectionID string, user User, verifiedPHC string) (LoginSession, error) {
+	return s.newSessionForUser(ctx, collectionID, user, "password", verifiedPHC)
+}
+
+func (s *Store) newSessionForUser(ctx context.Context, collectionID string, user User, method, verifiedPHC string) (LoginSession, error) {
 	token, digest, err := newToken()
 	if err != nil {
 		return LoginSession{}, err
 	}
 	now := s.now().UTC()
 	expires := now.Add(24 * time.Hour)
-	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-session-create-" + randomID(), Statements: []rhiza.SQLStatement{
+	one := int64(1)
+	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-session-create-" + randomID(), Statements: []rhiza.SQLStatement{
 		{SQL: `DELETE FROM login_collection_sessions WHERE expires_at_unix_ms<=? OR (revoked_at_unix_ms IS NOT NULL AND revoked_at_unix_ms<=?)`, Args: []any{now.UnixMilli(), now.Add(-24 * time.Hour).UnixMilli()}},
-		{SQL: `INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method) VALUES(?,?,?,?,?,?)`, Args: []any{digest, collectionID, user.ID, now.UnixMilli(), expires.UnixMilli(), method}},
+		{SQL: `INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method)
+			SELECT ?,?,?,?,?,? WHERE EXISTS(
+				SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id
+				WHERE u.id=? AND u.collection_id=? AND u.disabled=0 AND d.enabled=1
+				AND (?='' OR (u.password_phc=? AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='password')))
+			)`, Args: []any{digest, collectionID, user.ID, now.UnixMilli(), expires.UnixMilli(), method, user.ID, collectionID, verifiedPHC, verifiedPHC}, ExpectedRowsAffected: &one},
 	}})
+	if result.ErrorCode == rhiza.MutationErrorCodePreconditionFailed {
+		return LoginSession{}, ErrUnauthorized
+	}
 	if err != nil {
 		return LoginSession{}, err
 	}
@@ -762,11 +786,14 @@ func (s *Store) RevokeToken(ctx context.Context, collectionID, token string) err
 	if err != nil {
 		return ErrUnauthorized
 	}
-	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-session-revoke-" + randomID(), SQL: `UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE token_digest=? AND collection_id=? AND revoked_at_unix_ms IS NULL`, Args: []any{s.now().UTC().UnixMilli(), digest, collectionID}})
+	user, err := s.UserForToken(ctx, collectionID, token)
 	if err != nil {
 		return err
 	}
-	if result.RowsAffected != 1 {
+	if err := s.RevokeUserSession(ctx, collectionID, user.ID, digest, nil); err != nil {
+		if err != ErrNotFound {
+			return err
+		}
 		return ErrUnauthorized
 	}
 	return nil

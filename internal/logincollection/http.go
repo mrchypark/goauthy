@@ -442,7 +442,10 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 		h.redirect(w, r, h.basePath(collectionID)+"/account")
 	case "logout":
 		if cookie, err := r.Cookie(h.sessionCookieName(collectionID)); err == nil {
-			_ = h.store.RevokeToken(r.Context(), collectionID, cookie.Value)
+			if err := h.store.RevokeToken(r.Context(), collectionID, cookie.Value); err != nil && err != ErrUnauthorized {
+				h.renderError(w, r, http.StatusServiceUnavailable, "Sign out failed", &d)
+				return
+			}
 		}
 		h.clearSessionCookie(w, collectionID)
 		h.redirect(w, r, h.basePath(collectionID)+"/login")

@@ -58,11 +58,13 @@ func userTableSessionGuard(subject, sid, clientID string, cutoff any) (string, [
 		return " AND 0", nil
 	}
 	return ` AND EXISTS (SELECT 1 FROM user_table_oidc_sessions os
+		JOIN login_collection_sessions ls ON ls.token_digest=os.source_session_digest AND ls.collection_id=os.table_id AND ls.user_id=os.user_id
 		JOIN login_collection_users u ON u.collection_id=os.table_id AND u.id=os.user_id
 		JOIN login_collection_definitions d ON d.id=os.table_id
 		WHERE os.sid=? AND os.client_id=? AND os.table_id=? AND os.user_id=?
-		  AND os.revoked_at_unix_ms IS NULL AND os.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1)`,
-		[]any{sid, clientID, tableID, userID, cutoff}
+		  AND os.revoked_at_unix_ms IS NULL AND os.expires_at_unix_ms>? AND ls.revoked_at_unix_ms IS NULL
+		  AND ls.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1)`,
+		[]any{sid, clientID, tableID, userID, cutoff, cutoff}
 }
 
 func (s *Store) bindUserTableIssuance(ctx context.Context, subject, sid, clientID string) (context.Context, error) {
@@ -104,34 +106,54 @@ func (s *Server) MatchUserTableLogout(ctx context.Context, subject, sid, clientI
 	return true, len(result.Rows) == 1, nil
 }
 
-// RevokeUserTableSessions revokes every active OIDC session for one table
-// account. Account disable, password reset, and deletion call it so issued
-// tokens stop working and back-channel logout can notify relying parties.
-func (s *Server) RevokeUserTableSessions(ctx context.Context, tableID, userID string) error {
-	if s == nil || s.store == nil {
-		return errors.New("OIDC server is not configured")
+// UserTableSessionRevocationStatements returns the OAuth revocation batch for
+// direct table-session or account revocation. Execute it with the table-session
+// mutation in one Rhiza transaction. sourceSessionDigest selects one direct
+// session. An empty source selects all sessions. excludeSourceSessionDigest
+// excludes one direct session, for example the session retained after a
+// password change. The two selectors cannot be used together.
+func UserTableSessionRevocationStatements(tableID, userID, sourceSessionDigest, excludeSourceSessionDigest string, at time.Time) ([]rhiza.SQLStatement, error) {
+	if !serviceTableID.MatchString(tableID) || tableID == AdminUserTableID || !serviceAccountID.MatchString(userID) || at.IsZero() || at.UnixMilli() < 0 {
+		return nil, errors.New("invalid user table session revocation")
 	}
-	result, err := s.store.db.Query(ctx, rhiza.QueryRequest{
-		SQL:         "SELECT sid FROM user_table_oidc_sessions WHERE table_id=? AND user_id=? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms>?",
-		Args:        []any{tableID, userID, s.store.now().UTC().UnixMilli()},
-		Consistency: rhiza.ConsistencyLinearizable,
-	})
-	if err != nil {
-		return err
+	if sourceSessionDigest != "" && excludeSourceSessionDigest != "" {
+		return nil, errors.New("conflicting user table session revocation selectors")
 	}
-	for _, row := range result.Rows {
-		if len(row) != 1 {
-			return errors.New("invalid user table OIDC session row")
-		}
-		sid, ok := row[0].(string)
-		if !ok || sid == "" {
-			return errors.New("invalid user table OIDC session identifier")
-		}
-		if err := s.RevokeOIDCSession(ctx, sid); err != nil {
-			return err
-		}
+	if sourceSessionDigest != "" && !validOIDCSessionID(sourceSessionDigest) {
+		return nil, errors.New("invalid user table source session digest")
 	}
-	return nil
+	if excludeSourceSessionDigest != "" && !validOIDCSessionID(excludeSourceSessionDigest) {
+		return nil, errors.New("invalid excluded user table source session digest")
+	}
+	now := at.UTC().UnixMilli()
+	selection := `table_id=? AND user_id=? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms>?`
+	outboxSelection := `os.table_id=? AND os.user_id=? AND os.revoked_at_unix_ms IS NULL AND os.expires_at_unix_ms>?`
+	args := []any{tableID, userID, now}
+	if sourceSessionDigest != "" {
+		selection += " AND source_session_digest=?"
+		outboxSelection += " AND os.source_session_digest=?"
+		args = append(args, sourceSessionDigest)
+	}
+	if excludeSourceSessionDigest != "" {
+		selection += " AND source_session_digest<>?"
+		outboxSelection += " AND os.source_session_digest<>?"
+		args = append(args, excludeSourceSessionDigest)
+	}
+	sidSelection := "SELECT sid FROM user_table_oidc_sessions WHERE " + selection
+	return []rhiza.SQLStatement{
+		{SQL: `INSERT OR IGNORE INTO oidc_backchannel_deliveries
+			(event_id,client_id,sid,logout_uri,allow_private,allow_http,attempts,next_attempt_at_unix_ms,created_at_unix_ms)
+			SELECT 'user-table:' || os.sid, sc.client_id, os.sid, sc.logout_uri, sc.allow_private, sc.allow_http, 0, ?, ?
+			FROM user_table_oidc_sessions os JOIN oidc_session_clients sc ON sc.sid=os.sid
+			WHERE ` + outboxSelection + ` AND sc.logout_uri<>''`, Args: append([]any{now, now}, args...)},
+		{SQL: `UPDATE oauth_authorize_codes SET invalidated=1 WHERE invalidated=0 AND json_extract(request_json,'$.extra.goauthy_oidc_session_id') IN (` + sidSelection + `)`, Args: args},
+		{SQL: `DELETE FROM oauth_pkce_requests WHERE signature IN (SELECT signature FROM oauth_authorize_codes WHERE json_extract(request_json,'$.extra.goauthy_oidc_session_id') IN (` + sidSelection + `))`, Args: args},
+		{SQL: `UPDATE oauth_refresh_tokens SET active=0 WHERE active=1 AND json_extract(request_json,'$.extra.goauthy_oidc_session_id') IN (` + sidSelection + `)`, Args: args},
+		{SQL: `DELETE FROM oauth_access_tokens WHERE signature IN (SELECT signature FROM oauth_token_requests WHERE json_extract(request_json,'$.extra.goauthy_oidc_session_id') IN (` + sidSelection + `))`, Args: args},
+		{SQL: `DELETE FROM oauth_token_requests WHERE json_extract(request_json,'$.extra.goauthy_oidc_session_id') IN (` + sidSelection + `)`, Args: args},
+		{SQL: `DELETE FROM oidc_session_clients WHERE sid IN (` + sidSelection + `)`, Args: args},
+		{SQL: `UPDATE user_table_oidc_sessions SET revoked_at_unix_ms=? WHERE ` + selection, Args: append([]any{now}, args...)},
+	}, nil
 }
 
 func (s *Server) validateSubject(ctx context.Context, subject string) error {
@@ -214,8 +236,8 @@ func (s *Server) createUserTableOIDCSession(ctx context.Context, request fosite.
 		RequestID: "table-oidc-session-" + sid,
 		Statements: []rhiza.SQLStatement{
 			{SQL: "DELETE FROM user_table_oidc_sessions WHERE expires_at_unix_ms<=?", Args: []any{now}},
-			{SQL: `INSERT INTO user_table_oidc_sessions(sid,client_id,table_id,user_id,expires_at_unix_ms)
-				SELECT ?,?,u.collection_id,u.id,ls.expires_at_unix_ms
+			{SQL: `INSERT INTO user_table_oidc_sessions(sid,client_id,table_id,user_id,source_session_digest,expires_at_unix_ms)
+				SELECT ?,?,u.collection_id,u.id,ls.token_digest,ls.expires_at_unix_ms
 				FROM login_collection_sessions ls JOIN login_collection_users u ON u.collection_id=ls.collection_id AND u.id=ls.user_id
 				JOIN login_collection_definitions d ON d.id=u.collection_id
 				WHERE ls.token_digest=? AND ls.collection_id=? AND ls.user_id=? AND ls.revoked_at_unix_ms IS NULL

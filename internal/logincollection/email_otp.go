@@ -45,16 +45,16 @@ func (s *Store) validateAuthMethodCapabilities(in DefinitionInput) error {
 	return nil
 }
 
-func emailOTPSubject(collectionID, userID string) string {
-	return "user-table:" + collectionID + ":" + userID
+func emailOTPSubject(collectionID, userID, identifier string) string {
+	return "user-table:" + collectionID + ":" + userID + ":" + identifier
 }
 
 func signupEmailOTPSubject(collectionID, email string) string {
 	return "user-table:signup:" + collectionID + ":" + email
 }
 
-func emailVerificationOTPSubject(collectionID, userID, sessionDigest string) string {
-	return "user-table:email-verify:" + collectionID + ":" + userID + ":" + sessionDigest
+func emailVerificationOTPSubject(collectionID, userID, sessionDigest, identifier string) string {
+	return "user-table:email-verify:" + collectionID + ":" + userID + ":" + sessionDigest + ":" + identifier
 }
 
 func (s *Store) emailOTPDefinition(ctx context.Context, collectionID string) (Definition, error) {
@@ -82,7 +82,7 @@ func (s *Store) RequestEmailOTP(ctx context.Context, collectionID, identifier, l
 	}
 	user, err := s.verifiedEmailUserByIdentifier(ctx, collectionID, identifier)
 	if err == nil {
-		_ = s.emailOTP.SendOTPForSubject(ctx, emailOTPSubject(collectionID, user.ID), user.Identifier, lang, s.now().UTC().Add(emailOTPTTL))
+		_ = s.emailOTP.SendOTPForSubject(ctx, emailOTPSubject(collectionID, user.ID, user.Identifier), user.Identifier, lang, s.now().UTC().Add(emailOTPTTL))
 	}
 	return nil
 }
@@ -101,11 +101,37 @@ func (s *Store) AuthenticateEmailOTP(ctx context.Context, collectionID, identifi
 	if err != nil {
 		return LoginSession{}, ErrUnauthorized
 	}
-	ok, err := s.emailOTP.VerifyOTPCode(ctx, emailOTPSubject(collectionID, user.ID), code)
+	ok, err := s.emailOTP.VerifyOTPCode(ctx, emailOTPSubject(collectionID, user.ID, user.Identifier), code)
 	if err != nil || !ok {
 		return LoginSession{}, ErrUnauthorized
 	}
-	return s.newSession(ctx, collectionID, user, "email_otp")
+	return s.newEmailOTPSession(ctx, collectionID, user)
+}
+
+func (s *Store) newEmailOTPSession(ctx context.Context, collectionID string, user User) (LoginSession, error) {
+	token, digest, err := newToken()
+	if err != nil {
+		return LoginSession{}, err
+	}
+	now := s.now().UTC()
+	expires := now.Add(24 * time.Hour)
+	one := int64(1)
+	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-email-otp-session-create-" + randomID(), Statements: []rhiza.SQLStatement{
+		{SQL: `DELETE FROM login_collection_sessions WHERE expires_at_unix_ms<=? OR (revoked_at_unix_ms IS NOT NULL AND revoked_at_unix_ms<=?)`, Args: []any{now.UnixMilli(), now.Add(-24 * time.Hour).UnixMilli()}},
+		{SQL: `INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method)
+			SELECT ?,?,?,?,?,? WHERE EXISTS(
+				SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id
+				WHERE u.id=? AND u.collection_id=? AND u.identifier=? AND u.email_verified=1 AND u.disabled=0
+				AND d.enabled=1 AND d.identifier='email' AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='email_otp')
+			)`, Args: []any{digest, collectionID, user.ID, now.UnixMilli(), expires.UnixMilli(), "email_otp", user.ID, collectionID, user.Identifier}, ExpectedRowsAffected: &one},
+	}})
+	if result.ErrorCode == rhiza.MutationErrorCodePreconditionFailed {
+		return LoginSession{}, ErrUnauthorized
+	}
+	if err != nil {
+		return LoginSession{}, err
+	}
+	return LoginSession{Token: token, TokenType: "Bearer", ExpiresAt: expires, Method: "email_otp", User: user}, nil
 }
 
 // RequestSignupEmailOTP sends a signup code scoped to a normalized email and
@@ -132,7 +158,7 @@ func (s *Store) RequestEmailVerificationOTP(ctx context.Context, collectionID st
 	if _, err := s.emailOTPDefinition(ctx, collectionID); err != nil {
 		return err
 	}
-	_ = s.emailOTP.SendOTPForSubject(ctx, emailVerificationOTPSubject(collectionID, user.ID, sessionDigest), user.Identifier, lang, s.now().UTC().Add(emailOTPTTL))
+	_ = s.emailOTP.SendOTPForSubject(ctx, emailVerificationOTPSubject(collectionID, user.ID, sessionDigest, user.Identifier), user.Identifier, lang, s.now().UTC().Add(emailOTPTTL))
 	return nil
 }
 
@@ -146,17 +172,17 @@ func (s *Store) VerifyEmailOwnership(ctx context.Context, collectionID string, u
 	if err != nil {
 		return User{}, err
 	}
-	ok, err := s.emailOTP.VerifyOTPCode(ctx, emailVerificationOTPSubject(collectionID, user.ID, sessionDigest), strings.TrimSpace(code))
+	ok, err := s.emailOTP.VerifyOTPCode(ctx, emailVerificationOTPSubject(collectionID, user.ID, sessionDigest, user.Identifier), strings.TrimSpace(code))
 	if err != nil || !ok {
 		return User{}, ErrUnauthorized
 	}
 	now := s.now().UTC().UnixMilli()
 	one := int64(1)
 	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-email-verify-" + randomID(), Statements: []rhiza.SQLStatement{{
-		SQL: `UPDATE login_collection_users SET email_verified=1,updated_at_unix_ms=? WHERE id=? AND collection_id=?
+		SQL: `UPDATE login_collection_users SET email_verified=1,updated_at_unix_ms=? WHERE id=? AND collection_id=? AND identifier=?
 			AND EXISTS(SELECT 1 FROM login_collection_sessions s WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>?)
 			AND EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.identifier='email' AND d.revision=? AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='email_otp'))`,
-		Args: []any{now, user.ID, collectionID, sessionDigest, collectionID, user.ID, now, collectionID, d.Revision}, ExpectedRowsAffected: &one,
+		Args: []any{now, user.ID, collectionID, user.Identifier, sessionDigest, collectionID, user.ID, now, collectionID, d.Revision}, ExpectedRowsAffected: &one,
 	}}})
 	if err != nil {
 		return User{}, err

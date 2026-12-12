@@ -83,7 +83,7 @@ Administrators manage service-table accounts under **Service users** in the cons
     DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions
     DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions/{session_id}
 
-Create accepts the identifier, an optional password, field values, the disabled state, and the email verification state. A password is accepted only when the table enables password authentication. Update keeps omitted members unchanged.
+Create accepts the identifier, an optional password, field values, the disabled state, and the email verification state. A password is accepted only when the table enables password authentication. Update keeps omitted members unchanged. When an email identifier changes, the new address is always unverified, even if the request also sets `email_verified`. An administrator can explicitly mark an unchanged address verified; this is a trusted assertion and does not send an ownership challenge. Operators must verify ownership before making that assertion.
 
 Resetting a password replaces the credential without the previous password and revokes every table session for the account. Disabling or deleting an account also revokes its table sessions and its OIDC sessions, so issued tokens stop working and back-channel logout can notify relying parties.
 

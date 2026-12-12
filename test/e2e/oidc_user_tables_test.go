@@ -198,4 +198,12 @@ func TestOIDCUserTableBinding(t *testing.T) {
 	checkUserInfo(secondTokens.Access, secondSubject, http.StatusOK)
 	request("GET", "/auth/user-tables/"+first+"/account", "", nil, http.StatusOK)
 	request("GET", tables+"_admin", "", adminHeaders, http.StatusOK)
+
+	// An administrator's forced logout also terminates the OIDC session
+	// derived from the table session, including its refresh grant.
+	accountID := strings.TrimPrefix(secondSubject, "ut:"+second+":")
+	request("DELETE", tables+second+"/users/"+accountID+"/sessions", "", adminHeaders, http.StatusNoContent)
+	checkUserInfo(secondTokens.Access, secondSubject, http.StatusUnauthorized)
+	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {secondTokens.Refresh}, "client_id": {clientID}}
+	request("POST", "/oidc/token", refresh.Encode(), formHeaders, http.StatusBadRequest)
 }

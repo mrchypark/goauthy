@@ -25,6 +25,8 @@ Table-local claims include `email` and `email_verified` with the `email` scope f
 
 ## Session lifecycle
 
-A service-table OIDC session is separate from the direct table session that authenticated it and expires by the original table session deadline. Account availability and the OIDC session are checked when refreshing or using server-side token endpoints. RP-initiated logout with an ID token hint targets its OIDC session. The browser's administrator session, other OIDC sessions, and the direct table session are independent. Back-channel logout uses the OIDC session's recorded client and subject.
+A service-table OIDC session records the digest of the direct table session that authenticated it. It expires with that direct session. Token and refresh operations require that recorded direct session to remain active. A table-session or account revocation must revoke the matching OIDC sessions in the same database transaction. The OAuth helper supports all source sessions, one source session, or all except the current source session during a password change. It queues back-channel logout and invalidates authorization codes, access tokens, refresh tokens, and token requests in that transaction. Sessions created before this link existed are revoked during migration.
+
+Services that validate a signed JWT offline cannot observe server-side revocation until they process back-channel logout or the token expires. Services requiring immediate revocation must check token or session status online.
 
 See [User tables](user-tables.md) for the operator setup.
