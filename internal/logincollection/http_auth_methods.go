@@ -18,6 +18,8 @@ func (h *Handler) MountWebAuthnRoutes(mux *http.ServeMux) {
 	for _, prefix := range []string{"/auth/v1/user-tables/{collection}/webauthn", "/auth/user-tables/{collection}/webauthn"} {
 		mux.HandleFunc("POST "+prefix+"/login/start", h.WebAuthnLoginStart)
 		mux.HandleFunc("POST "+prefix+"/login/finish", h.WebAuthnLoginFinish)
+		mux.HandleFunc("POST "+prefix+"/reauth/start", h.WebAuthnReauthStart)
+		mux.HandleFunc("POST "+prefix+"/reauth/finish", h.WebAuthnReauthFinish)
 		mux.HandleFunc("POST "+prefix+"/register/start", h.WebAuthnRegisterStart)
 		mux.HandleFunc("POST "+prefix+"/register/finish", h.WebAuthnRegisterFinish)
 		mux.HandleFunc("GET "+prefix+"/credentials", h.WebAuthnCredentials)
@@ -164,6 +166,40 @@ func (h *Handler) WebAuthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusOK, session)
 }
 
+func (h *Handler) WebAuthnReauthStart(w http.ResponseWriter, r *http.Request) {
+	h.securityHeaders(w)
+	collectionID := r.PathValue("collection")
+	_, digest, ok := h.authenticatedWebAuthnUser(w, r, collectionID)
+	if !ok || !h.allowAttempt(w, r, false, true) {
+		return
+	}
+	options, ceremony, expires, err := h.store.BeginWebAuthnLogin(r.Context(), collectionID, reauthFlowDigest(digest))
+	if err != nil {
+		h.writeStoreError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, webAuthnStartResponse{PublicKey: options.Response, Ceremony: ceremony, ExpiresAt: expires})
+}
+
+func (h *Handler) WebAuthnReauthFinish(w http.ResponseWriter, r *http.Request) {
+	h.securityHeaders(w)
+	collectionID := r.PathValue("collection")
+	user, digest, ok := h.authenticatedWebAuthnUser(w, r, collectionID)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxJSONBody)
+	if _, err := h.store.finishWebAuthnAssertion(r.Context(), collectionID, reauthFlowDigest(digest), r.Header.Get(ceremonyHeader), user.ID, digest, r); err != nil {
+		h.writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func reauthFlowDigest(sessionDigest string) string {
+	return tokenDigestValue([]byte("user-table-webauthn-reauth:" + sessionDigest))
+}
+
 func (h *Handler) WebAuthnRegisterStart(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		methodNotAllowed(w, http.MethodPost)
@@ -212,7 +248,7 @@ func (h *Handler) WebAuthnRegisterFinish(w http.ResponseWriter, r *http.Request)
 func (h *Handler) WebAuthnCredentials(w http.ResponseWriter, r *http.Request) {
 	h.securityHeaders(w)
 	collectionID := r.PathValue("collection")
-	user, _, ok := h.tableSessionUser(r, collectionID)
+	user, token, ok := h.tableSessionUser(r, collectionID)
 	if !ok {
 		h.writeStoreError(w, ErrUnauthorized)
 		return
@@ -230,7 +266,8 @@ func (h *Handler) WebAuthnCredentials(w http.ResponseWriter, r *http.Request) {
 			h.writeStoreError(w, ErrUnauthorized)
 			return
 		}
-		if err := h.store.DeleteWebAuthnCredential(r.Context(), collectionID, user.ID, r.URL.Query().Get("name")); err != nil {
+		digest, _ := tokenDigest(token)
+		if err := h.store.DeleteWebAuthnCredential(r.Context(), collectionID, user.ID, r.URL.Query().Get("name"), digest); err != nil {
 			h.writeStoreError(w, err)
 			return
 		}

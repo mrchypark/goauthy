@@ -61,7 +61,10 @@ func TestUserTableEmailOTP(t *testing.T) {
 		if _, err := store.CreateDefinition(ctx, def, allowAll()); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := store.Register(ctx, id, RegistrationInput{Identifier: email}); err != nil {
+		if err := store.RequestSignupEmailOTP(ctx, id, email, "en"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Register(ctx, id, RegistrationInput{Identifier: email, EmailCode: otp.code}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -77,6 +80,7 @@ func TestUserTableEmailOTP(t *testing.T) {
 		mux.ServeHTTP(w, req)
 		return w
 	}
+	otp.recipient = ""
 	const api = "/auth/v1/user-tables/"
 	request := func(email string) int {
 		return post(api+"otp-email/email-otp/request", map[string]string{"identifier": email}).Code
@@ -136,6 +140,7 @@ func TestUserTablePasskeyBrowser(t *testing.T) {
 	mux.HandleFunc("GET /auth/user-tables/{collection}/account", h.AccountPage)
 	mux.HandleFunc("POST /auth/user-tables/{collection}/{mode}", h.SubmitForm)
 	h.MountWebAuthnRoutes(mux)
+	mux.HandleFunc("POST /auth/user-tables/{collection}/reauth", h.Reauthenticate)
 	if err := store.ConfigureWebAuthn(passkey.Config{
 		RPID: "localhost", RPDisplayName: "GoAuthy", Origins: []string{base}, CookieKey: make([]byte, 32),
 	}); err != nil {
@@ -188,6 +193,14 @@ func TestUserTablePasskeyBrowser(t *testing.T) {
 		chromedp.SetValue(`input[name=identifier]`, username), chromedp.SetValue(`input[name=password]`, password),
 		chromedp.Click(`form[action$="/login"] button[type=submit]`, chromedp.ByQuery), chromedp.WaitVisible("#table-passkey-register", chromedp.ByQuery))
 	const keyName = "My passkey"
+	run("session alone cannot register a passkey",
+		chromedp.SetValue(`#table-passkey-register input[name=name]`, keyName),
+		chromedp.Click("#table-passkey-register button", chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector("#table-passkey-status").textContent === "Confirm your identity before changing a passkey."`, nil))
+	run("confirm the current password",
+		chromedp.SetValue(`[data-reauth-method=password] input`, password),
+		chromedp.Click(`[data-reauth-method=password] button`, chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector("#table-reauth-status").textContent.startsWith("Identity confirmed.")`, nil))
 	run("register a resident passkey",
 		chromedp.SetValue(`#table-passkey-register input[name=name]`, keyName),
 		chromedp.Click("#table-passkey-register button", chromedp.ByQuery), chromedp.WaitReady("[data-passkey-remove]", chromedp.ByQuery))
@@ -196,6 +209,12 @@ func TestUserTablePasskeyBrowser(t *testing.T) {
 		chromedp.Poll(`document.querySelector("#table-passkey-status").textContent === "Could not sign in with this passkey."`, nil))
 	run("sign in with a discoverable passkey", chromedp.Navigate(root+"members/login"), chromedp.Click("#table-passkey-login", chromedp.ByQuery),
 		chromedp.WaitVisible(".auth-account-identifier", chromedp.ByQuery))
+	run("session alone cannot remove a passkey",
+		chromedp.Click("[data-passkey-remove]", chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector("#table-passkey-status").textContent === "Confirm your identity before changing a passkey."`, nil))
+	run("reauthenticate with the registered passkey",
+		chromedp.Click("#table-passkey-reauth", chromedp.ByQuery),
+		chromedp.Poll(`document.querySelector("#table-reauth-status").textContent.startsWith("Identity confirmed.")`, nil))
 	run("remove passkey", chromedp.Click("[data-passkey-remove]", chromedp.ByQuery), chromedp.WaitNotPresent("[data-passkey-remove]", chromedp.ByQuery))
 }
 
@@ -212,7 +231,10 @@ func TestUserTableEmailOTPForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	const email = "alice@example.test"
-	if _, err := store.Register(ctx, def.ID, RegistrationInput{Identifier: email}); err != nil {
+	if err := store.RequestSignupEmailOTP(ctx, def.ID, email, "en"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Register(ctx, def.ID, RegistrationInput{Identifier: email, EmailCode: otp.code}); err != nil {
 		t.Fatal(err)
 	}
 	const path = "/auth/user-tables/email-otp/login"

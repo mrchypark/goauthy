@@ -35,9 +35,9 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	})
 	register := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"identifier": str, "password": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128),
-		"password_confirmation": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128), "fields": openapi3.NewObjectSchema(),
+		"password_confirmation": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128), "email_code": str, "fields": openapi3.NewObjectSchema(),
 	}).WithRequired([]string{"identifier"})
-	register.Description = "Password and password_confirmation are required when the user table enables password authentication. API-key-only tables accept identifier and fields."
+	register.Description = "Password and password_confirmation are required when the user table enables password authentication. Tables with email OTP require a one-time signup email_code before credentials are issued."
 	login := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"identifier": str, "method": openapi3.NewStringSchema().WithEnum("password", "api_key", "email_otp"), "password": openapi3.NewStringSchema().WithMinLength(1).WithMaxLength(128), "api_key": openapi3.NewStringSchema(), "code": str,
 	}).WithRequired([]string{"identifier"})
@@ -97,6 +97,37 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	emailRequest.AddResponse(http.StatusAccepted, openapi3.NewResponse().WithDescription(http.StatusText(http.StatusAccepted)))
 	emailRequest.Description = "Returns 202 whether or not the email address belongs to an active account."
 
+	apiPrefix := "/auth/v1/user-tables/{collection}"
+	signupCode := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperty("identifier", str).WithRequired([]string{"identifier"})
+	add("POST", apiPrefix+"/register/email-otp/request", "requestLoginCollectionSignupCode", "Request a signup email code", signupCode, nil, public, http.StatusNoContent)
+	doc.Paths.Value(apiPrefix+"/register/email-otp/request").Post.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Code request accepted"))
+
+	add("POST", apiPrefix+"/email/verify/request", "requestLoginCollectionEmailVerification", "Request a code to verify the account email", openapi3.NewObjectSchema().WithoutAdditionalProperties(), nil, bearer, http.StatusNoContent)
+	doc.Paths.Value(apiPrefix+"/email/verify/request").Post.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Verification code requested"))
+	verifyEmail := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperty("code", str).WithRequired([]string{"code"})
+	add("POST", apiPrefix+"/email/verify", "verifyLoginCollectionEmail", "Verify the account email in the current session", verifyEmail, user, bearer, http.StatusOK)
+
+	reauth := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"method":   openapi3.NewStringSchema().WithEnum("password", "api_key", "email_otp"),
+		"password": str, "api_key": str, "code": str, "send_code": openapi3.NewBoolSchema(),
+	}).WithRequired([]string{"method"})
+	add("POST", apiPrefix+"/reauth", "reauthenticateLoginCollection", "Verify the session owner's credential", reauth, nil, bearer, http.StatusNoContent)
+	reauthOp := doc.Paths.Value(apiPrefix + "/reauth").Post
+	reauthOp.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Identity confirmed for one credential change in this session"))
+	reauthOp.AddResponse(http.StatusAccepted, openapi3.NewResponse().WithDescription("Email confirmation requested"))
+	browserPrefix := "/auth/user-tables/{collection}"
+	add("POST", browserPrefix+"/reauth", "reauthenticateLoginCollectionBrowser", "Verify the session owner's credential from the account page", reauth, nil, public, http.StatusNoContent)
+	browserReauth := doc.Paths.Value(browserPrefix + "/reauth").Post
+	browserReauth.Description = "Uses the table session cookie and same-origin X-CSRF-Token."
+	browserReauth.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Identity confirmed for one credential change in this session"))
+	browserReauth.AddResponse(http.StatusAccepted, openapi3.NewResponse().WithDescription("Email confirmation requested"))
+	add("POST", browserPrefix+"/email/verify/request", "requestLoginCollectionBrowserEmailVerification", "Request a code to verify the account email from the account page", openapi3.NewObjectSchema().WithoutAdditionalProperties(), nil, public, http.StatusNoContent)
+	browserEmailRequest := doc.Paths.Value(browserPrefix + "/email/verify/request").Post
+	browserEmailRequest.Description = "Uses the table session cookie and same-origin X-CSRF-Token."
+	browserEmailRequest.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Verification code requested"))
+	add("POST", browserPrefix+"/email/verify", "verifyLoginCollectionBrowserEmail", "Verify the account email from the account page", verifyEmail, user, public, http.StatusOK)
+	doc.Paths.Value(browserPrefix + "/email/verify").Post.Description = "Uses the table session cookie and same-origin X-CSRF-Token."
+
 	assertion := openapi3.NewObjectSchema()
 	start := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"public_key": openapi3.NewObjectSchema(), "ceremony": str, "expires_at": openapi3.NewDateTimeSchema(),
@@ -130,23 +161,30 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 		if route.api {
 			registerStartOp.Security = bearer
 		}
-		registerStartOp.Description = "Requires an existing user table session. The API route uses a bearer token. The browser route uses the table session cookie and X-CSRF-Token."
+		registerStartOp.Description = "Requires a recently reauthenticated user table session. The API route uses a bearer token. The browser route uses the table session cookie and X-CSRF-Token."
 		add("POST", registerFinish, "finishLoginCollection"+route.label+"WebAuthnRegistration", "Finish passkey registration", assertion, nil, route.security, http.StatusNoContent)
 		finishRegisterOp := doc.Paths.Value(registerFinish).Post
 		if route.api {
 			finishRegisterOp.Security = bearer
 		}
 		finishRegisterOp.AddParameter(openapi3.NewHeaderParameter("GoAuthy-WebAuthn-Ceremony").WithRequired(true).WithSchema(str))
-		finishRegisterOp.Description = "Requires an existing user table session. Send the assertion in the JSON body and the ceremony code in GoAuthy-WebAuthn-Ceremony. The passkey name is bound to the ceremony."
+		finishRegisterOp.Description = "Consumes the current session’s confirmation for one credential change. Send the assertion in the JSON body and the ceremony code in GoAuthy-WebAuthn-Ceremony. The passkey name is bound to the ceremony."
 		credentialSecurity := route.security
 		if route.api {
 			credentialSecurity = bearer
 		}
+		reauthStart := route.prefix + "/reauth/start"
+		reauthFinish := route.prefix + "/reauth/finish"
+		add("POST", reauthStart, "startLoginCollection"+route.label+"WebAuthnReauth", "Start passkey confirmation", nil, start, credentialSecurity, http.StatusOK)
+		add("POST", reauthFinish, "finishLoginCollection"+route.label+"WebAuthnReauth", "Confirm the session owner with a passkey", assertion, nil, credentialSecurity, http.StatusNoContent)
+		reauthFinishOp := doc.Paths.Value(reauthFinish).Post
+		reauthFinishOp.AddParameter(openapi3.NewHeaderParameter("GoAuthy-WebAuthn-Ceremony").WithRequired(true).WithSchema(str))
+		reauthFinishOp.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Identity confirmed for one credential change in this session"))
 		add("GET", credentials, "listLoginCollection"+route.label+"WebAuthnCredentials", "List user table passkeys", nil, openapi3.NewArraySchema().WithItems(credential), credentialSecurity, http.StatusOK)
 		add("DELETE", credentials, "deleteLoginCollection"+route.label+"WebAuthnCredential", "Delete a user table passkey", nil, nil, credentialSecurity, http.StatusNoContent)
 		deleteOp := doc.Paths.Value(credentials).Delete
 		deleteOp.AddParameter(openapi3.NewQueryParameter("name").WithRequired(true).WithSchema(str))
-		deleteOp.Description = "Requires a bearer token on the API route. The browser route accepts the table session cookie with same-origin X-CSRF-Token."
+		deleteOp.Description = "Consumes the current session’s confirmation for one credential change. The API route requires a bearer token. The browser route accepts the table session cookie with same-origin X-CSRF-Token."
 	}
 	add("GET", "/auth/v1/user-tables/{collection}/me", "getLoginCollectionUser", "Read the account owning a user table session", nil, user, bearer, 200)
 	add("POST", "/auth/v1/user-tables/{collection}/logout", "logoutLoginCollectionUser", "Revoke a user table session", nil, nil, bearer, 204)

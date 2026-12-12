@@ -76,6 +76,23 @@ func TestProtocolPKCEOmittedDefaultsToEnabled(t *testing.T) {
 	}
 }
 
+func TestUserTableReauthAuthorizationParameters(t *testing.T) {
+	t.Parallel()
+	cfg, p, store, params, binding, now := authProtocolFixture(t)
+	params.UserTableID = "members"
+	params.UserTableLinkUserID = "member-1"
+	params.UserTableLinkSessionDigest = DigestSHA256("member-session")
+	params.UserTableReauth = true
+	result := mustGenAuthURL(t, cfg, p, store, params, binding, now)
+	url, err := url.Parse(result.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if url.Query().Get("prompt") != "login" || url.Query().Get("max_age") != "0" || !result.Transaction.UserTableReauth {
+		t.Fatalf("query=%v transaction=%+v", url.Query(), result.Transaction)
+	}
+}
+
 func TestProtocolPKCEExplicitTrue(t *testing.T) {
 	t.Parallel()
 	cfg, p, store, params, binding, now := authProtocolFixture(t)

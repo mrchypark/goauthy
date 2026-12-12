@@ -109,6 +109,82 @@ func (h *Handler) RegisterAPI(w http.ResponseWriter, r *http.Request) {
 	h.writeJSON(w, http.StatusCreated, user)
 }
 
+func (h *Handler) SignupEmailOTPAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	h.securityHeaders(w)
+	if !h.sameOriginRequest(r) {
+		h.writeStoreError(w, ErrUnauthorized)
+		return
+	}
+	if !h.allowAttempt(w, r, true, true) {
+		return
+	}
+	var in struct {
+		Identifier string `json:"identifier"`
+	}
+	if err := decodeJSON(w, r, &in); err != nil {
+		h.writeStoreError(w, ErrInvalid)
+		return
+	}
+	if err := h.store.RequestSignupEmailOTP(r.Context(), r.PathValue("collection"), in.Identifier, preferredLanguage(r)); err != nil && !errors.Is(err, ErrUnauthorized) {
+		h.writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) RequestEmailVerificationAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	h.securityHeaders(w)
+	collectionID := r.PathValue("collection")
+	user, sessionDigest, ok := h.authenticatedWebAuthnUser(w, r, collectionID)
+	if !ok || !h.allowAttempt(w, r, false, true) {
+		return
+	}
+	var in struct{}
+	if err := decodeJSON(w, r, &in); err != nil {
+		h.writeStoreError(w, ErrInvalid)
+		return
+	}
+	if err := h.store.RequestEmailVerificationOTP(r.Context(), collectionID, user, sessionDigest, preferredLanguage(r)); err != nil {
+		h.writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) VerifyEmailAPI(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, http.MethodPost)
+		return
+	}
+	h.securityHeaders(w)
+	collectionID := r.PathValue("collection")
+	user, sessionDigest, ok := h.authenticatedWebAuthnUser(w, r, collectionID)
+	if !ok || !h.allowAttempt(w, r, false, true) {
+		return
+	}
+	var in struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSON(w, r, &in); err != nil {
+		h.writeStoreError(w, ErrInvalid)
+		return
+	}
+	verified, err := h.store.VerifyEmailOwnership(r.Context(), collectionID, user, sessionDigest, in.Code)
+	if err != nil {
+		h.writeStoreError(w, err)
+		return
+	}
+	h.writeJSON(w, http.StatusOK, verified)
+}
+
 func (h *Handler) LoginAPI(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		methodNotAllowed(w, http.MethodPost)
@@ -216,9 +292,16 @@ func (h *Handler) AccountPage(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := pageData{Brand: h.resolveBrand(r), Collection: d, User: &user, Mode: "account", Action: h.basePath(collectionID) + "/logout", CSRF: h.issueCSRF(w, collectionID), IssuerPath: h.issuerPath, SignupURL: h.basePath(collectionID) + "/signup", LoginURL: h.basePath(collectionID) + "/login", HomeURL: h.issuerPath + "/", Providers: h.providerLinks(r.Context(), d, linked, "link")}
-	if h.store.WebAuthnEnabled() && slices.Contains(d.AuthMethods, "passkey") {
+	data.EmailOTP = h.store.EmailOTPEnabled() && slices.Contains(d.AuthMethods, "email_otp")
+	if d.Identifier == "email" && data.EmailOTP {
+		_, err := h.store.VerifiedEmailUser(r.Context(), collectionID, user.ID)
+		data.EmailVerification = err != nil
+	}
+	data.Methods = d.AuthMethods
+	data.Nonce = newNonce()
+	data.AccountPasskeys = h.store.WebAuthnEnabled() && slices.Contains(d.AuthMethods, "passkey")
+	if data.AccountPasskeys {
 		data.Passkeys, _ = h.store.ListWebAuthnCredentials(r.Context(), collectionID, user.ID)
-		data.Nonce = newNonce()
 	}
 	h.renderPage(w, http.StatusOK, data)
 }
@@ -249,27 +332,35 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 		if !h.allowAttempt(w, r, true, false) {
 			return
 		}
+		identifier := r.FormValue("identifier")
+		if r.FormValue("send_code") == "1" {
+			_ = h.store.RequestSignupEmailOTP(r.Context(), collectionID, identifier, preferredLanguage(r))
+			h.renderForm(w, r, http.StatusOK, d, mode, "", map[string]string{"identifier": identifier, "notice": "If registration is available, a code was sent."})
+			return
+		}
 		values := map[string]any{}
 		for _, field := range d.Fields {
 			raw := r.FormValue(field.Name)
 			parsed, fieldErr := parseFormField(field, raw)
 			if fieldErr != nil {
-				h.renderForm(w, r, http.StatusBadRequest, d, "signup", "Check the highlighted fields", nil)
+				h.renderForm(w, r, http.StatusBadRequest, d, "signup", "Check the highlighted fields", map[string]string{"identifier": identifier})
 				return
 			}
 			if parsed != nil {
 				values[field.Name] = parsed
 			}
 		}
-		created, err := h.store.Register(r.Context(), collectionID, RegistrationInput{Identifier: r.FormValue("identifier"), Password: r.FormValue("password"), PasswordConfirmation: r.FormValue("password_confirmation"), Fields: values})
+		created, err := h.store.Register(r.Context(), collectionID, RegistrationInput{Identifier: identifier, Password: r.FormValue("password"), PasswordConfirmation: r.FormValue("password_confirmation"), EmailCode: r.FormValue("email_code"), Fields: values})
 		if err != nil {
 			message := "Unable to create the account"
 			if errors.Is(err, ErrConflict) {
 				message = "That identifier is already in use"
+			} else if errors.Is(err, ErrUnauthorized) && slices.Contains(d.AuthMethods, "email_otp") {
+				message = "The verification code is invalid or expired"
 			} else if errors.Is(err, ErrInvalid) {
 				message = "Check the identifier, password, and required fields"
 			}
-			h.renderForm(w, r, http.StatusBadRequest, d, mode, message, nil)
+			h.renderForm(w, r, http.StatusBadRequest, d, mode, message, map[string]string{"identifier": identifier})
 			return
 		}
 		if created.APIKey != "" {
@@ -338,30 +429,33 @@ func (h *Handler) formPage(w http.ResponseWriter, r *http.Request, mode string) 
 }
 
 type pageData struct {
-	Brand           branding.Brand
-	Collection      Definition
-	User            *User
-	Mode            string
-	Action          string
-	CSRF            string
-	Error           string
-	Notice          string
-	Values          map[string]string
-	Submit          string
-	IdentifierLabel string
-	IssuerPath      string
-	SignupURL       string
-	LoginURL        string
-	HomeURL         string
-	Methods         []string
-	PasswordSignup  bool
-	APIKeySignup    bool
-	LocalSignup     bool
-	APIKey          string
-	Providers       []ProviderLink
-	Nonce           string
-	Passkeys        []WebAuthnCredential
-	EmailOTP        bool
+	Brand             branding.Brand
+	Collection        Definition
+	User              *User
+	Mode              string
+	Action            string
+	CSRF              string
+	Error             string
+	Notice            string
+	Values            map[string]string
+	Submit            string
+	IdentifierLabel   string
+	IssuerPath        string
+	SignupURL         string
+	LoginURL          string
+	HomeURL           string
+	Methods           []string
+	PasswordSignup    bool
+	APIKeySignup      bool
+	LocalSignup       bool
+	APIKey            string
+	Providers         []ProviderLink
+	Nonce             string
+	Passkeys          []WebAuthnCredential
+	EmailOTP          bool
+	SignupEmailOTP    bool
+	EmailVerification bool
+	AccountPasskeys   bool
 }
 
 func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int, d Definition, mode, message string, values map[string]string) {
@@ -370,9 +464,9 @@ func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int,
 		label = "Username"
 	}
 	data := pageData{Brand: h.resolveBrand(r), Collection: d, Mode: mode, Action: h.basePath(d.ID) + "/" + mode, CSRF: h.issueCSRF(w, d.ID), Error: message, Values: values, IdentifierLabel: label, IssuerPath: h.issuerPath, SignupURL: h.basePath(d.ID) + "/signup", LoginURL: h.basePath(d.ID) + "/login", HomeURL: h.issuerPath + "/"}
+	data.Notice = values["notice"]
 	if mode == "login" {
 		data.Methods = d.AuthMethods
-		data.Notice = values["notice"]
 		data.EmailOTP = slices.Contains(d.AuthMethods, "email_otp") && h.store.EmailOTPEnabled()
 		if slices.Contains(d.AuthMethods, "passkey") && h.store.WebAuthnEnabled() {
 			data.Nonce = newNonce()
@@ -383,7 +477,8 @@ func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int,
 		data.Submit = "Create account"
 		data.PasswordSignup = slices.Contains(d.AuthMethods, "password")
 		data.APIKeySignup = slices.Contains(d.AuthMethods, "api_key")
-		data.LocalSignup = data.PasswordSignup || data.APIKeySignup || (h.store.EmailOTPEnabled() && slices.Contains(d.AuthMethods, "email_otp"))
+		data.SignupEmailOTP = h.store.EmailOTPEnabled() && d.Identifier == "email" && slices.Contains(d.AuthMethods, "email_otp")
+		data.LocalSignup = data.PasswordSignup || data.APIKeySignup || data.SignupEmailOTP
 	} else {
 		data.Submit = "Sign in"
 	}

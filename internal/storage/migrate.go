@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 123
+const schemaVersion = 124
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -486,6 +486,9 @@ func Migrate(ctx context.Context, db Database) error {
 	}
 	if err := migrateLoginCollectionWebAuthn(ctx, db); err != nil {
 		return fmt.Errorf("migrate schema v123: %w", err)
+	}
+	if err := migrateLoginCollectionCredentialProofs(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v124: %w", err)
 	}
 	return nil
 }
@@ -4298,5 +4301,30 @@ func migrateLoginCollectionWebAuthn(ctx context.Context, db Database) error {
 		{SQL: `CREATE INDEX login_collection_webauthn_ceremonies_expiry ON login_collection_webauthn_ceremonies(expires_at_unix_ms)`},
 		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(123)`},
 	}})
+	return err
+}
+
+func migrateLoginCollectionCredentialProofs(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{
+		SQL:         "SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=124)",
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 124 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{
+		RequestID: "goauthy-schema-v124",
+		Statements: []rhiza.SQLStatement{
+			{SQL: "ALTER TABLE login_collection_users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0 CHECK(email_verified IN (0,1))"},
+			{SQL: "ALTER TABLE login_collection_sessions ADD COLUMN reauth_until_unix_ms INTEGER NOT NULL DEFAULT 0 CHECK(reauth_until_unix_ms>=0)"},
+			{SQL: "INSERT INTO goauthy_schema_migrations(version) VALUES(124)"},
+		},
+	})
 	return err
 }

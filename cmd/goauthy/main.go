@@ -1569,6 +1569,13 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/register", loginCollectionHandler.RegisterAPI)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/login", loginCollectionHandler.LoginAPI)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/email-otp/request", loginCollectionHandler.RequestEmailOTPAPI)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/reauth", loginCollectionHandler.Reauthenticate)
+	handler.HandleFunc("POST /auth/user-tables/{collection}/reauth", loginCollectionHandler.Reauthenticate)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/register/email-otp/request", loginCollectionHandler.SignupEmailOTPAPI)
+	for _, prefix := range []string{"/auth/v1/user-tables/{collection}", "/auth/user-tables/{collection}"} {
+		handler.HandleFunc("POST "+prefix+"/email/verify/request", loginCollectionHandler.RequestEmailVerificationAPI)
+		handler.HandleFunc("POST "+prefix+"/email/verify", loginCollectionHandler.VerifyEmailAPI)
+	}
 	loginCollectionHandler.MountWebAuthnRoutes(handler)
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection}/me", loginCollectionHandler.MeAPI)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/logout", loginCollectionHandler.LogoutAPI)

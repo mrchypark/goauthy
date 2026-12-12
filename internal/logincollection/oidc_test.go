@@ -74,7 +74,13 @@ type testVerifier struct{ now time.Time }
 func (v testVerifier) VerifyIDToken(_ context.Context, raw, issuer, audience string) (*upstreamprovider.IDTokenClaims, error) {
 	email, verified := "oidc-user@example.test", true
 	given, family := "OIDC", "User"
-	return &upstreamprovider.IDTokenClaims{Issuer: issuer, Subject: "external-1", Audience: []string{audience}, Nonce: raw, ExpiresAt: v.now.Add(time.Minute).Unix(), IssuedAt: v.now.Add(-time.Minute).Unix(), Email: &email, EmailVerified: &verified, GivenName: &given, FamilyName: &family}, nil
+	return &upstreamprovider.IDTokenClaims{Issuer: issuer, Subject: "external-1", Audience: []string{audience}, Nonce: raw, ExpiresAt: v.now.Add(time.Minute).Unix(), IssuedAt: v.now.Add(-time.Minute).Unix(), AuthenticationTime: v.now.Unix(), Email: &email, EmailVerified: &verified, GivenName: &given, FamilyName: &family}, nil
+}
+
+type staleAuthTimeVerifier struct{ now time.Time }
+
+func (v staleAuthTimeVerifier) VerifyIDToken(_ context.Context, raw, issuer, audience string) (*upstreamprovider.IDTokenClaims, error) {
+	return &upstreamprovider.IDTokenClaims{Issuer: issuer, Subject: "external-1", Audience: []string{audience}, Nonce: raw, ExpiresAt: v.now.Add(time.Minute).Unix(), IssuedAt: v.now.Add(-time.Minute).Unix(), AuthenticationTime: v.now.Add(-time.Minute).Unix()}, nil
 }
 
 func oidcTestHandler(t *testing.T, registration bool) (*Store, *Handler, testOIDCSource, *memoryTransactionStore, time.Time) {
@@ -200,6 +206,13 @@ func TestUserTableOIDCLinksAuthenticatedAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := &http.Cookie{Name: "goauthy_lc_session_members", Value: login.Token}
+	digest, err := tokenDigest(login.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.grantReauth(context.Background(), "members", user.ID, digest); err != nil {
+		t.Fatal(err)
+	}
 	start, tx := startOIDCTestFlow(t, h, txs, "link", session)
 	if tx.UserTableLinkUserID != user.ID {
 		t.Fatalf("link user=%q want=%q", tx.UserTableLinkUserID, user.ID)
@@ -211,6 +224,9 @@ func TestUserTableOIDCLinksAuthenticatedAccount(t *testing.T) {
 	if response.Code != http.StatusSeeOther {
 		t.Fatalf("link callback status=%d body=%s", response.Code, response.Body.String())
 	}
+	if s.hasReauth(context.Background(), "members", user.ID, digest) {
+		t.Fatal("provider link did not consume reauthentication grant")
+	}
 	links, err := s.ListExternalLinks(context.Background(), "members", user.ID)
 	if err != nil || len(links) != 1 || links[0].ProviderID != "google" {
 		t.Fatalf("links=%+v err=%v", links, err)
@@ -219,6 +235,119 @@ func TestUserTableOIDCLinksAuthenticatedAccount(t *testing.T) {
 	def.ProviderIDs = []string{}
 	if _, err := s.UpdateDefinition(context.Background(), "members", 1, def, allowAll()); !errors.Is(err, ErrConflict) {
 		t.Fatalf("provider removal with link error=%v", err)
+	}
+}
+
+func TestUserTableOIDCReauthRequiresLinkedIdentityAndGrantsSession(t *testing.T) {
+	s, h, _, txs, _ := oidcTestHandler(t, true)
+	user, err := s.Register(context.Background(), "members", RegistrationInput{Identifier: "member@example.test", Password: "X7!cobalt-river", PasswordConfirmation: "X7!cobalt-river", Fields: map[string]any{"display_name": "Member"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := s.Authenticate(context.Background(), "members", user.Identifier, "X7!cobalt-river")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := tokenDigest(login.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.grantReauth(context.Background(), "members", user.ID, digest); err != nil {
+		t.Fatal(err)
+	}
+	key := upstreamprovider.SubjectResult{ProviderID: "google", Subject: "external-1"}.ExternalKey()
+	if err := s.LinkExternal(context.Background(), "members", user.ID, digest, "google", key); err != nil {
+		t.Fatal(err)
+	}
+	session := &http.Cookie{Name: "goauthy_lc_session_members", Value: login.Token}
+	start, tx := startOIDCTestFlow(t, h, txs, "reauth", session)
+	if !tx.UserTableReauth {
+		t.Fatal("reauth transaction flag is false")
+	}
+	location, _ := url.Parse(start.Header().Get("Location"))
+	if location.Query().Get("prompt") != "login" || location.Query().Get("max_age") != "0" {
+		t.Fatalf("reauth query=%v", location.Query())
+	}
+	h.oidc.exchange = func(upstreamprovider.Config, string) (upstreamprovider.TokenExchanger, error) {
+		return testExchanger{token: tx.Nonce}, nil
+	}
+	response := completeOIDCTestFlow(t, h, start, session)
+	if response.Code != http.StatusSeeOther || !s.hasReauth(context.Background(), "members", user.ID, digest) {
+		t.Fatalf("reauth status=%d granted=%v body=%s", response.Code, s.hasReauth(context.Background(), "members", user.ID, digest), response.Body.String())
+	}
+	links := h.providerLinks(context.Background(), Definition{ID: "members", ProviderIDs: []string{"google"}}, map[string]bool{"google": true}, "link")
+	if len(links) != 1 || links[0].ReauthURL == "" {
+		t.Fatalf("provider links=%+v", links)
+	}
+}
+
+func TestUserTableOIDCLinkFailsWhenSessionRevokedBeforeCallback(t *testing.T) {
+	s, h, _, txs, _ := oidcTestHandler(t, true)
+	user, err := s.Register(context.Background(), "members", RegistrationInput{Identifier: "member@example.test", Password: "X7!cobalt-river", PasswordConfirmation: "X7!cobalt-river", Fields: map[string]any{"display_name": "Member"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := s.Authenticate(context.Background(), "members", user.Identifier, "X7!cobalt-river")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := tokenDigest(login.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.grantReauth(context.Background(), "members", user.ID, digest); err != nil {
+		t.Fatal(err)
+	}
+	session := &http.Cookie{Name: "goauthy_lc_session_members", Value: login.Token}
+	start, tx := startOIDCTestFlow(t, h, txs, "link", session)
+	if err := s.RevokeToken(context.Background(), "members", login.Token); err != nil {
+		t.Fatal(err)
+	}
+	h.oidc.exchange = func(upstreamprovider.Config, string) (upstreamprovider.TokenExchanger, error) {
+		return testExchanger{token: tx.Nonce}, nil
+	}
+	response := completeOIDCTestFlow(t, h, start, session)
+	if response.Code == http.StatusSeeOther {
+		t.Fatalf("callback status=%d body=%s", response.Code, response.Body.String())
+	}
+	key := upstreamprovider.SubjectResult{ProviderID: "google", Subject: "external-1"}.ExternalKey()
+	if _, found, err := s.FindExternalUser(context.Background(), "members", "google", key); err != nil || found {
+		t.Fatalf("found=%v err=%v", found, err)
+	}
+}
+
+func TestUserTableOIDCReauthRejectsStaleAuthenticationTime(t *testing.T) {
+	s, h, _, txs, now := oidcTestHandler(t, true)
+	user, err := s.Register(context.Background(), "members", RegistrationInput{Identifier: "member@example.test", Password: "X7!cobalt-river", PasswordConfirmation: "X7!cobalt-river", Fields: map[string]any{"display_name": "Member"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	login, err := s.Authenticate(context.Background(), "members", user.Identifier, "X7!cobalt-river")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := tokenDigest(login.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.grantReauth(context.Background(), "members", user.ID, digest); err != nil {
+		t.Fatal(err)
+	}
+	key := upstreamprovider.SubjectResult{ProviderID: "google", Subject: "external-1"}.ExternalKey()
+	if err := s.LinkExternal(context.Background(), "members", user.ID, digest, "google", key); err != nil {
+		t.Fatal(err)
+	}
+	session := &http.Cookie{Name: "goauthy_lc_session_members", Value: login.Token}
+	start, tx := startOIDCTestFlow(t, h, txs, "reauth", session)
+	h.oidc.exchange = func(upstreamprovider.Config, string) (upstreamprovider.TokenExchanger, error) {
+		return testExchanger{token: tx.Nonce}, nil
+	}
+	h.oidc.verify = func(upstreamprovider.Config) (upstreamprovider.TokenVerifier, error) {
+		return staleAuthTimeVerifier{now: now}, nil
+	}
+	response := completeOIDCTestFlow(t, h, start, session)
+	if response.Code == http.StatusSeeOther || s.hasReauth(context.Background(), "members", user.ID, digest) {
+		t.Fatalf("reauth status=%d granted=%v body=%s", response.Code, s.hasReauth(context.Background(), "members", user.ID, digest), response.Body.String())
 	}
 }
 
@@ -238,11 +367,18 @@ func TestUserTablePagesShowOnlySelectedProviders(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := upstreamprovider.SubjectResult{ProviderID: "google", Subject: "external-1"}.ExternalKey()
-	if err := s.LinkExternal(context.Background(), "members", user.ID, "google", key); err != nil {
-		t.Fatal(err)
-	}
 	session, err := s.Authenticate(context.Background(), "members", user.Identifier, "X7!cobalt-river")
 	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := tokenDigest(session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.grantReauth(context.Background(), "members", user.ID, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.LinkExternal(context.Background(), "members", user.ID, digest, "google", key); err != nil {
 		t.Fatal(err)
 	}
 	request := httptest.NewRequest(http.MethodGet, "https://id.example.test/auth/user-tables/members/account", nil)

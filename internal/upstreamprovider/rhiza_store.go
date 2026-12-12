@@ -55,6 +55,7 @@ type transactionSecret struct {
 	UserTableID                string `json:"user_table_id"`
 	UserTableLinkUserID        string `json:"user_table_link_user_id"`
 	UserTableLinkSessionDigest string `json:"user_table_link_session_digest"`
+	UserTableReauth            bool   `json:"user_table_reauth"`
 	ProviderID                 string `json:"provider_id"`
 	Nonce                      string `json:"nonce"`
 	PKCEVerifier               string `json:"pkce_verifier"`
@@ -83,7 +84,7 @@ func (s *RhizaStore) Save(ctx context.Context, tx Transaction) error {
 		StateDigest: tx.StateDigest, BrowserBindingDigest: tx.BrowserBindingDigest,
 		SessionDigest: tx.SessionDigest, InteractionDigest: tx.InteractionDigest,
 		LinkSubject: tx.LinkSubject, LinkSessionDigest: tx.LinkSessionDigest,
-		UserTableID: tx.UserTableID, UserTableLinkUserID: tx.UserTableLinkUserID, UserTableLinkSessionDigest: tx.UserTableLinkSessionDigest,
+		UserTableID: tx.UserTableID, UserTableLinkUserID: tx.UserTableLinkUserID, UserTableLinkSessionDigest: tx.UserTableLinkSessionDigest, UserTableReauth: tx.UserTableReauth,
 		ProviderID: tx.ProviderID, Nonce: tx.Nonce, PKCEVerifier: tx.PKCEVerifier,
 		ProviderSource: tx.ProviderSource, RuntimeVersion: tx.RuntimeVersion,
 	})
@@ -226,7 +227,7 @@ func (s *RhizaStore) load(ctx context.Context, stateDigest, providerID string) (
 	if err := json.Unmarshal([]byte(scopesText), &scopes); err != nil {
 		return storedTransaction{}, false, ErrTransactionNotFound
 	}
-	tx := Transaction{Purpose: purpose, StateDigest: stateDigest, BrowserBindingDigest: browser, SessionDigest: sessionDigest, InteractionDigest: interactionDigest, LinkSubject: linkSubject, LinkSessionDigest: linkSessionDigest, UserTableID: secret.UserTableID, UserTableLinkUserID: secret.UserTableLinkUserID, UserTableLinkSessionDigest: secret.UserTableLinkSessionDigest, ProviderID: provider, Nonce: secret.Nonce, PKCEVerifier: secret.PKCEVerifier, Issuer: issuer, Audience: audience, ClientID: clientID, Scopes: scopes, CallbackURI: callbackURI, ProviderSource: secret.ProviderSource, RuntimeVersion: secret.RuntimeVersion, ExpiresAt: time.UnixMilli(expires).UTC(), CreatedAt: time.UnixMilli(created).UTC()}
+	tx := Transaction{Purpose: purpose, StateDigest: stateDigest, BrowserBindingDigest: browser, SessionDigest: sessionDigest, InteractionDigest: interactionDigest, LinkSubject: linkSubject, LinkSessionDigest: linkSessionDigest, UserTableID: secret.UserTableID, UserTableLinkUserID: secret.UserTableLinkUserID, UserTableLinkSessionDigest: secret.UserTableLinkSessionDigest, UserTableReauth: secret.UserTableReauth, ProviderID: provider, Nonce: secret.Nonce, PKCEVerifier: secret.PKCEVerifier, Issuer: issuer, Audience: audience, ClientID: clientID, Scopes: scopes, CallbackURI: callbackURI, ProviderSource: secret.ProviderSource, RuntimeVersion: secret.RuntimeVersion, ExpiresAt: time.UnixMilli(expires).UTC(), CreatedAt: time.UnixMilli(created).UTC()}
 	if !validTransaction(tx) || secret.Purpose != purpose || secret.StateDigest != stateDigest || secret.BrowserBindingDigest != browser || secret.SessionDigest != sessionDigest || secret.InteractionDigest != interactionDigest || secret.LinkSubject != linkSubject || secret.LinkSessionDigest != linkSessionDigest || secret.ProviderID != provider {
 		return storedTransaction{}, false, ErrTransactionNotFound
 	}
@@ -463,7 +464,7 @@ func validTransaction(tx Transaction) bool {
 	if !validPurposeBinding(tx.Purpose, tx.BrowserBindingDigest, tx.SessionDigest, tx.InteractionDigest, tx.LinkSubject, tx.LinkSessionDigest) {
 		return false
 	}
-	if !validUserTableBinding(tx.UserTableID, tx.UserTableLinkUserID, tx.UserTableLinkSessionDigest) {
+	if !validUserTableBinding(tx.UserTableID, tx.UserTableLinkUserID, tx.UserTableLinkSessionDigest, tx.UserTableReauth) {
 		return false
 	}
 	if err := validateRuntimeBinding(tx.ProviderSource, tx.RuntimeVersion); err != nil {

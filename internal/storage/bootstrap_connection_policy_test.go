@@ -157,6 +157,14 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 	if err != nil || len(result.Rows) != 1 || result.Rows[0][0] != "provider" || result.Rows[0][1] != int64(2) {
 		t.Fatalf("v122 session was not preserved: %v, %v", result.Rows, err)
 	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v123 state must not satisfy v124 readiness")
+	}
+	for range 2 {
+		if err := migrateLoginCollectionCredentialProofs(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := Ready(ctx, db); err != nil {
 		t.Fatal(err)
 	}

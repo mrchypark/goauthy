@@ -138,17 +138,6 @@ func (s *Store) webauthnDefinition(ctx context.Context, collectionID string) (De
 	return d, nil
 }
 
-func (s *Store) tableSessionValid(ctx context.Context, collectionID, userID, sessionDigest string) bool {
-	if sessionDigest == "" {
-		return false
-	}
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  "SELECT 1 FROM login_collection_sessions s JOIN login_collection_definitions d ON d.id=s.collection_id WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>? AND d.enabled=1",
-		Args: []any{sessionDigest, collectionID, userID, s.now().UTC().UnixMilli()}, Consistency: rhiza.ConsistencyLinearizable,
-	})
-	return err == nil && len(result.Rows) == 1
-}
-
 func (s *Store) webAuthnAccount(ctx context.Context, collectionID, userID, username string, create bool) (tableWebAuthnAccount, error) {
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL:  "SELECT user_handle FROM login_collection_webauthn_users WHERE collection_id=? AND user_id=?",
@@ -369,7 +358,7 @@ func (s *Store) BeginWebAuthnRegistration(ctx context.Context, collectionID stri
 	if _, err := s.webauthnDefinition(ctx, collectionID); err != nil {
 		return nil, "", time.Time{}, ErrUnauthorized
 	}
-	if !s.tableSessionValid(ctx, collectionID, user.ID, sessionDigest) {
+	if !s.hasReauth(ctx, collectionID, user.ID, sessionDigest) {
 		return nil, "", time.Time{}, ErrUnauthorized
 	}
 	account, err := s.webAuthnAccount(ctx, collectionID, user.ID, user.Identifier, true)
@@ -400,7 +389,7 @@ func (s *Store) FinishWebAuthnRegistration(ctx context.Context, collectionID, us
 		return err
 	}
 	name := ceremony.name
-	if !s.tableSessionValid(ctx, collectionID, userID, sessionDigest) {
+	if !s.hasReauth(ctx, collectionID, userID, sessionDigest) {
 		return ErrUnauthorized
 	}
 	user, err := s.UserByID(ctx, collectionID, userID)
@@ -438,11 +427,12 @@ func (s *Store) FinishWebAuthnRegistration(ctx context.Context, collectionID, us
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "table-wa-register-" + attempt,
 		Statements: []rhiza.SQLStatement{
+			consumeReauth(collectionID, userID, sessionDigest, now),
 			{SQL: "UPDATE login_collection_webauthn_ceremonies SET consumed_attempt=?,consumed_at_unix_ms=? WHERE code_digest=? AND collection_id=? AND purpose='register' AND user_id=? AND passkey_name=? AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>? AND EXISTS (SELECT 1 FROM login_collection_sessions s WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>?) AND EXISTS (SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.id=? AND d.id=? AND u.disabled=0 AND d.enabled=1 AND d.revision=?) AND NOT EXISTS (SELECT 1 FROM login_collection_webauthn_credentials c WHERE c.collection_id=? AND c.user_id=? AND (c.credential_id=? OR c.name=?))", Args: []any{attempt, now.UnixMilli(), ceremony.digest, collectionID, userID, name, sessionDigest, now.UnixMilli(), sessionDigest, collectionID, userID, now.UnixMilli(), userID, collectionID, definition.Revision, collectionID, userID, credentialID, name}, ExpectedRowsAffected: &one},
 			{SQL: "INSERT INTO login_collection_webauthn_credentials(collection_id,user_id,credential_id,name,credential_json,sign_count,user_verified,credential_version,registered_at_unix_ms,last_used_at_unix_ms) SELECT ?,?,?,?,?,?,?,0,?,? WHERE EXISTS (SELECT 1 FROM login_collection_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=? AND collection_id=? AND user_id=?)", Args: []any{collectionID, userID, credentialID, name, base64.RawURLEncoding.EncodeToString(sealed), int64(credential.Authenticator.SignCount), boolInt(credential.Flags.UserVerified), now.UnixMilli(), now.UnixMilli(), ceremony.digest, attempt, collectionID, userID}, ExpectedRowsAffected: &one},
 		},
 	})
-	if err != nil || result.RowsAffected < 2 {
+	if err != nil || result.RowsAffected < 3 {
 		return ErrConflict
 	}
 	return nil
@@ -467,6 +457,10 @@ func (s *Store) BeginWebAuthnLogin(ctx context.Context, collectionID, flowDigest
 }
 
 func (s *Store) FinishWebAuthnLogin(ctx context.Context, collectionID, flowDigest, code string, r *http.Request) (LoginSession, error) {
+	return s.finishWebAuthnAssertion(ctx, collectionID, flowDigest, code, "", "", r)
+}
+
+func (s *Store) finishWebAuthnAssertion(ctx context.Context, collectionID, flowDigest, code, reauthUser, reauthDigest string, r *http.Request) (LoginSession, error) {
 	definition, err := s.webauthnDefinition(ctx, collectionID)
 	if err != nil {
 		return LoginSession{}, err
@@ -486,7 +480,7 @@ func (s *Store) FinishWebAuthnLogin(ctx context.Context, collectionID, flowDiges
 			return nil, ErrUnauthorized
 		}
 		userID, ok := result.Rows[0][0].(string)
-		if !ok {
+		if !ok || (reauthUser != "" && userID != reauthUser) {
 			return nil, ErrUnauthorized
 		}
 		user, err = s.UserByID(ctx, collectionID, userID)
@@ -525,16 +519,24 @@ func (s *Store) FinishWebAuthnLogin(ctx context.Context, collectionID, flowDiges
 		return LoginSession{}, ErrInvalid
 	}
 	one := int64(1)
+	statements := []rhiza.SQLStatement{
+		{SQL: "UPDATE login_collection_webauthn_ceremonies SET consumed_attempt=?,consumed_at_unix_ms=? WHERE code_digest=? AND collection_id=? AND purpose='login' AND user_id='' AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>? AND EXISTS (SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.id=? AND d.id=? AND u.disabled=0 AND d.enabled=1 AND d.revision=?)", Args: []any{attempt, now.UnixMilli(), ceremony.digest, collectionID, flowDigest, now.UnixMilli(), user.ID, collectionID, definition.Revision}, ExpectedRowsAffected: &one},
+		{SQL: "UPDATE login_collection_webauthn_credentials SET credential_json=?,sign_count=?,credential_version=credential_version+1,last_used_at_unix_ms=? WHERE collection_id=? AND user_id=? AND credential_id=? AND sign_count=? AND credential_version=? AND EXISTS (SELECT 1 FROM login_collection_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=?)", Args: []any{base64.RawURLEncoding.EncodeToString(sealed), int64(credential.Authenticator.SignCount), now.UnixMilli(), collectionID, user.ID, credentialID, old, version, ceremony.digest, attempt}, ExpectedRowsAffected: &one},
+	}
+	if reauthDigest != "" {
+		statements = append(statements, reauthGrant(collectionID, user.ID, reauthDigest, now))
+	} else {
+		statements = append(statements, rhiza.SQLStatement{SQL: "INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method) SELECT ?,?,?,?,?,'webauthn' WHERE EXISTS (SELECT 1 FROM login_collection_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=?)", Args: []any{tokenDigestValue, collectionID, user.ID, now.UnixMilli(), expires.UnixMilli(), ceremony.digest, attempt}, ExpectedRowsAffected: &one})
+	}
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-		RequestID: "table-wa-login-" + attempt,
-		Statements: []rhiza.SQLStatement{
-			{SQL: "UPDATE login_collection_webauthn_ceremonies SET consumed_attempt=?,consumed_at_unix_ms=? WHERE code_digest=? AND collection_id=? AND purpose='login' AND user_id='' AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>? AND EXISTS (SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.id=? AND d.id=? AND u.disabled=0 AND d.enabled=1 AND d.revision=?)", Args: []any{attempt, now.UnixMilli(), ceremony.digest, collectionID, flowDigest, now.UnixMilli(), user.ID, collectionID, definition.Revision}, ExpectedRowsAffected: &one},
-			{SQL: "UPDATE login_collection_webauthn_credentials SET credential_json=?,sign_count=?,credential_version=credential_version+1,last_used_at_unix_ms=? WHERE collection_id=? AND user_id=? AND credential_id=? AND sign_count=? AND credential_version=? AND EXISTS (SELECT 1 FROM login_collection_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=?)", Args: []any{base64.RawURLEncoding.EncodeToString(sealed), int64(credential.Authenticator.SignCount), now.UnixMilli(), collectionID, user.ID, credentialID, old, version, ceremony.digest, attempt}, ExpectedRowsAffected: &one},
-			{SQL: "INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method) SELECT ?,?,?,?,?,'webauthn' WHERE EXISTS (SELECT 1 FROM login_collection_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=?)", Args: []any{tokenDigestValue, collectionID, user.ID, now.UnixMilli(), expires.UnixMilli(), ceremony.digest, attempt}, ExpectedRowsAffected: &one},
-		},
+		RequestID:  "table-wa-login-" + attempt,
+		Statements: statements,
 	})
 	if err != nil || result.RowsAffected < 3 {
 		return LoginSession{}, ErrConflict
+	}
+	if reauthDigest != "" {
+		return LoginSession{}, nil
 	}
 	return LoginSession{Token: token, TokenType: "Bearer", ExpiresAt: expires, Method: "webauthn", User: user}, nil
 }
@@ -587,20 +589,24 @@ func (s *Store) ListWebAuthnCredentials(ctx context.Context, collectionID, userI
 	return credentials, nil
 }
 
-func (s *Store) DeleteWebAuthnCredential(ctx context.Context, collectionID, userID, name string) error {
+func (s *Store) DeleteWebAuthnCredential(ctx context.Context, collectionID, userID, name, sessionDigest string) error {
 	if !validPasskeyName(name) {
 		return ErrInvalid
 	}
-	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	if !s.hasReauth(ctx, collectionID, userID, sessionDigest) {
+		return ErrUnauthorized
+	}
+	one := int64(1)
+	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-webauthn-delete-" + randomID(),
-		SQL:       "DELETE FROM login_collection_webauthn_credentials WHERE collection_id=? AND user_id=? AND name=?",
-		Args:      []any{collectionID, userID, name},
+		Statements: []rhiza.SQLStatement{
+			consumeReauth(collectionID, userID, sessionDigest, s.now().UTC()),
+			{SQL: "DELETE FROM login_collection_webauthn_credentials WHERE collection_id=? AND user_id=? AND name=?",
+				Args: []any{collectionID, userID, name}, ExpectedRowsAffected: &one},
+		},
 	})
 	if err != nil {
-		return err
-	}
-	if result.RowsAffected != 1 {
-		return ErrNotFound
+		return ErrConflict
 	}
 	return nil
 }

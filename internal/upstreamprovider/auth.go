@@ -37,6 +37,9 @@ type AuthorizationParams struct {
 	UserTableID                string
 	UserTableLinkUserID        string
 	UserTableLinkSessionDigest string
+	// UserTableReauth requests a fresh OIDC authentication for an existing
+	// linked user-table identity.
+	UserTableReauth bool
 
 	// ProviderSource indicates the origin of the provider configuration
 	// (e.g., "registry"). Empty for legacy flows.
@@ -85,7 +88,7 @@ func GenerateAuthorizationURL(
 	if !validPurposeBinding(purpose, browserBindingDigest, params.SessionDigest, params.InteractionDigest, params.LinkSubject, params.LinkSessionDigest) {
 		return nil, fmt.Errorf("generate auth URL: transaction binding: %w", ErrInvalidConfig)
 	}
-	if !validUserTableBinding(params.UserTableID, params.UserTableLinkUserID, params.UserTableLinkSessionDigest) {
+	if !validUserTableBinding(params.UserTableID, params.UserTableLinkUserID, params.UserTableLinkSessionDigest, params.UserTableReauth) {
 		return nil, fmt.Errorf("generate auth URL: user table binding: %w", ErrInvalidConfig)
 	}
 	if err := validateRuntimeBinding(params.ProviderSource, params.RuntimeVersion); err != nil {
@@ -124,6 +127,7 @@ func GenerateAuthorizationURL(
 		UserTableID:                params.UserTableID,
 		UserTableLinkUserID:        params.UserTableLinkUserID,
 		UserTableLinkSessionDigest: params.UserTableLinkSessionDigest,
+		UserTableReauth:            params.UserTableReauth,
 		ProviderID:                 providerID,
 		Nonce:                      nonce,
 		PKCEVerifier:               verifier,
@@ -156,6 +160,10 @@ func GenerateAuthorizationURL(
 	q.Set("state", state)
 	if nonce != "" {
 		q.Set("nonce", nonce)
+	}
+	if params.UserTableReauth {
+		q.Set("prompt", "login")
+		q.Set("max_age", "0")
 	}
 	if cfg.EffectiveProtocol().UsePKCE {
 		q.Set("code_challenge", challenge)
