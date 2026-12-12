@@ -15,7 +15,7 @@ const ctx = {
   console,
   location: {href: ''},
   GoAuthyI18n: {t: (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => Object.hasOwn(values, name) ? String(values[name]) : `{${name}}`)},
-  document: {getElementById: element, createElement: () => (createdPanel = {id: '', innerHTML: ''}), querySelectorAll: selector => selector.includes('login-collection-method') ? [element('login-collection-method-password'), element('login-collection-method-api-key')].filter(box => box.checked) : selector.includes('data-login-provider') ? [element('login-provider-google')].filter(box => box.checked) : []},
+  document: {getElementById: element, createElement: () => (createdPanel = {id: '', innerHTML: ''}), querySelectorAll: selector => selector.includes('login-collection-method') ? ['password', 'api-key', 'passkey', 'email-otp'].map(name => element('login-collection-method-' + name)).filter(box => box.checked && !box.disabled) : selector.includes('data-login-provider') ? [element('login-provider-google')].filter(box => box.checked) : []},
   root,
   esc: value => String(value ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c])),
   shell: (_title, _sub, body) => {
@@ -62,6 +62,10 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   assert.match(root.innerHTML, /Display name/);
   assert.match(root.innerHTML, /value="80"/);
   assert.match(root.innerHTML, /collection-field__body/);
+  assert.match(root.innerHTML, /login-collection-method-passkey/);
+  assert.match(root.innerHTML, /login-collection-method-email-otp/);
+  assert.match(root.innerHTML, /login-collection-method-password" type="checkbox" checked/);
+  assert.doesNotMatch(root.innerHTML, /login-collection-method-email-otp" type="checkbox"[^>]* checked/);
   const addedField = ctx.loginCollectionFieldRow({}, 1, key => key);
   assert.ok(addedField.indexOf('data-login-field-label') < addedField.indexOf('data-login-field-name'));
   assert.match(addedField, /Auto from display name/);
@@ -89,18 +93,27 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   element('login-collection-name').oninput();
   assert.equal(element('login-collection-id').value, 'custom-accounts');
 
+  await ctx.loginCollectionForm({id: 'handles', name: 'Handles', identifier: 'username', auth_methods: ['passkey'], provider_ids: [], registration_enabled: false, revision: 1, fields: []});
+  assert.match(root.innerHTML, /login-collection-method-email-otp" type="checkbox" disabled/);
+  assert.equal(element('login-collection-method-email-otp').disabled, true);
+
   await ctx.loginCollections('members', 'edit');
   assert.match(root.innerHTML, /login-collection-form/);
   assert.doesNotMatch(root.innerHTML, /login-collection-enabled/);
   assert.match(root.innerHTML, /display_name/);
   assert.match(root.innerHTML, /data-login-provider/);
   assert.match(root.innerHTML, /Google/);
+  assert.match(root.innerHTML, /Passkey/);
+  assert.match(root.innerHTML, /Email OTP/);
   element('login-collection-id').value = 'members';
   element('login-collection-name').value = 'Members';
   element('login-collection-identifier').value = 'email';
+  element('login-collection-identifier').onchange();
   element('login-collection-registration').checked = true;
   element('login-collection-method-password').checked = true;
   element('login-collection-method-api-key').checked = true;
+  element('login-collection-method-passkey').checked = true;
+  element('login-collection-method-email-otp').checked = true;
   element('login-provider-google').value = 'google';
   element('login-provider-google').checked = true;
   const fields = element('login-collection-fields');
@@ -121,9 +134,15 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   const body = JSON.parse(updated.options.body);
   assert.equal(body.id, undefined);
   assert.equal(body.identifier, 'email');
-  assert.deepEqual(body.auth_methods, ['password', 'api_key']);
+  assert.deepEqual(body.auth_methods, ['password', 'api_key', 'passkey', 'email_otp']);
   assert.deepEqual(body.provider_ids, ['google']);
   assert.equal(body.enabled, undefined);
   assert.equal(body.fields[0].max_length, 64);
   assert.equal(ctx.location.href, '/auth/v1/admin/user-tables');
+
+  element('login-collection-method-email-otp').checked = true;
+  element('login-collection-identifier').value = 'username';
+  element('login-collection-identifier').onchange();
+  assert.equal(element('login-collection-method-email-otp').disabled, true);
+  assert.equal(element('login-collection-method-email-otp').checked, false);
 })();

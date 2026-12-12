@@ -43,8 +43,10 @@ var reservedFieldNames = map[string]struct{}{
 }
 
 var supportedAuthMethods = map[string]struct{}{
-	"password": {},
-	"api_key":  {},
+	"password":  {},
+	"api_key":   {},
+	"passkey":   {},
+	"email_otp": {},
 }
 
 type Field struct {
@@ -115,8 +117,10 @@ type database interface {
 }
 
 type Store struct {
-	db  database
-	now func() time.Time
+	db       database
+	now      func() time.Time
+	webauthn *tableWebAuthn
+	emailOTP emailOTPSender
 }
 
 func NewStore(db database) *Store { return &Store{db: db, now: time.Now} }
@@ -217,6 +221,9 @@ func (s *Store) CreateDefinition(ctx context.Context, in DefinitionInput, guard 
 	if err != nil {
 		return Definition{}, err
 	}
+	if err := s.validateAuthMethodCapabilities(in); err != nil {
+		return Definition{}, err
+	}
 	fields, _ := json.Marshal(in.Fields)
 	methods, _ := json.Marshal(in.AuthMethods)
 	providerIDs, _ := json.Marshal(in.ProviderIDs)
@@ -252,6 +259,9 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	}
 	in, err := validateDefinition(in, false)
 	if err != nil {
+		return Definition{}, err
+	}
+	if err := s.validateAuthMethodCapabilities(in); err != nil {
 		return Definition{}, err
 	}
 	old, err := s.GetDefinition(ctx, id, guard)
@@ -549,7 +559,8 @@ func (s *Store) Register(ctx context.Context, collectionID string, in Registrati
 	if err != nil || !d.RegistrationEnabled {
 		return User{}, ErrNotFound
 	}
-	if len(d.AuthMethods) == 0 {
+	if !slices.Contains(d.AuthMethods, "password") && !slices.Contains(d.AuthMethods, "api_key") &&
+		!(s.EmailOTPEnabled() && slices.Contains(d.AuthMethods, "email_otp")) {
 		return User{}, ErrUnauthorized
 	}
 	identifier, err := normalizeIdentifier(d.Identifier, in.Identifier)

@@ -977,6 +977,11 @@ func run() (err error) {
 		return fmt.Errorf("configure user table pages: %w", err)
 	}
 	loginCollectionHandler.SetPolicy(loginPolicyStore)
+	if passkeyConfig != nil {
+		if err := loginCollections.ConfigureWebAuthn(*passkeyConfig); err != nil {
+			return fmt.Errorf("configure user table passkeys: %w", err)
+		}
+	}
 	saasProviders, err := loadSaaSProviders(os.Getenv("GOAUTHY_SAAS_PROVIDERS_FILE"))
 	if err != nil {
 		return fmt.Errorf("configure SaaS providers: %w", err)
@@ -1259,6 +1264,7 @@ func run() (err error) {
 		interactStore := recovery.NewOTPInteractionStore(db)
 		otpHandler = recovery.NewOTPHandler(otpService, loginLocationSender, true, interactStore)
 		loginHandler.SetOTPHandler(otpHandler)
+		loginCollections.ConfigureEmailOTP(otpHandler)
 	}
 	oauthServer.SetPasswordLoginObserver(passwordLoginLocationObserver(issuer, browserIDPolicy, notifyLoginLocation))
 	upstreamRuntime, err := upstreamHandlerFromEnv(os.Getenv, db, keyring, issuer, loginHandler, accountHandler, identityStore)
@@ -1562,6 +1568,8 @@ func run() (err error) {
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection}/config", loginCollectionHandler.Config)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/register", loginCollectionHandler.RegisterAPI)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/login", loginCollectionHandler.LoginAPI)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/email-otp/request", loginCollectionHandler.RequestEmailOTPAPI)
+	loginCollectionHandler.MountWebAuthnRoutes(handler)
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection}/me", loginCollectionHandler.MeAPI)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/logout", loginCollectionHandler.LogoutAPI)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/signup", loginCollectionHandler.SignupPage)

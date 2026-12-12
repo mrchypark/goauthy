@@ -13,7 +13,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/branding"
 )
 
-func testHandler(t *testing.T) (*Store, *Handler, http.Handler, context.Context) {
+func testHandler(t *testing.T) (*Store, *Handler, *http.ServeMux, context.Context) {
 	t.Helper()
 	s, ctx := testStore(t)
 	if _, err := s.CreateDefinition(ctx, emailCollection(), allowAll()); err != nil {

@@ -8,7 +8,9 @@ An administrator creates a user table with one identifier mode and an ordered li
 
 - `identifier` is `email` or `username`.
 - Identifiers are trimmed and normalized to lowercase before uniqueness and login lookup.
-- `auth_methods` accepts zero, one, or both of `password` and `api_key`.
+- `auth_methods` accepts any combination of `password`, `api_key`, `passkey`, and `email_otp`.
+- `email_otp` requires an email identifier, `GOAUTHY_EMAIL_OTP_ENABLED=true`, `GOAUTHY_PASSWORD_RECOVERY_ENABLED=true`, and SMTP configuration.
+- `passkey` requires the server WebAuthn configuration. The user first signs in through another table login method or a configured provider to add a passkey on the account page.
 - `provider_ids` selects up to 16 enabled login providers. Provider order controls the order of buttons on the table login and account pages.
 - At least one local authentication method or provider is required.
 - `registration_enabled` controls the public signup endpoint and signup page.
@@ -59,12 +61,19 @@ Example user table creation:
 
 ## Account API
 
-Account creation and login do not require a browser session.
+Account creation, local login, email-code requests, and passkey login start do not require an existing account session. Passkey registration requires one.
 
 ```text
 GET  /auth/v1/user-tables/{collection}/config
 POST /auth/v1/user-tables/{collection}/register
 POST /auth/v1/user-tables/{collection}/login
+POST /auth/v1/user-tables/{collection}/email-otp/request
+POST /auth/v1/user-tables/{collection}/webauthn/login/start
+POST /auth/v1/user-tables/{collection}/webauthn/login/finish
+POST /auth/v1/user-tables/{collection}/webauthn/register/start
+POST /auth/v1/user-tables/{collection}/webauthn/register/finish
+GET  /auth/v1/user-tables/{collection}/webauthn/credentials
+DELETE /auth/v1/user-tables/{collection}/webauthn/credentials?name={name}
 GET  /auth/v1/user-tables/{collection}/me
 POST /auth/v1/user-tables/{collection}/logout
 ```
@@ -114,6 +123,47 @@ For a user table that enables API-key login, use the key returned during registr
 ```
 
 Use the returned token as `Authorization: Bearer <token>` for `/me` and `/logout`. The default session lifetime is 24 hours.
+
+## Email codes and passkeys
+
+Request an email code with the table email identifier.
+
+```text
+POST /auth/v1/user-tables/{collection}/email-otp/request
+```
+
+```json
+{"identifier":"alice@example.test"}
+```
+
+The endpoint returns `202 Accepted` whether or not the address belongs to an active account. Submit the received code to `/login` with `method: "email_otp"`, the same `identifier`, and `code`.
+
+Passkey login is discoverable. Start it with no request body.
+
+```text
+POST /auth/v1/user-tables/{collection}/webauthn/login/start
+POST /auth/v1/user-tables/{collection}/webauthn/login/finish
+GoAuthy-WebAuthn-Ceremony: {ceremony}
+```
+
+The start response contains `public_key`, `ceremony`, and `expires_at`. It sets an HttpOnly, same-site flow cookie scoped to the API login prefix. Send the browser assertion as JSON to finish. Send the ceremony value in the `GoAuthy-WebAuthn-Ceremony` header. Do not send an identifier.
+
+Passkey registration requires an existing user table session. Start it with a bearer token and a passkey name.
+
+```text
+POST /auth/v1/user-tables/{collection}/webauthn/register/start
+POST /auth/v1/user-tables/{collection}/webauthn/register/finish
+Authorization: Bearer {token}
+GoAuthy-WebAuthn-Ceremony: {ceremony}
+```
+
+```json
+{"name":"Laptop"}
+```
+
+Send the WebAuthn attestation response as JSON to registration finish. The server reads the passkey name from the ceremony. Use the bearer token to list and delete credentials. Delete a credential with `DELETE /auth/v1/user-tables/{collection}/webauthn/credentials?name={name}`.
+
+Browser clients use the equivalent same-site routes under `/auth/user-tables/{collection}/webauthn`. These routes use the table session cookie. Registration and deletion also require a same-origin `X-CSRF-Token` value. The server verifies the user on the authenticator during both registration and sign-in.
 
 ## Provider sign-in and account linking
 

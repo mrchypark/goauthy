@@ -134,6 +134,29 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v122 state must not satisfy v123 readiness")
+	}
+	const digest = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+	if _, err := Execute(ctx, db, rhiza.ExecuteRequest{
+		RequestID: "test-v122-user-table-session",
+		SQL:       "INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method,revoked_at_unix_ms) VALUES(?,?,?,?,?,?,?)",
+		Args:      []any{digest, "legacy", "legacy-user", int64(1), int64(10), "provider", int64(2)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrateLoginCollectionWebAuthn(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err := db.Query(ctx, rhiza.QueryRequest{
+		SQL:  "SELECT auth_method,revoked_at_unix_ms FROM login_collection_sessions WHERE token_digest=?",
+		Args: []any{digest}, Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil || len(result.Rows) != 1 || result.Rows[0][0] != "provider" || result.Rows[0][1] != int64(2) {
+		t.Fatalf("v122 session was not preserved: %v, %v", result.Rows, err)
+	}
 	if err := Ready(ctx, db); err != nil {
 		t.Fatal(err)
 	}
