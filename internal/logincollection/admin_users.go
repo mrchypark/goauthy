@@ -58,35 +58,35 @@ func (s *Store) revokeOIDCSessions(ctx context.Context, collectionID, userID str
 // CreateUser adds an account without the public registration policy. The
 // administrator supplies the identifier and optional password, and every
 // supplied field must match the table schema.
-func (s *Store) CreateUser(ctx context.Context, collectionID string, in AdminUserInput, guard func() (string, []any)) (User, error) {
+func (s *Store) CreateUser(ctx context.Context, collectionID string, in AdminUserInput, guard func() (string, []any)) (AdminUserView, error) {
 	d, err := s.GetDefinition(ctx, collectionID, guard)
 	if err != nil {
-		return User{}, err
+		return AdminUserView{}, err
 	}
 	identifier, err := normalizeIdentifier(d.Identifier, in.Identifier)
 	if err != nil {
-		return User{}, err
+		return AdminUserView{}, err
 	}
 	values, err := validateFieldValues(d.Fields, in.Fields)
 	if err != nil {
-		return User{}, err
+		return AdminUserView{}, err
 	}
 	phc := adminPasswordSentinel
 	if in.Password != "" {
 		if !slices.Contains(d.AuthMethods, "password") {
-			return User{}, ErrInvalid
+			return AdminUserView{}, ErrInvalid
 		}
 		if err := credential.ValidatePasswordStrength(in.Password, credential.DefaultPasswordPolicy()); err != nil {
-			return User{}, ErrInvalid
+			return AdminUserView{}, ErrInvalid
 		}
 		phc, err = credential.Hash([]byte(in.Password))
 		if err != nil {
-			return User{}, err
+			return AdminUserView{}, err
 		}
 	}
 	rawFields, err := json.Marshal(values)
 	if err != nil {
-		return User{}, ErrInvalid
+		return AdminUserView{}, ErrInvalid
 	}
 	id := newRecordID()
 	now := s.now().UTC().UnixMilli()
@@ -98,37 +98,37 @@ func (s *Store) CreateUser(ctx context.Context, collectionID string, in AdminUse
 		Args: []any{id, collectionID, identifier, phc, string(rawFields), boolInt(in.EmailVerified), boolInt(in.Disabled), now, now, collectionID, collectionID, identifier},
 	})
 	if err != nil {
-		return User{}, err
+		return AdminUserView{}, err
 	}
 	if result.RowsAffected != 1 {
-		return User{}, ErrConflict
+		return AdminUserView{}, ErrConflict
 	}
-	return User{ID: id, CollectionID: collectionID, Identifier: identifier, Fields: values, Disabled: in.Disabled, CreatedAt: time.UnixMilli(now).UTC()}, nil
+	return AdminUserView{User: User{ID: id, CollectionID: collectionID, Identifier: identifier, Fields: values, Disabled: in.Disabled, CreatedAt: time.UnixMilli(now).UTC()}, EmailVerified: in.EmailVerified}, nil
 }
 
 // UpdateUser changes the identifier, fields, verification state, or disabled
 // state. Disabling an account revokes its table and OIDC sessions.
-func (s *Store) UpdateUser(ctx context.Context, collectionID, userID string, in AdminUserUpdate, guard func() (string, []any)) (User, error) {
+func (s *Store) UpdateUser(ctx context.Context, collectionID, userID string, in AdminUserUpdate, guard func() (string, []any)) (AdminUserView, error) {
 	d, err := s.GetDefinition(ctx, collectionID, guard)
 	if err != nil {
-		return User{}, err
+		return AdminUserView{}, err
 	}
 	current, err := s.adminUser(ctx, collectionID, userID)
 	if err != nil {
-		return User{}, err
+		return AdminUserView{}, err
 	}
 	identifier := current.Identifier
 	if in.Identifier != nil {
 		identifier, err = normalizeIdentifier(d.Identifier, *in.Identifier)
 		if err != nil {
-			return User{}, err
+			return AdminUserView{}, err
 		}
 	}
 	fields := current.Fields
 	if in.Fields != nil {
 		fields, err = validateFieldValues(d.Fields, *in.Fields)
 		if err != nil {
-			return User{}, err
+			return AdminUserView{}, err
 		}
 	}
 	disabled := current.Disabled
@@ -141,7 +141,7 @@ func (s *Store) UpdateUser(ctx context.Context, collectionID, userID string, in 
 	}
 	rawFields, err := json.Marshal(fields)
 	if err != nil {
-		return User{}, ErrInvalid
+		return AdminUserView{}, ErrInvalid
 	}
 	now := s.now().UTC().UnixMilli()
 	one := int64(1)
@@ -157,14 +157,14 @@ func (s *Store) UpdateUser(ctx context.Context, collectionID, userID string, in 
 	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-user-admin-update-" + randomID(), Statements: statements})
 	if err != nil {
 		if _, lookupErr := s.adminUser(ctx, collectionID, userID); lookupErr != nil {
-			return User{}, lookupErr
+			return AdminUserView{}, lookupErr
 		}
-		return User{}, ErrConflict
+		return AdminUserView{}, ErrConflict
 	}
 	if disabled && !current.Disabled {
 		s.revokeOIDCSessions(ctx, collectionID, userID)
 	}
-	return User{ID: userID, CollectionID: collectionID, Identifier: identifier, Fields: fields, Disabled: disabled, CreatedAt: current.CreatedAt}, nil
+	return AdminUserView{User: User{ID: userID, CollectionID: collectionID, Identifier: identifier, Fields: fields, Disabled: disabled, CreatedAt: current.CreatedAt}, EmailVerified: emailVerified}, nil
 }
 
 // DeleteUser removes the account and its credentials, links, sessions, and

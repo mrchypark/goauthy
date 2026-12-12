@@ -124,7 +124,7 @@ func TestProviderOnlyAccountNeedsReauthToSetPassword(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := s.newSession(ctx, "members", user, "provider")
+	session, err := s.newSession(ctx, "members", user.User, "provider")
 	if err != nil {
 		t.Fatal(err)
 	}
