@@ -1616,14 +1616,21 @@ func SessionRevocationStatements(sid, eventID string, at time.Time) ([]rhiza.SQL
 	const sidJSONPath = "$.extra.goauthy_oidc_session_id"
 	now := at.UTC().UnixMilli()
 	return []rhiza.SQLStatement{
-		rhiza.SQLStatement{SQL: `INSERT OR IGNORE INTO oidc_backchannel_deliveries
+		rhiza.SQLStatement{SQL: `INSERT INTO oidc_backchannel_deliveries
 			(event_id, client_id, sid, logout_uri, allow_private, allow_http, attempts,
 			 next_attempt_at_unix_ms, created_at_unix_ms)
 			SELECT ?, client_id, sid, logout_uri, allow_private, allow_http, 0, ?, ?
 			FROM oidc_session_clients
 			WHERE sid = ? AND logout_uri <> '' AND EXISTS (
 				SELECT 1 FROM browser_sessions WHERE token_digest = ? AND revoked_at_unix_ms IS NULL
-				UNION ALL SELECT 1 FROM user_table_oidc_sessions WHERE sid = ? AND revoked_at_unix_ms IS NULL)`, Args: []any{eventID, now, now, sid, sid, sid}},
+				UNION ALL SELECT 1 FROM user_table_oidc_sessions WHERE sid = ? AND revoked_at_unix_ms IS NULL)
+			ON CONFLICT(sid,client_id) DO UPDATE SET
+			event_id=excluded.event_id, logout_uri=excluded.logout_uri,
+			allow_private=excluded.allow_private, allow_http=excluded.allow_http,
+			attempts=0, next_attempt_at_unix_ms=excluded.next_attempt_at_unix_ms,
+			lease_token=NULL, lease_until_unix_ms=NULL,
+			delivered_at_unix_ms=NULL, failed_at_unix_ms=NULL, last_error=NULL,
+			created_at_unix_ms=excluded.created_at_unix_ms`, Args: []any{eventID, now, now, sid, sid, sid}},
 		rhiza.SQLStatement{SQL: `UPDATE browser_sessions SET revoked_at_unix_ms = COALESCE(revoked_at_unix_ms, ?)
 			WHERE token_digest = ?`, Args: []any{now, sid}},
 		rhiza.SQLStatement{SQL: `UPDATE user_table_oidc_sessions SET revoked_at_unix_ms = COALESCE(revoked_at_unix_ms, ?)

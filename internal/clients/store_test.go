@@ -276,6 +276,82 @@ func TestStoreAdminToServiceRebindQueuesLogoutWithoutRevokingBrowserSession(t *t
 	}
 }
 
+func TestStoreRepeatedRebindRequeuesBackchannelDelivery(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		update string
+	}{
+		{name: "delivered", update: `delivered_at_unix_ms=1,last_error='done'`},
+		{name: "failed", update: `attempts=3,failed_at_unix_ms=1,last_error='failed'`},
+		{name: "in flight", update: `attempts=2,lease_token='old-lease',lease_until_unix_ms=9999999999999,last_error='sending'`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s, ctx := testStore(t)
+			if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "managed-client-repeat-rebind-table", SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision,enabled,created_at_unix_ms,updated_at_unix_ms,oidc_enabled) VALUES('members','Members','email',0,'["password"]','[]','[]',1,1,0,0,1)`}); err != nil {
+				t.Fatal(err)
+			}
+			oldLogoutURI, newLogoutURI := "https://rp.example.test/old-logout", "https://rp.example.test/new-logout"
+			client, err := s.CreateWithGuard(ctx, NewRequest{ID: "repeat-rebind-client", Confidential: true, RedirectURIs: []string{"https://rp.example.test/callback"}, BackchannelLogoutURI: &oldLogoutURI}, auth())
+			if err != nil {
+				t.Fatal(err)
+			}
+			sidBytes := make([]byte, 32)
+			sidBytes[0] = 3
+			sid := base64.RawURLEncoding.EncodeToString(sidBytes)
+			if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "managed-client-repeat-rebind-session", Statements: []rhiza.SQLStatement{
+				{SQL: `INSERT INTO browser_sessions(token_digest,subject,created_at_unix_ms,expires_at_unix_ms,last_seen_at_unix_ms) VALUES(?,'global-user',0,9999999999999,0)`, Args: []any{sid}},
+				{SQL: `INSERT INTO oidc_session_clients(sid,client_id,logout_uri,allow_private,allow_http,created_at_unix_ms) VALUES(?,?,?,0,0,0)`, Args: []any{sid, client.ID, oldLogoutURI}},
+			}}); err != nil {
+				t.Fatal(err)
+			}
+			toMembers := updateOf(client, true, true)
+			toMembers.UserTableID, toMembers.UserTableIDPresent, toMembers.BackchannelLogoutURI = "members", true, &oldLogoutURI
+			members, err := s.UpdateWithGuard(ctx, client.ID, client.Revision, toMembers, auth())
+			if err != nil {
+				t.Fatal(err)
+			}
+			toAdmin := updateOf(members, true, true)
+			toAdmin.UserTableID, toAdmin.UserTableIDPresent, toAdmin.BackchannelLogoutURI = "_admin", true, &oldLogoutURI
+			admin, err := s.UpdateWithGuard(ctx, members.ID, members.Revision, toAdmin, auth())
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT event_id FROM oidc_backchannel_deliveries WHERE sid=? AND client_id=?`, Args: []any{sid, client.ID}, Consistency: rhiza.ConsistencyLinearizable})
+			if err != nil || len(before.Rows) != 1 {
+				t.Fatalf("pre-final delivery=%#v err=%v", before.Rows, err)
+			}
+			oldEvent, ok := before.Rows[0][0].(string)
+			if !ok || oldEvent == "" {
+				t.Fatalf("old event=%#v", before.Rows)
+			}
+			if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "managed-client-repeat-rebind-state", SQL: `UPDATE oidc_backchannel_deliveries SET ` + test.update + ` WHERE event_id=? AND client_id=?`, Args: []any{oldEvent, client.ID}}); err != nil {
+				t.Fatal(err)
+			}
+			toMembers = updateOf(admin, true, true)
+			toMembers.UserTableID, toMembers.UserTableIDPresent, toMembers.BackchannelLogoutURI = "members", true, &newLogoutURI
+			updated, err := s.UpdateWithGuard(ctx, admin.ID, admin.Revision, toMembers, auth())
+			if err != nil {
+				t.Fatal(err)
+			}
+			row, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT event_id,logout_uri,attempts,lease_token,lease_until_unix_ms,delivered_at_unix_ms,failed_at_unix_ms,last_error FROM oidc_backchannel_deliveries WHERE sid=? AND client_id=?`, Args: []any{sid, client.ID}, Consistency: rhiza.ConsistencyLinearizable})
+			if err != nil || len(row.Rows) != 1 {
+				t.Fatalf("final delivery=%#v err=%v", row.Rows, err)
+			}
+			wantEvent := "client-rebind:" + sid + ":" + updated.Generation
+			if got := row.Rows[0]; got[0] != wantEvent || got[1] != oldLogoutURI || got[2] != int64(0) || got[3] != nil || got[4] != nil || got[5] != nil || got[6] != nil || got[7] != nil {
+				t.Fatalf("final delivery=%#v want event=%q old URI and reset state", got, wantEvent)
+			}
+			if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "managed-client-repeat-rebind-stale-complete", SQL: `UPDATE oidc_backchannel_deliveries SET delivered_at_unix_ms=2 WHERE event_id=? AND client_id=? AND lease_token='old-lease'`, Args: []any{oldEvent, client.ID}}); err != nil {
+				t.Fatal(err)
+			}
+			state, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT (SELECT COUNT(*) FROM browser_sessions WHERE token_digest=? AND revoked_at_unix_ms IS NULL),(SELECT logout_uri FROM oidc_session_clients WHERE sid=? AND client_id=?),(SELECT delivered_at_unix_ms FROM oidc_backchannel_deliveries WHERE sid=? AND client_id=?)`, Args: []any{sid, sid, client.ID, sid, client.ID}, Consistency: rhiza.ConsistencyLinearizable})
+			if err != nil || len(state.Rows) != 1 || len(state.Rows[0]) != 3 || state.Rows[0][0] != int64(1) || state.Rows[0][1] != newLogoutURI || state.Rows[0][2] != nil {
+				t.Fatalf("rebind scope state=%#v err=%v", state.Rows, err)
+			}
+		})
+	}
+}
+
 func TestStoreRejectsDynamicIDCollisionsBothDirections(t *testing.T) {
 	s, ctx := testStore(t)
 	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "managed-client-dynamic-owner", SQL: `INSERT INTO dynamic_oauth_clients(client_id,secret_hash,registration_token_digest,redirect_uris_json,scopes_json,grant_types_json,response_types_json,audiences_json,token_endpoint_auth_method,name,created_at_unix_ms) VALUES ('dynamic-owned',NULL,'token-dynamic-owned','[]','[]','[]','[]','[]','none','dynamic',1)`})

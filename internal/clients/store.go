@@ -288,14 +288,21 @@ func (s *Store) updateWithGuard(ctx context.Context, id string, rev int64, in Up
 	if bindingChanged {
 		now := time.Now().UTC().UnixMilli()
 		statements = append(statements,
-			rhiza.SQLStatement{SQL: `INSERT OR IGNORE INTO oidc_backchannel_deliveries
+			rhiza.SQLStatement{SQL: `INSERT INTO oidc_backchannel_deliveries
 				(event_id,client_id,sid,logout_uri,allow_private,allow_http,attempts,next_attempt_at_unix_ms,created_at_unix_ms)
-				SELECT 'client-rebind:' || sc.sid, sc.client_id, sc.sid, sc.logout_uri, sc.allow_private, sc.allow_http, 0, ?, ?
+				SELECT 'client-rebind:' || sc.sid || ':' || ?, sc.client_id, sc.sid, sc.logout_uri, sc.allow_private, sc.allow_http, 0, ?, ?
 				FROM oidc_session_clients sc
 				WHERE sc.client_id=? AND sc.logout_uri<>'' AND (
 					EXISTS (SELECT 1 FROM user_table_oidc_sessions os WHERE os.sid=sc.sid AND os.client_id=sc.client_id AND os.revoked_at_unix_ms IS NULL)
 					OR EXISTS (SELECT 1 FROM browser_sessions bs WHERE bs.token_digest=sc.sid AND bs.revoked_at_unix_ms IS NULL)
-				)`, Args: []any{now, now, id}},
+				)
+				ON CONFLICT(sid,client_id) DO UPDATE SET
+					event_id=excluded.event_id, logout_uri=excluded.logout_uri,
+					allow_private=excluded.allow_private, allow_http=excluded.allow_http,
+					attempts=0, next_attempt_at_unix_ms=excluded.next_attempt_at_unix_ms,
+					lease_token=NULL, lease_until_unix_ms=NULL,
+					delivered_at_unix_ms=NULL, failed_at_unix_ms=NULL, last_error=NULL,
+					created_at_unix_ms=excluded.created_at_unix_ms`, Args: []any{c.Generation, now, now, id}},
 			rhiza.SQLStatement{SQL: "UPDATE user_table_oidc_sessions SET revoked_at_unix_ms=? WHERE client_id=? AND revoked_at_unix_ms IS NULL", Args: []any{now, id}},
 		)
 	}

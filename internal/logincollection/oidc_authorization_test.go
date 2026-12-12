@@ -174,9 +174,12 @@ func TestOIDCReauthenticateAcceptsFreshForcedLogin(t *testing.T) {
 
 func TestOIDCConsentDecisionRequiresFreshLoginButDenialDoesNot(t *testing.T) {
 	zero := int64(0)
+	positive := int64(60)
 	for name, authorizationRequest := range map[string]oauth.AuthorizationRequest{
-		"prompt login": {ClientID: "client", Prompt: []string{"login"}, RequestedScopes: []string{"openid"}},
-		"max age zero": {ClientID: "client", MaxAgeSeconds: &zero, RequestedScopes: []string{"openid"}},
+		"prompt login":         {ClientID: "client", Prompt: []string{"login"}, RequestedScopes: []string{"openid"}},
+		"max age zero":         {ClientID: "client", MaxAgeSeconds: &zero, RequestedScopes: []string{"openid"}},
+		"positive max age":     {ClientID: "client", MaxAgeSeconds: &positive, RequestedScopes: []string{"openid"}},
+		"combined constraints": {ClientID: "client", Prompt: []string{"login"}, MaxAgeSeconds: &positive, RequestedScopes: []string{"openid"}},
 	} {
 		for _, decision := range []string{"allow", "deny"} {
 			t.Run(name+" "+decision, func(t *testing.T) {
@@ -208,11 +211,25 @@ func TestOIDCConsentDecisionRequiresFreshLoginButDenialDoesNot(t *testing.T) {
 				request.SetPathValue("collection", def.ID)
 				request.AddCookie(&http.Cookie{Name: h.oidcAuthorizationCookieName(def.ID), Value: binding})
 				request.AddCookie(&http.Cookie{Name: h.csrfCookieName(def.ID), Value: csrf})
+				request.AddCookie(&http.Cookie{Name: h.sessionCookieName(def.ID), Value: "live-session-token"})
 				response := httptest.NewRecorder()
 				h.AuthorizeOIDC(response, request)
 				if decision == "allow" {
 					if server.completed || server.granted || requests.consumed || !strings.Contains(response.Body.String(), "Sign in") {
 						t.Fatalf("stale allow bypassed fresh login: completed=%t granted=%t consumed=%t body=%s", server.completed, server.granted, requests.consumed, response.Body.String())
+					}
+					requests.authorization.AuthenticatedSessionDigest = requests.session.ID
+					requests.session.CreatedAt = time.Now()
+					freshRequest := httptest.NewRequest(http.MethodPost, request.URL.String(), strings.NewReader(form.Encode()))
+					freshRequest.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+					freshRequest.SetPathValue("collection", def.ID)
+					for _, cookie := range request.Cookies() {
+						freshRequest.AddCookie(cookie)
+					}
+					freshResponse := httptest.NewRecorder()
+					h.AuthorizeOIDC(freshResponse, freshRequest)
+					if !server.completed || !server.granted || !requests.consumed {
+						t.Fatalf("fresh allow rejected: completed=%t granted=%t consumed=%t status=%d body=%s", server.completed, server.granted, requests.consumed, freshResponse.Code, freshResponse.Body.String())
 					}
 					return
 				}
@@ -221,5 +238,47 @@ func TestOIDCConsentDecisionRequiresFreshLoginButDenialDoesNot(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestOIDCForcedLoginStillHonorsPositiveMaxAge(t *testing.T) {
+	now := time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	maxAge := int64(60)
+	session := OIDCTableSession{CreatedAt: now, ID: strings.Repeat("s", 43)}
+	authorization := OIDCAuthorization{AuthenticatedSessionDigest: session.ID}
+	request := oauth.AuthorizationRequest{Prompt: []string{"login"}, MaxAgeSeconds: &maxAge}
+	if oidcReauthenticate(request, authorization, session, now.Add(59*time.Second)) {
+		t.Fatal("fresh forced authentication rejected")
+	}
+	if !oidcReauthenticate(request, authorization, session, now.Add(60*time.Second)) {
+		t.Fatal("forced authentication proof bypassed positive max_age after delayed consent")
+	}
+}
+
+func TestOIDCCompletionRechecksAuthenticationFreshness(t *testing.T) {
+	maxAge := int64(60)
+	for _, test := range []struct {
+		name    string
+		request oauth.AuthorizationRequest
+		marked  bool
+	}{
+		{name: "unproven forced login", request: oauth.AuthorizationRequest{Prompt: []string{"login"}}},
+		{name: "expired positive max age", request: oauth.AuthorizationRequest{MaxAgeSeconds: &maxAge}, marked: true},
+		{name: "expired combined constraint", request: oauth.AuthorizationRequest{Prompt: []string{"login"}, MaxAgeSeconds: &maxAge}, marked: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := &oidcAuthorizationServerStub{request: test.request}
+			session := OIDCTableSession{CreatedAt: time.Now().Add(-2 * time.Minute), ID: strings.Repeat("s", 43), UserID: "member", Method: "password"}
+			authorization := OIDCAuthorization{TableID: "members"}
+			if test.marked {
+				authorization.AuthenticatedSessionDigest = session.ID
+			}
+			requests := &oidcAuthorizationStoreStub{authorization: authorization}
+			handler := &Handler{oidcAuthorization: server, oidcRequests: requests}
+			original := httptest.NewRequest(http.MethodGet, "https://id.example.test/oidc/authorize", nil)
+			if handler.completeOIDCAuthorization(httptest.NewRecorder(), original, "members", "request-token", "binding", session) || server.completed {
+				t.Fatal("completion accepted insufficiently fresh authentication")
+			}
+		})
 	}
 }

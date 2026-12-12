@@ -301,7 +301,7 @@ func (h *Handler) completeOIDCAuthorization(w http.ResponseWriter, original *htt
 	}
 	h.clearOIDCAuthorizationCookie(w, tableID)
 	request, err := h.oidcAuthorization.ValidateAuthorizationRequest(original)
-	if err != nil {
+	if err != nil || oidcReauthenticate(request, consumed, session, time.Now()) {
 		return false
 	}
 	h.oidcAuthorization.CompleteUserTableAuthorization(w, original, tableID, session.UserID, request.RequestedScopes, session.CreatedAt, session.ID, session.Method)
@@ -365,11 +365,12 @@ func (h *Handler) clearOIDCAuthorizationCookie(w http.ResponseWriter, tableID st
 func promptedOIDC(prompt []string, value string) bool { return slices.Contains(prompt, value) }
 
 func oidcReauthenticate(request oauth.AuthorizationRequest, authorization OIDCAuthorization, session OIDCTableSession, now time.Time) bool {
-	forced := oidcForceReauthentication(request)
-	if forced {
-		return authorization.AuthenticatedSessionDigest == "" || authorization.AuthenticatedSessionDigest != session.ID
+	if oidcForceReauthentication(request) && (authorization.AuthenticatedSessionDigest == "" || authorization.AuthenticatedSessionDigest != session.ID) {
+		return true
 	}
-	return request.MaxAgeSeconds != nil && !session.CreatedAt.Add(time.Duration(*request.MaxAgeSeconds)*time.Second).After(now)
+	// max_age=0 requires proof of login for this interaction. A positive
+	// max_age also limits that proof's age when consent is completed.
+	return request.MaxAgeSeconds != nil && *request.MaxAgeSeconds > 0 && !session.CreatedAt.Add(time.Duration(*request.MaxAgeSeconds)*time.Second).After(now)
 }
 
 func oidcForceReauthentication(request oauth.AuthorizationRequest) bool {

@@ -17,7 +17,7 @@ A service-table binding supports the authorization-code flow with PKCE and can c
 1. GoAuthy reads the client's binding when it accepts the authorization request. The pending transaction keeps this source for login and consent.
 2. The login flow accepts only an account from the selected namespace. A service-table flow can only reuse that table's browser session.
 3. On completion, GoAuthy records a separate OIDC session with the client, table, and account. GoAuthy issues tokens from this recorded source.
-4. Changing a managed client's table binding creates a new client generation. Pending authorizations from the old source are rejected. Existing codes, access tokens, and refresh tokens from that client stop working. GoAuthy revokes only that client's prior service-table OIDC sessions and queues their back-channel logout. It does not revoke global browser sessions or sessions belonging to other clients.
+4. Changing a managed client's table binding creates a new client generation. Pending authorizations retain their selected source and must match the current client binding at completion. They are not permanently invalidated if an administrator changes the binding away and then back before completion. Existing codes, access tokens, and refresh tokens from that client stop working. GoAuthy revokes only that client's prior service-table OIDC sessions and queues their back-channel logout. It does not revoke global browser sessions or sessions belonging to other clients.
 
 The issuer is shared. Admin subjects retain their existing values. Service-table subjects use the reserved form `ut:<table-id>:<account-id>`. Account identifiers are unique inside their source, so the same email address or username in two tables can refer to different accounts.
 
