@@ -188,7 +188,8 @@
       const start = await request("webauthn/" + mode + "/start", "POST", body);
       const publicKey = parse.call(window.PublicKeyCredential, start.public_key);
       const credential = await navigator.credentials[action]({publicKey});
-      await request("webauthn/" + mode + "/finish", "POST", credential.toJSON(), start.ceremony);
+	      const finish = "webauthn/" + mode + "/finish" + (mode === "login" && authorizationRequest ? "?request=" + encodeURIComponent(authorizationRequest) : "");
+	      await request(finish, "POST", credential.toJSON(), start.ceremony);
     };
     if (mode === "reauth") {
       await confirmIdentity(reauth, ceremony, "Identity confirmed. You can change one sign-in method.");

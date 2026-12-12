@@ -26,8 +26,8 @@ func (s *Store) CreateOIDCAuthorization(ctx context.Context, authorization OIDCA
 		RequestID: "ut-oidc-auth-" + randomID(),
 		Statements: []rhiza.SQLStatement{
 			{SQL: "DELETE FROM user_table_oidc_authorizations WHERE expires_at_unix_ms<=?", Args: []any{now}},
-			{SQL: `INSERT INTO user_table_oidc_authorizations(token_digest,table_id,browser_binding,original_url,expires_at_unix_ms)
-				VALUES(?,?,?,?,?)`, Args: []any{digest, authorization.TableID, authorization.BrowserBinding, authorization.OriginalURL, expires}, ExpectedRowsAffected: &one},
+			{SQL: `INSERT INTO user_table_oidc_authorizations(token_digest,table_id,browser_binding,original_url,authenticated_session_digest,expires_at_unix_ms)
+				VALUES(?,?,?,?,NULL,?)`, Args: []any{digest, authorization.TableID, authorization.BrowserBinding, authorization.OriginalURL, expires}, ExpectedRowsAffected: &one},
 		},
 	})
 	if err != nil {
@@ -42,7 +42,7 @@ func (s *Store) LoadOIDCAuthorization(ctx context.Context, token, tableID, bindi
 		return OIDCAuthorization{}, ErrUnauthorized
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL: `SELECT original_url,expires_at_unix_ms FROM user_table_oidc_authorizations
+		SQL: `SELECT original_url,authenticated_session_digest,expires_at_unix_ms FROM user_table_oidc_authorizations
 			WHERE token_digest=? AND table_id=? AND browser_binding=? AND expires_at_unix_ms>?`,
 		Args:        []any{digest, tableID, binding, s.now().UTC().UnixMilli()},
 		Consistency: rhiza.ConsistencyLinearizable,
@@ -50,15 +50,40 @@ func (s *Store) LoadOIDCAuthorization(ctx context.Context, token, tableID, bindi
 	if err != nil {
 		return OIDCAuthorization{}, err
 	}
-	if len(result.Rows) != 1 {
+	if len(result.Rows) != 1 || len(result.Rows[0]) != 3 {
 		return OIDCAuthorization{}, ErrUnauthorized
 	}
 	original, okURL := result.Rows[0][0].(string)
-	expires, okExpiry := result.Rows[0][1].(int64)
-	if !okURL || !okExpiry {
+	expires, okExpiry := result.Rows[0][2].(int64)
+	marker, okMarker := result.Rows[0][1].(string)
+	if result.Rows[0][1] == nil {
+		okMarker = true
+	}
+	if !okURL || !okMarker || !okExpiry {
 		return OIDCAuthorization{}, ErrInvalid
 	}
-	return OIDCAuthorization{TableID: tableID, BrowserBinding: binding, OriginalURL: original, ExpiresAt: time.UnixMilli(expires).UTC()}, nil
+	return OIDCAuthorization{TableID: tableID, BrowserBinding: binding, OriginalURL: original, AuthenticatedSessionDigest: marker, ExpiresAt: time.UnixMilli(expires).UTC()}, nil
+}
+
+func (s *Store) MarkOIDCAuthorizationAuthenticated(ctx context.Context, token, tableID, browserBinding, sessionToken string) error {
+	digest, err := tokenDigest(token)
+	if err != nil {
+		return ErrUnauthorized
+	}
+	if len(browserBinding) != 43 {
+		return ErrUnauthorized
+	}
+	sessionDigest, err := tokenDigest(sessionToken)
+	if err != nil {
+		return ErrUnauthorized
+	}
+	one := int64(1)
+	now := s.now().UTC().UnixMilli()
+	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "ut-oidc-auth-mark-" + randomID(), Statements: []rhiza.SQLStatement{{SQL: `UPDATE user_table_oidc_authorizations SET authenticated_session_digest=? WHERE token_digest=? AND table_id=? AND browser_binding=? AND expires_at_unix_ms>? AND EXISTS (SELECT 1 FROM login_collection_sessions s JOIN login_collection_users u ON u.id=s.user_id AND u.collection_id=s.collection_id JOIN login_collection_definitions d ON d.id=s.collection_id WHERE s.token_digest=? AND s.collection_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1)`, Args: []any{sessionDigest, digest, tableID, browserBinding, now, sessionDigest, tableID, now}, ExpectedRowsAffected: &one}}})
+	if err != nil || result.RowsAffected != 1 {
+		return ErrUnauthorized
+	}
+	return nil
 }
 
 func (s *Store) ConsumeOIDCAuthorization(ctx context.Context, token, tableID, binding string) (OIDCAuthorization, error) {

@@ -28,7 +28,7 @@ function clientForm(id,current={},tables=[],editing=false,t=(key,values={})=>Str
   const by=id=>document.getElementById(id), result=by('client-result'); let pending=false,secret='';
   const busy=v=>document.querySelectorAll('#client-form input, #client-form select, #client-form textarea, #client-form button').forEach(x=>x.disabled=v);
   const setSecret=v=>{secret=v||'';const out=by('client-secret');if(out)out.textContent=secret||t('Secret is hidden.')};
-  const syncUserTable=()=>{by('client-user-table-row').hidden=!document.querySelectorAll('[data-client-flow]:checked').some(x=>x.dataset.clientFlow===clientWebFlow)};
+  const syncUserTable=()=>{by('client-user-table-row').hidden=![...document.querySelectorAll('[data-client-flow]:checked')].some(x=>x.dataset.clientFlow===clientWebFlow)};
   const setPreset=device=>{by('client-confidential').checked=!device;by('client-redirects').value=device?'':by('client-redirects').value;by('client-scopes').value=(device?clientDeviceScopes:clientWebScopes.concat(['offline_access'])).join('\n');by('client-default-scopes').value=(device?clientDeviceScopes:['openid']).join('\n');document.querySelectorAll('[data-client-flow]').forEach(x=>x.checked=(device?[clientDeviceFlow,clientRefreshFlow]:[clientWebFlow,clientRefreshFlow]).includes(x.dataset.clientFlow));syncUserTable();};
   by('client-web').onclick=()=>setPreset(false);by('client-device').onclick=()=>setPreset(true);
   document.querySelectorAll('[data-client-flow]').forEach(input=>input.onchange=syncUserTable);

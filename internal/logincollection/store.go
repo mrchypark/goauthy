@@ -498,11 +498,15 @@ func (s *Store) RegisterExternal(ctx context.Context, collectionID, providerID, 
 	id := newRecordID()
 	now := s.now().UTC().UnixMilli()
 	one := int64(1)
+	snapshot, snapshotArgs := definitionSnapshotGuard(d)
+	createArgs := []any{id, collectionID, identifier, "!provider-only", string(rawFields), emailVerified, now, now, collectionID}
+	createArgs = append(createArgs, snapshotArgs...)
+	createArgs = append(createArgs, collectionID, identifier)
 	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-external-user-create-" + id, Statements: []rhiza.SQLStatement{
 		{SQL: `INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,email_verified,disabled,created_at_unix_ms,updated_at_unix_ms)
-			SELECT ?,?,?,?,NULL,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1)
+			SELECT ?,?,?,?,NULL,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1 AND ` + snapshot + `)
 			AND NOT EXISTS(SELECT 1 FROM login_collection_users u WHERE u.collection_id=? AND u.identifier=?)`,
-			Args: []any{id, collectionID, identifier, "!provider-only", string(rawFields), emailVerified, now, now, collectionID, collectionID, identifier}, ExpectedRowsAffected: &one},
+			Args: createArgs, ExpectedRowsAffected: &one},
 		{SQL: `INSERT INTO login_collection_external_links(collection_id,provider_id,external_key,user_id,linked_at_unix_ms)
 			SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1
 			AND EXISTS(SELECT 1 FROM json_each(d.provider_ids_json) j WHERE j.value=?))
@@ -604,12 +608,16 @@ func (s *Store) Register(ctx context.Context, collectionID string, in Registrati
 	}
 	id := newRecordID()
 	now := s.now().UTC().UnixMilli()
+	snapshot, snapshotArgs := definitionSnapshotGuard(d)
+	createArgs := []any{id, collectionID, identifier, phc, apiKeyDigest, string(rawFields), boolInt(needsEmailVerification), now, now, collectionID}
+	createArgs = append(createArgs, snapshotArgs...)
+	createArgs = append(createArgs, boolInt(needsEmailVerification), collectionID, identifier)
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-user-create-" + id,
 		SQL: `INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,email_verified,disabled,created_at_unix_ms,updated_at_unix_ms)
-			SELECT ?,?,?,?,?,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1 AND d.revision=? AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='email_otp')=?)
+			SELECT ?,?,?,?,?,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1 AND ` + snapshot + ` AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='email_otp')=?)
 			AND NOT EXISTS(SELECT 1 FROM login_collection_users u WHERE u.collection_id=? AND u.identifier=?)`,
-		Args: []any{id, collectionID, identifier, phc, apiKeyDigest, string(rawFields), boolInt(needsEmailVerification), now, now, collectionID, d.Revision, boolInt(needsEmailVerification), collectionID, identifier},
+		Args: createArgs,
 	})
 	if err != nil {
 		return User{}, err
@@ -687,52 +695,56 @@ func (s *Store) verifyPasswordForLogin(ctx context.Context, collectionID, identi
 }
 
 func (s *Store) AuthenticateAPIKey(ctx context.Context, collectionID, identifier, apiKey string) (LoginSession, error) {
-	user, err := s.verifyAPIKey(ctx, collectionID, identifier, apiKey)
+	user, verifiedDigest, err := s.verifyAPIKey(ctx, collectionID, identifier, apiKey)
 	if err != nil {
 		return LoginSession{}, err
 	}
-	return s.newSession(ctx, collectionID, user, "api_key")
+	return s.newAPIKeySession(ctx, collectionID, user, verifiedDigest)
 }
 
-func (s *Store) verifyAPIKey(ctx context.Context, collectionID, identifier, apiKey string) (User, error) {
+func (s *Store) verifyAPIKey(ctx context.Context, collectionID, identifier, apiKey string) (User, string, error) {
 	d, err := s.PublicDefinition(ctx, collectionID)
 	if err != nil || !slices.Contains(d.AuthMethods, "api_key") {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	identifier, err = normalizeIdentifier(d.Identifier, identifier)
 	if err != nil || apiKey == "" {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	digest, err := tokenDigest(apiKey)
 	if err != nil {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL:  `SELECT u.id,u.collection_id,u.identifier,u.api_key_digest,COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.collection_id=? AND u.identifier=? AND d.enabled=1`,
 		Args: []any{collectionID, identifier}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
-		return User{}, err
+		return User{}, "", err
 	}
 	if len(result.Rows) != 1 {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	user, storedDigest, err := decodeAPIKeyUser(result.Rows[0])
 	if err != nil || user.Disabled || storedDigest == "" || subtle.ConstantTimeCompare([]byte(storedDigest), []byte(digest)) != 1 {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
-	return user, nil
+	return user, digest, nil
 }
 
 func (s *Store) newSession(ctx context.Context, collectionID string, user User, method string) (LoginSession, error) {
-	return s.newSessionForUser(ctx, collectionID, user, method, "")
+	return s.newSessionForUser(ctx, collectionID, user, method, "", "")
 }
 
 func (s *Store) newPasswordSession(ctx context.Context, collectionID string, user User, verifiedPHC string) (LoginSession, error) {
-	return s.newSessionForUser(ctx, collectionID, user, "password", verifiedPHC)
+	return s.newSessionForUser(ctx, collectionID, user, "password", verifiedPHC, "")
 }
 
-func (s *Store) newSessionForUser(ctx context.Context, collectionID string, user User, method, verifiedPHC string) (LoginSession, error) {
+func (s *Store) newAPIKeySession(ctx context.Context, collectionID string, user User, verifiedDigest string) (LoginSession, error) {
+	return s.newSessionForUser(ctx, collectionID, user, "api_key", "", verifiedDigest)
+}
+
+func (s *Store) newSessionForUser(ctx context.Context, collectionID string, user User, method, verifiedPHC, verifiedAPIKeyDigest string) (LoginSession, error) {
 	token, digest, err := newToken()
 	if err != nil {
 		return LoginSession{}, err
@@ -747,7 +759,8 @@ func (s *Store) newSessionForUser(ctx context.Context, collectionID string, user
 				SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id
 				WHERE u.id=? AND u.collection_id=? AND u.disabled=0 AND d.enabled=1
 				AND (?='' OR (u.password_phc=? AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='password')))
-			)`, Args: []any{digest, collectionID, user.ID, now.UnixMilli(), expires.UnixMilli(), method, user.ID, collectionID, verifiedPHC, verifiedPHC}, ExpectedRowsAffected: &one},
+				AND (?='' OR (u.api_key_digest=? AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='api_key')))
+			)`, Args: []any{digest, collectionID, user.ID, now.UnixMilli(), expires.UnixMilli(), method, user.ID, collectionID, verifiedPHC, verifiedPHC, verifiedAPIKeyDigest, verifiedAPIKeyDigest}, ExpectedRowsAffected: &one},
 	}})
 	if result.ErrorCode == rhiza.MutationErrorCodePreconditionFailed {
 		return LoginSession{}, ErrUnauthorized
@@ -790,7 +803,7 @@ func (s *Store) RevokeToken(ctx context.Context, collectionID, token string) err
 	if err != nil {
 		return err
 	}
-	if err := s.RevokeUserSession(ctx, collectionID, user.ID, digest, nil); err != nil {
+	if err := s.RevokeUserSession(ctx, collectionID, user.ID, digest, selfSessionGuard(collectionID, user.ID, digest, s.now)); err != nil {
 		if err != ErrNotFound {
 			return err
 		}

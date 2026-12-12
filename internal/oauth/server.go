@@ -1427,6 +1427,14 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
 		return
 	}
+	if tableAuth != nil && clientUserTable(authorizeRequest.GetClient()) != tableAuth.tableID {
+		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
+		return
+	}
+	if tableAuth == nil && !isUserTableSubject(subject) && clientUserTable(authorizeRequest.GetClient()) != AdminUserTableID {
+		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
+		return
+	}
 	approved := make(map[string]bool, len(approvedScopes))
 	for _, scope := range approvedScopes {
 		approved[scope] = true

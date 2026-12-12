@@ -45,14 +45,16 @@ type OIDCAuthorizationStore interface {
 	CreateOIDCAuthorization(ctx context.Context, authorization OIDCAuthorization) (string, error)
 	LoadOIDCAuthorization(ctx context.Context, token, tableID, binding string) (OIDCAuthorization, error)
 	ConsumeOIDCAuthorization(ctx context.Context, token, tableID, binding string) (OIDCAuthorization, error)
+	MarkOIDCAuthorizationAuthenticated(ctx context.Context, token, tableID, browserBinding, sessionToken string) error
 	OIDCTableSession(ctx context.Context, tableID, token string) (OIDCTableSession, error)
 }
 
 type OIDCAuthorization struct {
-	TableID        string
-	OriginalURL    string
-	BrowserBinding string
-	ExpiresAt      time.Time
+	TableID                    string
+	OriginalURL                string
+	BrowserBinding             string
+	ExpiresAt                  time.Time
+	AuthenticatedSessionDigest string
 }
 
 type OIDCTableSession struct {
@@ -65,8 +67,8 @@ type OIDCTableSession struct {
 const oidcAuthorizationLifetime = 10 * time.Minute
 
 // StartOIDCAuthorization persists a validated authorize URL and redirects to
-// the selected table. The binding cookie is local to that table authorization
-// path. It is not a global browser session.
+// the selected table. The binding cookie is namespaced by table and also
+// reaches the upstream provider callback.
 func (h *Handler) StartOIDCAuthorization(w http.ResponseWriter, r *http.Request, request oauth.AuthorizationRequest) {
 	if r.Method != http.MethodGet || h.oidcAuthorization == nil || h.oidcRequests == nil {
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
@@ -135,7 +137,7 @@ func (h *Handler) authorizeOIDCGet(w http.ResponseWriter, r *http.Request, d Def
 		h.renderError(w, r, http.StatusBadRequest, "Invalid authorization request", &d)
 		return
 	}
-	if session, ok := h.oidcTableSession(r, d.ID); ok && !oidcReauthenticate(request, session, time.Now()) {
+	if session, ok := h.oidcTableSession(r, d.ID); ok && !oidcReauthenticate(request, auth, session, time.Now()) {
 		needsConsent, err := h.oidcConsentNeeded(r.Context(), request, d.ID, session.UserID)
 		if err != nil {
 			h.renderError(w, r, http.StatusServiceUnavailable, "Unable to complete authorization", &d)
@@ -158,7 +160,7 @@ func (h *Handler) authorizeOIDCGet(w http.ResponseWriter, r *http.Request, d Def
 		h.oidcAuthorization.WriteLoginRequired(w, original)
 		return
 	}
-	h.renderOIDCLogin(w, r, d, token)
+	h.renderOIDCLogin(w, r, d, token, "")
 }
 
 func (h *Handler) authorizeOIDCPost(w http.ResponseWriter, r *http.Request, d Definition, token, binding string) {
@@ -187,7 +189,7 @@ func (h *Handler) authorizeOIDCPost(w http.ResponseWriter, r *http.Request, d De
 			h.renderError(w, r, http.StatusForbidden, "Invalid authorization request", &d)
 			return
 		}
-		if session, ok := h.oidcTableSession(r, d.ID); ok {
+		if session, ok := h.oidcTableSession(r, d.ID); ok && !oidcReauthenticate(request, auth, session, time.Now()) {
 			if err := h.oidcAuthorization.GrantConsent(r.Context(), oauth.UserTableSubject(d.ID, session.UserID), request.ClientID, request.RequestedScopes); err != nil {
 				h.renderError(w, r, http.StatusServiceUnavailable, "Unable to complete authorization", &d)
 				return
@@ -197,7 +199,7 @@ func (h *Handler) authorizeOIDCPost(w http.ResponseWriter, r *http.Request, d De
 			}
 			return
 		}
-		h.renderOIDCLogin(w, r, d, token)
+		h.renderOIDCLogin(w, r, d, token, r.FormValue("identifier"))
 		return
 	}
 	if promptedOIDC(request.Prompt, "none") {
@@ -217,7 +219,7 @@ func (h *Handler) authorizeOIDCPost(w http.ResponseWriter, r *http.Request, d De
 		identifier := r.FormValue("identifier")
 		if r.FormValue("send_code") == "1" {
 			_ = h.store.RequestEmailOTP(r.Context(), d.ID, identifier, preferredLanguage(r))
-			h.renderOIDCLogin(w, r, d, token)
+			h.renderOIDCLogin(w, r, d, token, identifier)
 			return
 		}
 		session, err = h.store.AuthenticateEmailOTP(r.Context(), d.ID, identifier, r.FormValue("code"))
@@ -225,7 +227,7 @@ func (h *Handler) authorizeOIDCPost(w http.ResponseWriter, r *http.Request, d De
 		err = ErrUnauthorized
 	}
 	if err != nil {
-		h.renderOIDCLogin(w, r, d, token)
+		h.renderOIDCLogin(w, r, d, token, r.FormValue("identifier"))
 		return
 	}
 	h.setSessionCookie(w, d.ID, session.Token, session.ExpiresAt)
@@ -234,6 +236,10 @@ func (h *Handler) authorizeOIDCPost(w http.ResponseWriter, r *http.Request, d De
 	current, err := h.oidcRequests.OIDCTableSession(r.Context(), d.ID, session.Token)
 	if err != nil {
 		h.renderError(w, r, http.StatusServiceUnavailable, "Unable to complete authorization", &d)
+		return
+	}
+	if err := h.oidcRequests.MarkOIDCAuthorizationAuthenticated(r.Context(), token, d.ID, binding, session.Token); err != nil {
+		h.renderError(w, r, http.StatusForbidden, "Invalid authorization request", &d)
 		return
 	}
 	needsConsent, err := h.oidcConsentNeeded(r.Context(), request, d.ID, current.UserID)
@@ -302,7 +308,7 @@ func (h *Handler) completeOIDCAuthorization(w http.ResponseWriter, original *htt
 	return true
 }
 
-func (h *Handler) renderOIDCLogin(w http.ResponseWriter, r *http.Request, d Definition, token string) {
+func (h *Handler) renderOIDCLogin(w http.ResponseWriter, r *http.Request, d Definition, token, identifier string) {
 	label := "Email"
 	if d.Identifier == "username" {
 		label = "Username"
@@ -312,11 +318,15 @@ func (h *Handler) renderOIDCLogin(w http.ResponseWriter, r *http.Request, d Defi
 	if passkeys {
 		nonce = newNonce()
 	}
-	h.renderPage(w, http.StatusOK, pageData{Brand: h.resolveBrand(r), Collection: d, Mode: "login", Action: h.basePath(d.ID) + "/authorize", CSRF: h.issueCSRF(w, d.ID), IdentifierLabel: label, IssuerPath: h.issuerPath, HomeURL: h.issuerPath + "/", Methods: d.AuthMethods, OIDCRequest: token, EmailOTP: slices.Contains(d.AuthMethods, "email_otp") && h.store.EmailOTPEnabled(), Nonce: nonce, Providers: h.providerLinks(r.Context(), d, nil, "", token)})
+	h.renderPage(w, http.StatusOK, pageData{Brand: h.resolveBrand(r), Collection: d, Mode: "login", Action: h.oidcAuthorizationAction(d.ID, token), CSRF: h.issueCSRF(w, d.ID), IdentifierLabel: label, IssuerPath: h.issuerPath, HomeURL: h.issuerPath + "/", Methods: d.AuthMethods, Values: map[string]string{"identifier": identifier}, OIDCRequest: token, EmailOTP: slices.Contains(d.AuthMethods, "email_otp") && h.store.EmailOTPEnabled(), Nonce: nonce, Providers: h.providerLinks(r.Context(), d, nil, "", token)})
 }
 
 func (h *Handler) renderOIDCConsent(w http.ResponseWriter, r *http.Request, d Definition, token string, request oauth.AuthorizationRequest) {
-	h.renderPage(w, http.StatusOK, pageData{Brand: h.resolveBrand(r), Collection: d, Mode: "login", Action: h.basePath(d.ID) + "/authorize", CSRF: h.issueCSRF(w, d.ID), IssuerPath: h.issuerPath, HomeURL: h.issuerPath + "/", OIDCRequest: token, OIDCConsent: true, OIDCScopes: request.RequestedScopes})
+	h.renderPage(w, http.StatusOK, pageData{Brand: h.resolveBrand(r), Collection: d, Mode: "login", Action: h.oidcAuthorizationAction(d.ID, token), CSRF: h.issueCSRF(w, d.ID), IssuerPath: h.issuerPath, HomeURL: h.issuerPath + "/", OIDCRequest: token, OIDCConsent: true, OIDCScopes: request.RequestedScopes})
+}
+
+func (h *Handler) oidcAuthorizationAction(tableID, token string) string {
+	return h.basePath(tableID) + "/authorize?request=" + url.QueryEscape(token)
 }
 
 func (h *Handler) oidcAuthorizationToken(r *http.Request, tableID string) (string, string, bool) {
@@ -324,15 +334,20 @@ func (h *Handler) oidcAuthorizationToken(r *http.Request, tableID string) (strin
 	if len(values) != 1 || values[0] == "" {
 		return "", "", false
 	}
-	cookie, err := r.Cookie(h.oidcAuthorizationCookieName(tableID))
-	if err != nil || cookie.Value == "" {
-		return "", "", false
-	}
-	digest, err := tokenDigest(cookie.Value)
-	if err != nil {
+	digest, ok := h.oidcAuthorizationBinding(r, tableID)
+	if !ok {
 		return "", "", false
 	}
 	return values[0], digest, true
+}
+
+func (h *Handler) oidcAuthorizationBinding(r *http.Request, tableID string) (string, bool) {
+	cookie, err := r.Cookie(h.oidcAuthorizationCookieName(tableID))
+	if err != nil || cookie.Value == "" {
+		return "", false
+	}
+	digest, err := tokenDigest(cookie.Value)
+	return digest, err == nil
 }
 
 func (h *Handler) oidcAuthorizationCookieName(tableID string) string {
@@ -340,20 +355,29 @@ func (h *Handler) oidcAuthorizationCookieName(tableID string) string {
 }
 
 func (h *Handler) setOIDCAuthorizationCookie(w http.ResponseWriter, tableID, binding string) {
-	http.SetCookie(w, &http.Cookie{Name: h.oidcAuthorizationCookieName(tableID), Value: binding, Path: h.basePath(tableID), MaxAge: int(oidcAuthorizationLifetime.Seconds()), Secure: h.secureCookies, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: h.oidcAuthorizationCookieName(tableID), Value: binding, Path: h.issuerPath + "/", MaxAge: int(oidcAuthorizationLifetime.Seconds()), Secure: h.secureCookies, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 
 func (h *Handler) clearOIDCAuthorizationCookie(w http.ResponseWriter, tableID string) {
-	http.SetCookie(w, &http.Cookie{Name: h.oidcAuthorizationCookieName(tableID), Value: "", Path: h.basePath(tableID), MaxAge: -1, Secure: h.secureCookies, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: h.oidcAuthorizationCookieName(tableID), Value: "", Path: h.issuerPath + "/", MaxAge: -1, Secure: h.secureCookies, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 }
 
 func promptedOIDC(prompt []string, value string) bool { return slices.Contains(prompt, value) }
 
-func oidcReauthenticate(request oauth.AuthorizationRequest, session OIDCTableSession, now time.Time) bool {
-	if promptedOIDC(request.Prompt, "login") {
-		return true
+func oidcReauthenticate(request oauth.AuthorizationRequest, authorization OIDCAuthorization, session OIDCTableSession, now time.Time) bool {
+	forced := oidcForceReauthentication(request)
+	if forced {
+		return authorization.AuthenticatedSessionDigest == "" || authorization.AuthenticatedSessionDigest != session.ID
 	}
 	return request.MaxAgeSeconds != nil && !session.CreatedAt.Add(time.Duration(*request.MaxAgeSeconds)*time.Second).After(now)
+}
+
+func oidcForceReauthentication(request oauth.AuthorizationRequest) bool {
+	return promptedOIDC(request.Prompt, "login") || request.MaxAgeSeconds != nil && *request.MaxAgeSeconds == 0
+}
+
+func oidcProviderFreshnessRequired(request oauth.AuthorizationRequest) bool {
+	return promptedOIDC(request.Prompt, "login") || request.MaxAgeSeconds != nil
 }
 
 type ProviderInfo struct {
@@ -519,6 +543,7 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	oidcRequest := r.URL.Query().Get("request")
+	forceProviderAuthentication := false
 	if oidcRequest != "" {
 		if mode != "" {
 			s.fail(w, r, http.StatusBadRequest, "Invalid provider sign-in request", &d)
@@ -529,8 +554,19 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, http.StatusBadRequest, "Invalid provider sign-in request", &d)
 			return
 		}
-		if _, err := s.store.LoadOIDCAuthorization(r.Context(), token, collectionID, binding); err != nil {
+		auth, err := s.store.LoadOIDCAuthorization(r.Context(), token, collectionID, binding)
+		if err != nil {
 			s.fail(w, r, http.StatusBadRequest, "Invalid provider sign-in request", &d)
+			return
+		}
+		_, request, err := s.handler.oidcOriginalRequest(r, auth)
+		if err != nil {
+			s.fail(w, r, http.StatusBadRequest, "Invalid provider sign-in request", &d)
+			return
+		}
+		forceProviderAuthentication = oidcProviderFreshnessRequired(request)
+		if forceProviderAuthentication && provider.Config.NormalizedKind() != upstreamprovider.ProviderKindOIDC {
+			s.fail(w, r, http.StatusBadRequest, "Provider cannot prove fresh authentication", &d)
 			return
 		}
 	}
@@ -553,6 +589,13 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, r, http.StatusServiceUnavailable, "Provider sign-in is unavailable", &d)
 		return
+	}
+	if forceProviderAuthentication {
+		query := authURL.Query()
+		query.Set("prompt", "login")
+		query.Set("max_age", "0")
+		authURL.RawQuery = query.Encode()
+		result.URL = authURL.String()
 	}
 	state := authURL.Query().Get("state")
 	if state == "" {
@@ -699,6 +742,30 @@ func (s *OIDCService) Callback(w http.ResponseWriter, r *http.Request) {
 		s.completeLink(w, r, d, tx, providerID, externalKey)
 		return
 	}
+	var authorization OIDCAuthorization
+	var forcedProviderAuthentication bool
+	if tx.UserTableOIDCRequest != "" {
+		binding, ok := s.handler.oidcAuthorizationBinding(r, d.ID)
+		if !ok {
+			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+			return
+		}
+		authorization, err = s.store.LoadOIDCAuthorization(r.Context(), tx.UserTableOIDCRequest, d.ID, binding)
+		if err != nil {
+			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+			return
+		}
+		_, request, err := s.handler.oidcOriginalRequest(r, authorization)
+		if err != nil {
+			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+			return
+		}
+		forcedProviderAuthentication = oidcProviderFreshnessRequired(request)
+		if forcedProviderAuthentication && (provider.Config.NormalizedKind() != upstreamprovider.ProviderKindOIDC || claims == nil || claims.AuthenticationTime == 0 || time.Unix(claims.AuthenticationTime, 0).Before(tx.CreatedAt.Truncate(time.Second))) {
+			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+			return
+		}
+	}
 	user, found, err := s.store.FindExternalUser(r.Context(), d.ID, providerID, externalKey)
 	if err != nil {
 		s.fail(w, r, http.StatusUnauthorized, "Linked account is unavailable", &d)
@@ -727,6 +794,10 @@ func (s *OIDCService) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	s.handler.setSessionCookie(w, d.ID, session.Token, session.ExpiresAt)
 	if tx.UserTableOIDCRequest != "" {
+		if err := s.store.MarkOIDCAuthorizationAuthenticated(r.Context(), tx.UserTableOIDCRequest, d.ID, authorization.BrowserBinding, session.Token); err != nil {
+			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+			return
+		}
 		s.handler.redirect(w, r, s.handler.basePath(d.ID)+"/authorize?request="+url.QueryEscape(tx.UserTableOIDCRequest))
 		return
 	}

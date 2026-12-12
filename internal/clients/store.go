@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/mrchypark/goauthy/internal/storage"
@@ -253,7 +254,8 @@ func (s *Store) updateWithGuard(ctx context.Context, id string, rev int64, in Up
 	}
 	c.Revision = rev + 1
 	c.Generation = old.Generation
-	if !slices.Equal(c.Audiences, old.Audiences) || !slices.Equal(c.DefaultAudiences, old.DefaultAudiences) || old.Confidential != in.Confidential || old.Enabled && !in.Enabled {
+	bindingChanged := c.UserTableID != old.UserTableID
+	if bindingChanged || !slices.Equal(c.Audiences, old.Audiences) || !slices.Equal(c.DefaultAudiences, old.DefaultAudiences) || old.Confidential != in.Confidential || old.Enabled && !in.Enabled {
 		c.Generation = randomGeneration()
 	}
 	if forceRotate {
@@ -283,6 +285,20 @@ func (s *Store) updateWithGuard(ctx context.Context, id string, rev int64, in Up
 	q := append([]any{c.Generation, c.Revision, boolInt(c.Enabled), string(meta), c.SecretHash, c.secretEnvelope, boolInt(c.ForceMFA), id, rev, c.UserTableID, c.UserTableID}, args...)
 	one := int64(1)
 	statements := []rhiza.SQLStatement{{SQL: "UPDATE managed_oauth_clients SET generation=?,revision=?,enabled=?,metadata_json=?,secret_hash=?,secret_envelope=?,force_mfa=? WHERE id=? AND revision=? AND deleted=0 AND (?='' OR EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=? AND enabled=1 AND oidc_enabled=1)) AND (" + guard + ") RETURNING id", Args: q, WantRows: true, ExpectedReturnedRows: &one}}
+	if bindingChanged {
+		now := time.Now().UTC().UnixMilli()
+		statements = append(statements,
+			rhiza.SQLStatement{SQL: `INSERT OR IGNORE INTO oidc_backchannel_deliveries
+				(event_id,client_id,sid,logout_uri,allow_private,allow_http,attempts,next_attempt_at_unix_ms,created_at_unix_ms)
+				SELECT 'client-rebind:' || sc.sid, sc.client_id, sc.sid, sc.logout_uri, sc.allow_private, sc.allow_http, 0, ?, ?
+				FROM oidc_session_clients sc
+				WHERE sc.client_id=? AND sc.logout_uri<>'' AND (
+					EXISTS (SELECT 1 FROM user_table_oidc_sessions os WHERE os.sid=sc.sid AND os.client_id=sc.client_id AND os.revoked_at_unix_ms IS NULL)
+					OR EXISTS (SELECT 1 FROM browser_sessions bs WHERE bs.token_digest=sc.sid AND bs.revoked_at_unix_ms IS NULL)
+				)`, Args: []any{now, now, id}},
+			rhiza.SQLStatement{SQL: "UPDATE user_table_oidc_sessions SET revoked_at_unix_ms=? WHERE client_id=? AND revoked_at_unix_ms IS NULL", Args: []any{now, id}},
+		)
+	}
 	for _, table := range []string{"oidc_user_clients", "oidc_session_clients"} {
 		statements = append(statements, rhiza.SQLStatement{SQL: "UPDATE " + table + " SET logout_uri=? WHERE client_id=?", Args: []any{c.GetBackchannelLogoutURI(), id}})
 	}

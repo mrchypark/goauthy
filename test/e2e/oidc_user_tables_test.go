@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"os"
@@ -118,15 +119,6 @@ func TestOIDCUserTableBinding(t *testing.T) {
 	}
 
 	pending := follow(start("consent", "state-first-flow"), first, "/authorize")
-	// A request started before this change must keep its original source.
-	updateHeaders := cloneHeaders(adminHeaders)
-	updateHeaders["If-Match"] = created.Header.Get("ETag")
-	request("PUT", clientsURL+"/"+clientID, `{"enabled":true,`+clientConfiguration(second)+"}", updateHeaders, http.StatusOK)
-	silent = follow(start("none", "state-silent-two"), second, "/authorize")
-	r, _ = request("GET", silent.String(), "", nil, http.StatusSeeOther)
-	if checkCallback(r, "state-silent-two").Get("error") != "login_required" {
-		t.Fatal("another user source satisfied the second table's login")
-	}
 
 	hiddenValue := func(raw []byte, name string) string {
 		t.Helper()
@@ -136,6 +128,14 @@ func TestOIDCUserTableBinding(t *testing.T) {
 		}
 		return string(match[1])
 	}
+	formAction := func(raw []byte) string {
+		t.Helper()
+		match := regexp.MustCompile(`<form method="post" action="([^"]+)"`).FindSubmatch(raw)
+		if len(match) != 2 {
+			t.Fatal("authorization form action is missing")
+		}
+		return html.UnescapeString(string(match[1]))
+	}
 	finish := func(pending *url.URL, pass, state, wrongPass string) string {
 		t.Helper()
 		_, page := request("GET", pending.String(), "", nil, http.StatusOK)
@@ -143,13 +143,13 @@ func TestOIDCUserTableBinding(t *testing.T) {
 			"password": {pass}, "csrf_token": {hiddenValue(page, "csrf_token")}}
 		if wrongPass != "" {
 			form.Set("password", wrongPass)
-			_, page := request("POST", pending.String(), form.Encode(), formHeaders, http.StatusOK)
+			_, page := request("POST", formAction(page), form.Encode(), formHeaders, http.StatusOK)
 			form.Set("csrf_token", hiddenValue(page, "csrf_token"))
 			form.Set("password", pass)
 		}
-		_, consent := request("POST", pending.String(), form.Encode(), formHeaders, http.StatusOK)
+		_, consent := request("POST", formAction(page), form.Encode(), formHeaders, http.StatusOK)
 		approval := url.Values{"request": {pending.Query().Get("request")}, "decision": {"allow"}, "csrf_token": {hiddenValue(consent, "csrf_token")}}
-		r, _ := request("POST", pending.String(), approval.Encode(), formHeaders, http.StatusSeeOther)
+		r, _ := request("POST", formAction(consent), approval.Encode(), formHeaders, http.StatusSeeOther)
 		query := checkCallback(r, state)
 		if query.Get("code") == "" {
 			t.Fatalf("authorization failed: %s", query.Get("error"))
@@ -186,11 +186,24 @@ func TestOIDCUserTableBinding(t *testing.T) {
 	}
 
 	firstTokens := redeem(finish(pending, firstPassword, "state-first-flow", secondPassword))
-	secondTokens := redeem(finish(follow(start("consent", "state-second-flow"), second, "/authorize"), secondPassword, "state-second-flow", firstPassword))
 	checkUserInfo(firstTokens.Access, firstSubject, http.StatusOK)
-	checkUserInfo(secondTokens.Access, secondSubject, http.StatusOK)
 	firstRefreshed := exchange(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {firstTokens.Refresh}})
 	checkUserInfo(firstRefreshed.Access, firstSubject, http.StatusOK)
+
+	// Rebinding changes the authentication source and invalidates prior grants.
+	updateHeaders := cloneHeaders(adminHeaders)
+	updateHeaders["If-Match"] = created.Header.Get("ETag")
+	request("PUT", clientsURL+"/"+clientID, `{"enabled":true,`+clientConfiguration(second)+"}", updateHeaders, http.StatusOK)
+	checkUserInfo(firstRefreshed.Access, firstSubject, http.StatusUnauthorized)
+	oldRefresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {firstRefreshed.Refresh}, "client_id": {clientID}}
+	request("POST", "/oidc/token", oldRefresh.Encode(), formHeaders, http.StatusBadRequest)
+	silent = follow(start("none", "state-silent-two"), second, "/authorize")
+	r, _ = request("GET", silent.String(), "", nil, http.StatusSeeOther)
+	if checkCallback(r, "state-silent-two").Get("error") != "login_required" {
+		t.Fatal("another user source satisfied the second table's login")
+	}
+	secondTokens := redeem(finish(follow(start("consent", "state-second-flow"), second, "/authorize"), secondPassword, "state-second-flow", firstPassword))
+	checkUserInfo(secondTokens.Access, secondSubject, http.StatusOK)
 
 	logout := url.Values{"id_token_hint": {firstRefreshed.ID}, "client_id": {clientID}}
 	request("GET", "/oidc/logout?"+logout.Encode(), "", nil, http.StatusSeeOther)

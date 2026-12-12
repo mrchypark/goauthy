@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/mrchypark/goauthy/internal/identity"
 	"github.com/mrchypark/goauthy/internal/storage"
@@ -41,6 +42,45 @@ func TestForwardAuthEmitsCurrentIdentityOnlyWhenEnabled(t *testing.T) {
 	response := forwardAuthResponse(server, request)
 	if response.Code != http.StatusOK || request.Header.Get(ForwardAuthUserHeader) != "" || response.Header().Get(ForwardAuthUserHeader) != "user-1" || response.Header().Get(ForwardAuthRolesHeader) != "admin,writer" || response.Header().Get(ForwardAuthGroupsHeader) != "team-a" || response.Header().Get(ForwardAuthEmailHeader) != "alice@example.test" || response.Header().Get(ForwardAuthEmailVerifiedHeader) != "true" || response.Header().Get(ForwardAuthMFAHeader) != "true" {
 		t.Fatalf("status=%d headers=%v", response.Code, response.Header())
+	}
+}
+
+func TestForwardAuthUsesTableLocalProfileAndPasskeyEnrollment(t *testing.T) {
+	ctx := context.Background()
+	db := oauthTestDB(t)
+	server := userInfoTestServer(t, db, nil)
+	source := oidcTestSessionID(29)
+	now := time.Now().UTC()
+	if _, err := storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "forward-auth-table-user", Statements: []rhiza.SQLStatement{
+		{SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision,enabled,created_at_unix_ms,updated_at_unix_ms,oidc_enabled) VALUES('members','Members','email',0,'["passkey"]','[]','[]',1,1,0,0,1)`},
+		{SQL: `INSERT INTO login_collection_users(collection_id,id,identifier,password_phc,fields_json,email_verified,created_at_unix_ms,updated_at_unix_ms) VALUES('members','member-1','member@example.test','phc', '{}',1,0,0)`},
+		{SQL: `INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method) VALUES(?,'members','member-1',?,?, 'webauthn')`, Args: []any{source, now.UnixMilli(), now.Add(time.Hour).UnixMilli()}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	server.oidc.ResolveForwardAuthProfile = func(context.Context, string) (ForwardAuthProfile, error) {
+		t.Fatal("global profile resolver called for table user")
+		return ForwardAuthProfile{}, nil
+	}
+	server.oidc.ResolveForwardAuthPasskeyEnrollment = func(context.Context, string) (bool, error) {
+		t.Fatal("global passkey resolver called for table user")
+		return false, nil
+	}
+	subject := UserTableSubject("members", "member-1")
+	profile, err := server.resolveForwardAuthProfile(ctx, subject)
+	if err != nil || profile != (ForwardAuthProfile{Email: "member@example.test", EmailVerified: true}) {
+		t.Fatalf("profile=%+v err=%v", profile, err)
+	}
+	enrolled, err := server.resolveForwardAuthPasskeyEnrollment(ctx, subject)
+	if err != nil || enrolled {
+		t.Fatalf("empty table enrollment=%t err=%v", enrolled, err)
+	}
+	if _, err := storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "forward-auth-table-passkey", SQL: `INSERT INTO login_collection_webauthn_credentials(collection_id,user_id,credential_id,name,credential_json,registered_at_unix_ms,last_used_at_unix_ms) VALUES('members','member-1','credential-1','primary','{}',0,0)`}); err != nil {
+		t.Fatal(err)
+	}
+	enrolled, err = server.resolveForwardAuthPasskeyEnrollment(ctx, subject)
+	if err != nil || !enrolled {
+		t.Fatalf("table enrollment=%t err=%v", enrolled, err)
 	}
 }
 

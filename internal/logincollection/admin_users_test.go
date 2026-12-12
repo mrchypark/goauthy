@@ -158,6 +158,9 @@ func TestDisableRevokesSessionCreatedAfterConcurrentEnable(t *testing.T) {
 		return err
 	}}
 	disabled := true
+	if _, err := s.UpdateUser(ctx, "members", user.ID, AdminUserUpdate{Disabled: &disabled}, allowAll()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale disable must conflict: %v", err)
+	}
 	if _, err := s.UpdateUser(ctx, "members", user.ID, AdminUserUpdate{Disabled: &disabled}, allowAll()); err != nil {
 		t.Fatal(err)
 	}

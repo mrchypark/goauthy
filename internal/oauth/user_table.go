@@ -210,6 +210,56 @@ func (s *Server) userTableProfile(ctx context.Context, subject string) (oidc.Pro
 	}
 }
 
+// resolveForwardAuthProfile projects table-local identifiers without routing a
+// table subject through the global identity store.
+func (s *Server) resolveForwardAuthProfile(ctx context.Context, subject string) (ForwardAuthProfile, error) {
+	if isUserTableSubject(subject) {
+		profile, err := s.userTableProfile(ctx, subject)
+		if err != nil {
+			return ForwardAuthProfile{}, err
+		}
+		result := ForwardAuthProfile{EmailVerified: profile.EmailVerified != nil && *profile.EmailVerified}
+		if profile.Email != nil {
+			result.Email = *profile.Email
+		}
+		if profile.PreferredUsername != nil {
+			result.PreferredUsername = *profile.PreferredUsername
+		}
+		return result, nil
+	}
+	if s.oidc == nil || s.oidc.ResolveForwardAuthProfile == nil {
+		return ForwardAuthProfile{}, identity.ErrInactiveSubject
+	}
+	return s.oidc.ResolveForwardAuthProfile(ctx, subject)
+}
+
+// resolveForwardAuthPasskeyEnrollment reports only credentials owned by the
+// table-local account. Global passkeys cannot enroll a table subject.
+func (s *Server) resolveForwardAuthPasskeyEnrollment(ctx context.Context, subject string) (bool, error) {
+	tableID, userID, ok := parseUserTableSubject(subject)
+	if !ok {
+		if s.oidc == nil || s.oidc.ResolveForwardAuthPasskeyEnrollment == nil {
+			return false, identity.ErrInactiveSubject
+		}
+		return s.oidc.ResolveForwardAuthPasskeyEnrollment(ctx, subject)
+	}
+	result, err := s.store.db.Query(ctx, rhiza.QueryRequest{
+		SQL:  `SELECT EXISTS(SELECT 1 FROM login_collection_webauthn_credentials WHERE collection_id=? AND user_id=?)`,
+		Args: []any{tableID, userID}, Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return false, err
+	}
+	if len(result.Rows) != 1 || len(result.Rows[0]) != 1 {
+		return false, identity.ErrInactiveSubject
+	}
+	enrolled, ok := result.Rows[0][0].(int64)
+	if !ok || (enrolled != 0 && enrolled != 1) {
+		return false, identity.ErrInactiveSubject
+	}
+	return enrolled == 1, nil
+}
+
 type userTableAuthorization struct {
 	tableID, userID, loginSID string
 }
@@ -225,6 +275,10 @@ func (s *Server) CompleteUserTableAuthorization(w http.ResponseWriter, r *http.R
 }
 
 func (s *Server) createUserTableOIDCSession(ctx context.Context, request fosite.AuthorizeRequester, subject string, auth *userTableAuthorization) (string, error) {
+	managed, ok := request.GetClient().(*clients.Client)
+	if !ok || managed.ID == "" || managed.Generation == "" || managed.Revision < 1 || managed.UserTableID != auth.tableID {
+		return "", fosite.ErrInvalidGrant
+	}
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
@@ -242,8 +296,10 @@ func (s *Server) createUserTableOIDCSession(ctx context.Context, request fosite.
 				JOIN login_collection_definitions d ON d.id=u.collection_id
 				WHERE ls.token_digest=? AND ls.collection_id=? AND ls.user_id=? AND ls.revoked_at_unix_ms IS NULL
 				AND ls.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1
-				AND NOT EXISTS(SELECT 1 FROM identity_users WHERE subject=?)`,
-				Args: []any{sid, request.GetClient().GetID(), auth.loginSID, auth.tableID, auth.userID, now, subject}, ExpectedRowsAffected: &one},
+				AND NOT EXISTS(SELECT 1 FROM identity_users WHERE subject=?)
+				AND EXISTS (SELECT 1 FROM managed_oauth_clients WHERE id=? AND generation=? AND revision=? AND enabled=1 AND deleted=0
+					AND json_extract(metadata_json,'$.user_table_id')=?)`,
+				Args: []any{sid, managed.ID, auth.loginSID, auth.tableID, auth.userID, now, subject, managed.ID, managed.Generation, managed.Revision, auth.tableID}, ExpectedRowsAffected: &one},
 		},
 	})
 	return sid, err

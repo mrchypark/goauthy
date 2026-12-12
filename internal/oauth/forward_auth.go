@@ -99,8 +99,9 @@ func (s *Server) ForwardAuthHandler() http.Handler {
 			}
 			return
 		}
+		subject := request.GetSession().GetSubject()
 		var principal PrincipalClaims
-		if policySet || s.oidc.ForwardAuthEnabled {
+		if (policySet || s.oidc.ForwardAuthEnabled) && !isUserTableSubject(subject) {
 			principal, err = s.currentPrincipal(r.Context(), request.GetSession().GetSubject())
 			if err != nil {
 				if oauthBackendUnavailable(err) {
@@ -125,15 +126,15 @@ func (s *Server) ForwardAuthHandler() http.Handler {
 			return
 		}
 		if s.oidc.ForwardAuthEnabled {
-			if s.oidc.ResolvePrincipal == nil || s.oidc.ResolveForwardAuthProfile == nil || s.oidc.ResolveForwardAuthPasskeyEnrollment == nil {
+			if !isUserTableSubject(subject) && (s.oidc.ResolvePrincipal == nil || s.oidc.ResolveForwardAuthProfile == nil || s.oidc.ResolveForwardAuthPasskeyEnrollment == nil) {
 				writeForwardAuthUnauthorized(w)
 				if s.metrics != nil {
 					s.metrics.TokenReject()
 				}
 				return
 			}
-			profile, profileErr := s.oidc.ResolveForwardAuthProfile(r.Context(), request.GetSession().GetSubject())
-			passkey, passkeyErr := s.oidc.ResolveForwardAuthPasskeyEnrollment(r.Context(), request.GetSession().GetSubject())
+			profile, profileErr := s.resolveForwardAuthProfile(r.Context(), subject)
+			passkey, passkeyErr := s.resolveForwardAuthPasskeyEnrollment(r.Context(), subject)
 			if profileErr != nil || passkeyErr != nil {
 				if oauthBackendUnavailable(profileErr) || oauthBackendUnavailable(passkeyErr) {
 					writeOAuthServiceUnavailable(w)
@@ -149,7 +150,7 @@ func (s *Server) ForwardAuthHandler() http.Handler {
 				return
 			}
 			identity := ForwardAuthIdentity{
-				Subject: request.GetSession().GetSubject(), Roles: principal.Roles, Groups: principal.Groups,
+				Subject: subject, Roles: principal.Roles, Groups: principal.Groups,
 				Email: profile.Email, EmailVerified: profile.EmailVerified, FamilyName: profile.FamilyName,
 				GivenName: profile.GivenName, PreferredUsername: profile.PreferredUsername, MFAEnabled: passkey,
 			}

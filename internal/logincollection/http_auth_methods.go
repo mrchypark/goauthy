@@ -162,6 +162,17 @@ func (h *Handler) WebAuthnLoginFinish(w http.ResponseWriter, r *http.Request) {
 		h.writeStoreError(w, err)
 		return
 	}
+	if token := r.URL.Query().Get("request"); token != "" {
+		_, binding, ok := h.oidcAuthorizationToken(r, collectionID)
+		if !ok || h.oidcRequests == nil {
+			h.writeStoreError(w, ErrUnauthorized)
+			return
+		}
+		if _, err := h.oidcRequests.LoadOIDCAuthorization(r.Context(), token, collectionID, binding); err != nil || h.oidcRequests.MarkOIDCAuthorizationAuthenticated(r.Context(), token, collectionID, binding, session.Token) != nil {
+			h.writeStoreError(w, ErrUnauthorized)
+			return
+		}
+	}
 	h.setSessionCookie(w, collectionID, session.Token, session.ExpiresAt)
 	h.writeJSON(w, http.StatusOK, session)
 }

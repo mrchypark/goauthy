@@ -132,6 +132,64 @@ func TestAuthenticateRejectsSessionAfterAccountOrTableStateChanges(t *testing.T)
 	}
 }
 
+func TestAuthenticateAPIKeyRejectsSessionAfterAPIKeyPolicyChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mutate func(context.Context, database, User) error
+	}{
+		{
+			name: "key digest replaced",
+			mutate: func(ctx context.Context, db database, user User) error {
+				_, digest, err := newToken()
+				if err != nil {
+					return err
+				}
+				_, err = storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "test-api-key-digest-change", SQL: `UPDATE login_collection_users SET api_key_digest=? WHERE id=? AND collection_id=?`, Args: []any{digest, user.ID, "members"}})
+				return err
+			},
+		},
+		{
+			name: "method removed",
+			mutate: func(ctx context.Context, db database, _ User) error {
+				_, err := storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "test-api-key-method-remove", SQL: `UPDATE login_collection_definitions SET auth_methods_json='["password"]' WHERE id=?`, Args: []any{"members"}})
+				return err
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, ctx := testStore(t)
+			definition := emailCollection()
+			definition.AuthMethods = []string{"password", "api_key"}
+			if _, err := s.CreateDefinition(ctx, definition, allowAll()); err != nil {
+				t.Fatal(err)
+			}
+			user, err := s.Register(ctx, "members", RegistrationInput{Identifier: "member@example.test", Password: "X7!cobalt-river", PasswordConfirmation: "X7!cobalt-river", Fields: map[string]any{"display_name": "Member"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := s.db
+			interposed := false
+			s.db = &loginRaceDB{database: base, hook: func(ctx context.Context, request rhiza.ExecuteRequest) error {
+				if !strings.HasPrefix(request.RequestID, "login-collection-session-create-") {
+					return nil
+				}
+				interposed = true
+				return tc.mutate(ctx, base, user)
+			}}
+
+			if _, err := s.AuthenticateAPIKey(ctx, "members", user.Identifier, user.APIKey); !errors.Is(err, ErrUnauthorized) {
+				t.Fatalf("authenticate error=%v", err)
+			}
+			if !interposed {
+				t.Fatal("session creation was not interposed")
+			}
+			if got := sessionCount(t, ctx, base, user.ID); got != 0 {
+				t.Fatalf("sessions=%d want=0", got)
+			}
+		})
+	}
+}
+
 func TestPasswordUpgradeDoesNotOverwriteConcurrentPasswordChange(t *testing.T) {
 	s, ctx, user := passwordRaceUser(t)
 	legacy := legacyPasswordPHC(t, "X7!cobalt-river")

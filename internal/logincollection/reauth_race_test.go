@@ -139,6 +139,33 @@ func TestPasswordReauthCannotGrantAfterSameSessionPasswordChange(t *testing.T) {
 	}
 }
 
+func TestPasswordReauthCannotGrantAfterMethodRemoval(t *testing.T) {
+	s, ctx, h, user, session := reauthTestSetup(t, []string{"password", "api_key"}, nil)
+	digest, err := tokenDigest(session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := s.db
+	interposed := false
+	s.db = &reauthRaceDB{database: base, hook: func(ctx context.Context, request rhiza.ExecuteRequest) error {
+		if !strings.HasPrefix(request.RequestID, "table-reauth-") {
+			return nil
+		}
+		interposed = true
+		_, err := base.Execute(ctx, rhiza.ExecuteRequest{RequestID: "test-password-reauth-method-remove", SQL: `UPDATE login_collection_definitions SET auth_methods_json='["api_key"]' WHERE id=?`, Args: []any{"members"}})
+		return err
+	}}
+
+	w := httptest.NewRecorder()
+	h.Reauthenticate(w, reauthRequest(session.Token, `{"method":"password","password":"X7!cobalt-river"}`))
+	if w.Code == http.StatusNoContent || s.hasReauth(ctx, "members", user.ID, digest) {
+		t.Fatalf("reauthentication status=%d granted=%t", w.Code, s.hasReauth(ctx, "members", user.ID, digest))
+	}
+	if !interposed {
+		t.Fatal("reauthentication grant was not interposed")
+	}
+}
+
 func TestAPIKeyReauthStillGrants(t *testing.T) {
 	s, ctx, h, user, session := reauthTestSetup(t, []string{"password", "api_key"}, nil)
 	digest, err := tokenDigest(session.Token)
@@ -149,6 +176,58 @@ func TestAPIKeyReauthStillGrants(t *testing.T) {
 	h.Reauthenticate(w, reauthRequest(session.Token, `{"method":"api_key","api_key":"`+user.APIKey+`"}`))
 	if w.Code != http.StatusNoContent || !s.hasReauth(ctx, "members", user.ID, digest) {
 		t.Fatalf("reauthentication status=%d granted=%t body=%s", w.Code, s.hasReauth(ctx, "members", user.ID, digest), w.Body.String())
+	}
+}
+
+func TestAPIKeyReauthCannotGrantAfterAPIKeyPolicyChanges(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		sql  string
+		args func(User) []any
+	}{
+		{
+			name: "key digest replaced",
+			sql:  `UPDATE login_collection_users SET api_key_digest=? WHERE id=? AND collection_id=?`,
+			args: func(user User) []any {
+				_, digest, err := newToken()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return []any{digest, user.ID, "members"}
+			},
+		},
+		{
+			name: "method removed",
+			sql:  `UPDATE login_collection_definitions SET auth_methods_json='["password"]' WHERE id=?`,
+			args: func(User) []any { return []any{"members"} },
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, ctx, h, user, session := reauthTestSetup(t, []string{"password", "api_key"}, nil)
+			digest, err := tokenDigest(session.Token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := s.db
+			interposed := false
+			s.db = &reauthRaceDB{database: base, hook: func(ctx context.Context, request rhiza.ExecuteRequest) error {
+				if !strings.HasPrefix(request.RequestID, "table-reauth-") {
+					return nil
+				}
+				interposed = true
+				_, err := base.Execute(ctx, rhiza.ExecuteRequest{RequestID: "test-api-key-reauth-" + strings.ReplaceAll(tc.name, " ", "-"), SQL: tc.sql, Args: tc.args(user)})
+				return err
+			}}
+
+			w := httptest.NewRecorder()
+			h.Reauthenticate(w, reauthRequest(session.Token, `{"method":"api_key","api_key":"`+user.APIKey+`"}`))
+			if w.Code == http.StatusNoContent || s.hasReauth(ctx, "members", user.ID, digest) {
+				t.Fatalf("reauthentication status=%d granted=%t", w.Code, s.hasReauth(ctx, "members", user.ID, digest))
+			}
+			if !interposed {
+				t.Fatal("reauthentication grant was not interposed")
+			}
+		})
 	}
 }
 
@@ -189,5 +268,53 @@ func TestEmailOTPReauthBindsIdentifierAtGrant(t *testing.T) {
 	h.Reauthenticate(w, reauthRequest(session.Token, `{"method":"email_otp","code":"`+code+`"}`))
 	if w.Code == http.StatusNoContent || s.hasReauth(ctx, "members", user.ID, digest) {
 		t.Fatalf("reauthentication status=%d granted=%t", w.Code, s.hasReauth(ctx, "members", user.ID, digest))
+	}
+}
+
+func TestEmailOTPReauthCannotGrantAfterMethodRemoval(t *testing.T) {
+	var otp *reauthOTP
+	s, ctx, h, user, session := reauthTestSetup(t, []string{"password", "email_otp"}, func(s *Store) {
+		service, err := recovery.NewOTPService(s.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		otp = &reauthOTP{OTPService: service}
+		s.ConfigureEmailOTP(otp)
+	})
+	verified := true
+	if _, err := s.UpdateUser(ctx, "members", user.ID, AdminUserUpdate{EmailVerified: &verified}, allowAll()); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := tokenDigest(session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.Reauthenticate(w, reauthRequest(session.Token, `{"method":"email_otp","send_code":true}`))
+	if w.Code != http.StatusAccepted {
+		t.Fatalf("send status=%d", w.Code)
+	}
+	code, err := otp.GenerateOTP(ctx, otp.subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := s.db
+	interposed := false
+	s.db = &reauthRaceDB{database: base, hook: func(ctx context.Context, request rhiza.ExecuteRequest) error {
+		if !strings.HasPrefix(request.RequestID, "table-reauth-") {
+			return nil
+		}
+		interposed = true
+		_, err := base.Execute(ctx, rhiza.ExecuteRequest{RequestID: "test-email-reauth-method-remove", SQL: `UPDATE login_collection_definitions SET auth_methods_json='["password"]' WHERE id=?`, Args: []any{"members"}})
+		return err
+	}}
+
+	w = httptest.NewRecorder()
+	h.Reauthenticate(w, reauthRequest(session.Token, `{"method":"email_otp","code":"`+code+`"}`))
+	if w.Code == http.StatusNoContent || s.hasReauth(ctx, "members", user.ID, digest) {
+		t.Fatalf("reauthentication status=%d granted=%t", w.Code, s.hasReauth(ctx, "members", user.ID, digest))
+	}
+	if !interposed {
+		t.Fatal("reauthentication grant was not interposed")
 	}
 }

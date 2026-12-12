@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrchypark/goauthy/internal/clients"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 	"github.com/ory/fosite"
@@ -33,6 +34,34 @@ func TestUserTableSessionGuardRequiresActiveSourceSession(t *testing.T) {
 	}
 	if _, err := server.store.bindUserTableIssuance(ctx, UserTableSubject("members", "member-1"), sid, "client"); err != fosite.ErrInvalidGrant {
 		t.Fatalf("revoked source error=%v want invalid grant", err)
+	}
+}
+
+func TestCreateUserTableOIDCSessionRequiresCurrentClientBinding(t *testing.T) {
+	ctx := context.Background()
+	db := oauthTestDB(t)
+	server := oauthTestServer(t, db, randomSecret(t))
+	now := time.Now().UTC()
+	source := oidcTestSessionID(23)
+	client := &clients.Client{ID: "table-client", Generation: "generation-1", Revision: 1, Enabled: true, UserTableID: "members"}
+	if _, err := storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "seed-user-table-current-binding", Statements: []rhiza.SQLStatement{
+		{SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision,enabled,created_at_unix_ms,updated_at_unix_ms,oidc_enabled) VALUES('members','Members','email',0,'["password"]','[]','[]',1,1,0,0,1)`},
+		{SQL: `INSERT INTO login_collection_users(collection_id,id,identifier,password_phc,fields_json,created_at_unix_ms,updated_at_unix_ms) VALUES('members','member-1','member@example.test','phc','{}',0,0)`},
+		{SQL: `INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method) VALUES(?,'members','member-1',?,?, 'password')`, Args: []any{source, now.UnixMilli(), now.Add(time.Hour).UnixMilli()}},
+		{SQL: `INSERT INTO managed_oauth_clients(id,generation,revision,enabled,deleted,metadata_json,force_mfa) VALUES('table-client','generation-1',1,1,0,'{"user_table_id":"members"}',0)`},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	request := fosite.NewAuthorizeRequest()
+	request.Client = client
+	if _, err := server.createUserTableOIDCSession(ctx, request, UserTableSubject("members", "member-1"), &userTableAuthorization{tableID: "members", userID: "member-1", loginSID: source}); err != nil {
+		t.Fatalf("current binding rejected: %v", err)
+	}
+	if _, err := storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "rebind-user-table-client", SQL: `UPDATE managed_oauth_clients SET generation='generation-2',revision=2,metadata_json='{"user_table_id":"other"}' WHERE id='table-client'`}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := server.createUserTableOIDCSession(ctx, request, UserTableSubject("members", "member-1"), &userTableAuthorization{tableID: "members", userID: "member-1", loginSID: source}); err == nil {
+		t.Fatal("stale client binding created a table OIDC session")
 	}
 }
 

@@ -1,6 +1,20 @@
 package logincollection
 
-import "net/http"
+import (
+	"net/http"
+	"time"
+)
+
+func selfSessionGuard(collectionID, userID, digest string, now func() time.Time) func() (string, []any) {
+	return func() (string, []any) {
+		return `EXISTS(SELECT 1 FROM login_collection_sessions s
+			JOIN login_collection_users u ON u.id=s.user_id AND u.collection_id=s.collection_id
+			JOIN login_collection_definitions d ON d.id=s.collection_id
+			WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=?
+			AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>?
+			AND u.disabled=0 AND d.enabled=1)`, []any{digest, collectionID, userID, now().UTC().UnixMilli()}
+	}
+}
 
 // ChangePasswordAPI rotates the signed-in account password. The account must
 // prove the current password, or hold a fresh reauthentication proof when no
@@ -52,7 +66,7 @@ func (h *Handler) SessionsAPI(w http.ResponseWriter, r *http.Request) {
 		}
 		h.writeJSON(w, http.StatusOK, sessions)
 	case http.MethodDelete:
-		if _, err := h.store.RevokeUserSessions(r.Context(), collectionID, user.ID, digest, nil); err != nil {
+		if _, err := h.store.RevokeUserSessions(r.Context(), collectionID, user.ID, digest, selfSessionGuard(collectionID, user.ID, digest, h.store.now)); err != nil {
 			h.writeStoreError(w, err)
 			return
 		}
@@ -70,11 +84,11 @@ func (h *Handler) SessionAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	collectionID := r.PathValue("collection")
-	user, _, ok := h.authenticatedWebAuthnUser(w, r, collectionID)
+	user, digest, ok := h.authenticatedWebAuthnUser(w, r, collectionID)
 	if !ok {
 		return
 	}
-	if err := h.store.RevokeUserSession(r.Context(), collectionID, user.ID, r.PathValue("session_id"), nil); err != nil {
+	if err := h.store.RevokeUserSession(r.Context(), collectionID, user.ID, r.PathValue("session_id"), selfSessionGuard(collectionID, user.ID, digest, h.store.now)); err != nil {
 		h.writeStoreError(w, err)
 		return
 	}
@@ -115,7 +129,7 @@ func (h *Handler) RevokeSessionPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := r.PathValue("session_id")
-	if err := h.store.RevokeUserSession(r.Context(), collectionID, user.ID, target, nil); err != nil && err != ErrNotFound {
+	if err := h.store.RevokeUserSession(r.Context(), collectionID, user.ID, target, selfSessionGuard(collectionID, user.ID, digest, h.store.now)); err != nil && err != ErrNotFound {
 		h.redirect(w, r, h.basePath(collectionID)+"/account?error=sessions")
 		return
 	}

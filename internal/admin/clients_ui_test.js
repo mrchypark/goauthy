@@ -3,6 +3,7 @@ const device = 'urn:ietf:params:oauth:grant-type:device_code';
 const elements = new Map(), calls = [];
 const decode = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const get = id => elements.get(id) || null;
+const nodeList = items => ({length: items.length, item: i => items[i] || null, forEach: callback => items.forEach(callback), *[Symbol.iterator]() { yield* items; }});
 const buttons = () => [...elements.values()].filter(e => e.tagName === 'BUTTON');
 const controls = () => [...elements.values()].filter(e => ['BUTTON', 'INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName));
 let current, handler, rendered = '';
@@ -11,10 +12,10 @@ const ctx = {
   esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
   confirm: s => { assert.equal(s, 'Delete client c1 permanently?'); return true; },
   document: {getElementById: get, querySelectorAll(selector) {
-    if (selector === '#client-form button') return buttons();
-    if (selector === '#client-form input, #client-form select, #client-form textarea, #client-form button') return controls();
-    if (selector === '[data-client-flow]') return [...elements.values()].filter(e => e.dataset.clientFlow);
-    if (selector === '[data-client-flow]:checked') return [...elements.values()].filter(e => e.dataset.clientFlow && e.checked);
+    if (selector === '#client-form button') return nodeList(buttons());
+    if (selector === '#client-form input, #client-form select, #client-form textarea, #client-form button') return nodeList(controls());
+    if (selector === '[data-client-flow]') return nodeList([...elements.values()].filter(e => e.dataset.clientFlow));
+    if (selector === '[data-client-flow]:checked') return nodeList([...elements.values()].filter(e => e.dataset.clientFlow && e.checked));
     throw Error('Unexpected selector: ' + selector);
   }},
   // Bounded form fixture, not a browser substitute: missing IDs return null,
@@ -67,12 +68,12 @@ function normalAPI(url, opts) {
   get('client-device').onclick();
   assert.equal(get('client-confidential').checked, false);
   assert.equal(get('client-redirects').value, '');
-  assert.deepEqual(ctx.document.querySelectorAll('[data-client-flow]:checked').map(e => e.dataset.clientFlow), ['refresh_token', device]);
+  assert.deepEqual([...ctx.document.querySelectorAll('[data-client-flow]:checked')].map(e => e.dataset.clientFlow), ['refresh_token', device]);
   get('client-audience').value = 'https://resource.example/api/one,two';
   get('client-device').onclick();
   assert.equal(get('client-audience').value, 'https://resource.example/api/one,two');
   get('client-web').onclick();
-  assert.deepEqual(ctx.document.querySelectorAll('[data-client-flow]:checked').map(e => e.dataset.clientFlow), ['authorization_code', 'refresh_token']);
+  assert.deepEqual([...ctx.document.querySelectorAll('[data-client-flow]:checked')].map(e => e.dataset.clientFlow), ['authorization_code', 'refresh_token']);
   assert.match(get('client-scopes').value, /offline_access/);
   assert.equal(get('client-audience').value, 'https://resource.example/api/one,two');
   assert.match(rendered, /<option value="_admin" selected>Admin<\/option>/);

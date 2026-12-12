@@ -76,13 +76,15 @@ func (s *Store) CreateUser(ctx context.Context, collectionID string, in AdminUse
 	id := newRecordID()
 	now := s.now().UTC().UnixMilli()
 	g, guardArgs := collectionGuard(guard)
+	snapshot, snapshotArgs := definitionSnapshotGuard(d)
 	args := []any{id, collectionID, identifier, phc, string(rawFields), boolInt(in.EmailVerified), boolInt(in.Disabled), now, now, collectionID}
+	args = append(args, snapshotArgs...)
 	args = append(args, guardArgs...)
 	args = append(args, collectionID, identifier)
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-user-admin-create-" + id,
 		SQL: "INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,email_verified,disabled,created_at_unix_ms,updated_at_unix_ms) " +
-			"SELECT ?,?,?,?,NULL,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=? AND enabled=1) " +
+			"SELECT ?,?,?,?,NULL,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=? AND enabled=1 AND " + snapshot + ") " +
 			"AND (" + g + ") AND NOT EXISTS(SELECT 1 FROM login_collection_users WHERE collection_id=? AND identifier=?)",
 		Args: args,
 	})
@@ -142,10 +144,12 @@ func (s *Store) UpdateUser(ctx context.Context, collectionID, userID string, in 
 	args := []any{identifier, string(rawFields), boolInt(emailVerified), boolInt(disabled), now, userID, collectionID, collectionID}
 	args = append(args, guardArgs...)
 	args = append(args, identifier, current.Identifier, collectionID, identifier, userID)
+	args = append(args, current.Identifier, boolInt(current.Disabled), boolInt(current.EmailVerified), current.FieldsJSON)
 	statements := []rhiza.SQLStatement{
 		{SQL: "UPDATE login_collection_users SET identifier=?,fields_json=?,email_verified=?,disabled=?,updated_at_unix_ms=? " +
 			"WHERE id=? AND collection_id=? AND EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=?) " +
-			"AND (" + g + ") AND (?=? OR NOT EXISTS(SELECT 1 FROM login_collection_users WHERE collection_id=? AND identifier=? AND id<>?))",
+			"AND (" + g + ") AND (?=? OR NOT EXISTS(SELECT 1 FROM login_collection_users WHERE collection_id=? AND identifier=? AND id<>?)) " +
+			"AND identifier=? AND disabled=? AND email_verified=? AND COALESCE(fields_json,'{}')=?",
 			Args:                 args,
 			ExpectedRowsAffected: &one},
 	}
@@ -156,6 +160,9 @@ func (s *Store) UpdateUser(ctx context.Context, collectionID, userID string, in 
 			return AdminUserView{}, err
 		}
 		statements = append(statements, revocations...)
+	}
+	if identifier != current.Identifier || current.EmailVerified && !emailVerified {
+		statements = append(statements, rhiza.SQLStatement{SQL: "UPDATE login_collection_sessions SET reauth_until_unix_ms=0 WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}})
 	}
 	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-user-admin-update-" + randomID(), Statements: statements})
 	if err != nil {
@@ -403,6 +410,7 @@ func (s *Store) RevokeUserSessions(ctx context.Context, collectionID, userID, ex
 type adminUserRecord struct {
 	User
 	EmailVerified bool
+	FieldsJSON    string
 }
 
 // AdminUserView is the administrator-facing account record. It keeps the
@@ -445,5 +453,5 @@ func (s *Store) adminUser(ctx context.Context, collectionID, userID string) (adm
 	if err != nil {
 		return adminUserRecord{}, err
 	}
-	return adminUserRecord{User: user, EmailVerified: verified == 1}, nil
+	return adminUserRecord{User: user, EmailVerified: verified == 1, FieldsJSON: row[4].(string)}, nil
 }
