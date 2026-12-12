@@ -270,7 +270,8 @@ func (s *Store) ChangePassword(ctx context.Context, collectionID, userID, sessio
 	if !okPHC || !okReauth {
 		return ErrInvalid
 	}
-	if phc != adminPasswordSentinel && phc != "!api-key-only" {
+	needsReauth := phc == adminPasswordSentinel || phc == "!api-key-only" || phc == "!provider-only"
+	if !needsReauth {
 		valid, _, err := credential.VerifyOrDummyContext(ctx, []byte(currentPassword), phc)
 		if err != nil || !valid {
 			return ErrUnauthorized
@@ -283,7 +284,6 @@ func (s *Store) ChangePassword(ctx context.Context, collectionID, userID, sessio
 		return err
 	}
 	commitNow := s.now().UTC().UnixMilli()
-	needsReauth := phc == adminPasswordSentinel || phc == "!api-key-only"
 	one := int64(1)
 	statements := []rhiza.SQLStatement{
 		{SQL: `UPDATE login_collection_users SET password_phc=?,updated_at_unix_ms=?

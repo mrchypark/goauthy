@@ -372,6 +372,39 @@ func TestProviderOnlyAccountNeedsReauthToSetPassword(t *testing.T) {
 	}
 }
 
+func TestExternalAccountCanSetPasswordAfterReauth(t *testing.T) {
+	s, _, _, _, _ := oidcTestHandler(t, true)
+	ctx := context.Background()
+	_, externalKey, err := newToken()
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := s.RegisterExternal(ctx, "members", "google", externalKey, RegistrationInput{Identifier: "external@example.test", Fields: map[string]any{"display_name": "External"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session, err := s.newSession(ctx, "members", user, "provider")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := tokenDigest(session.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChangePassword(ctx, "members", user.ID, digest, "", "X9!nickel-river"); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("without reauth: %v", err)
+	}
+	if err := s.grantReauth(ctx, "members", user.ID, digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ChangePassword(ctx, "members", user.ID, digest, "", "X9!nickel-river"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, "members", user.Identifier, "X9!nickel-river"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestAdminSessionsListAndRevoke(t *testing.T) {
 	s, ctx := adminTestCollection(t)
 	user, err := s.CreateUser(ctx, "members", AdminUserInput{Identifier: "sessions@example.test", Password: "X7!cobalt-river", Fields: map[string]any{"display_name": "Sessions"}}, allowAll())
