@@ -122,10 +122,11 @@ type database interface {
 }
 
 type Store struct {
-	db       database
-	now      func() time.Time
-	webauthn *tableWebAuthn
-	emailOTP emailOTPSender
+	db         database
+	now        func() time.Time
+	webauthn   *tableWebAuthn
+	emailOTP   emailOTPSender
+	revokeOIDC func(context.Context, string, string) error
 }
 
 func NewStore(db database) *Store { return &Store{db: db, now: time.Now} }

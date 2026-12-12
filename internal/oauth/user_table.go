@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"regexp"
 	"strings"
@@ -101,6 +102,36 @@ func (s *Server) MatchUserTableLogout(ctx context.Context, subject, sid, clientI
 		return true, false, err
 	}
 	return true, len(result.Rows) == 1, nil
+}
+
+// RevokeUserTableSessions revokes every active OIDC session for one table
+// account. Account disable, password reset, and deletion call it so issued
+// tokens stop working and back-channel logout can notify relying parties.
+func (s *Server) RevokeUserTableSessions(ctx context.Context, tableID, userID string) error {
+	if s == nil || s.store == nil {
+		return errors.New("OIDC server is not configured")
+	}
+	result, err := s.store.db.Query(ctx, rhiza.QueryRequest{
+		SQL:         "SELECT sid FROM user_table_oidc_sessions WHERE table_id=? AND user_id=? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms>?",
+		Args:        []any{tableID, userID, s.store.now().UTC().UnixMilli()},
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return err
+	}
+	for _, row := range result.Rows {
+		if len(row) != 1 {
+			return errors.New("invalid user table OIDC session row")
+		}
+		sid, ok := row[0].(string)
+		if !ok || sid == "" {
+			return errors.New("invalid user table OIDC session identifier")
+		}
+		if err := s.RevokeOIDCSession(ctx, sid); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (s *Server) validateSubject(ctx context.Context, subject string) error {

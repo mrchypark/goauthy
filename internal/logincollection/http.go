@@ -314,6 +314,27 @@ func (h *Handler) AccountPage(w http.ResponseWriter, r *http.Request) {
 	data.Methods = d.AuthMethods
 	data.Nonce = newNonce()
 	data.AccountPasskeys = h.store.WebAuthnEnabled() && slices.Contains(d.AuthMethods, "passkey")
+	data.PasswordEnabled = slices.Contains(d.AuthMethods, "password")
+	switch r.URL.Query().Get("notice") {
+	case "password":
+		data.Notice = "Password updated. Other sessions were signed out."
+	case "sessions":
+		data.Notice = "Session signed out."
+	}
+	switch r.URL.Query().Get("error") {
+	case "password":
+		data.Error = "Password change failed. Check the current password and the password policy."
+	case "sessions":
+		data.Error = "The session could not be signed out."
+	}
+	if digest, digestErr := tokenDigest(cookie.Value); digestErr == nil {
+		if sessions, sessionsErr := h.store.ListUserSessions(r.Context(), collectionID, user.ID, nil); sessionsErr == nil {
+			for i := range sessions {
+				sessions[i].Current = sessions[i].ID == digest
+			}
+			data.Sessions = sessions
+		}
+	}
 	if data.AccountPasskeys {
 		data.Passkeys, _ = h.store.ListWebAuthnCredentials(r.Context(), collectionID, user.ID)
 	}
@@ -327,7 +348,7 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 	}
 	collectionID := r.PathValue("collection")
 	mode := r.PathValue("mode")
-	if mode != "signup" && mode != "login" && mode != "logout" {
+	if mode != "signup" && mode != "login" && mode != "logout" && mode != "password" {
 		h.renderError(w, r, http.StatusNotFound, "Not found", nil)
 		return
 	}
@@ -425,6 +446,34 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 		}
 		h.clearSessionCookie(w, collectionID)
 		h.redirect(w, r, h.basePath(collectionID)+"/login")
+	case "password":
+		if !h.allowAttempt(w, r, false, true) {
+			return
+		}
+		cookie, err := r.Cookie(h.sessionCookieName(collectionID))
+		if err != nil {
+			h.redirect(w, r, h.basePath(collectionID)+"/login")
+			return
+		}
+		user, err := h.store.UserForToken(r.Context(), collectionID, cookie.Value)
+		if err != nil {
+			h.redirect(w, r, h.basePath(collectionID)+"/login")
+			return
+		}
+		digest, err := tokenDigest(cookie.Value)
+		if err != nil {
+			h.redirect(w, r, h.basePath(collectionID)+"/login")
+			return
+		}
+		if r.FormValue("new_password") != r.FormValue("new_password_confirmation") {
+			h.redirect(w, r, h.basePath(collectionID)+"/account?error=password")
+			return
+		}
+		if err := h.store.ChangePassword(r.Context(), collectionID, user.ID, digest, r.FormValue("current_password"), r.FormValue("new_password")); err != nil {
+			h.redirect(w, r, h.basePath(collectionID)+"/account?error=password")
+			return
+		}
+		h.redirect(w, r, h.basePath(collectionID)+"/account?notice=password")
 	}
 }
 
@@ -473,6 +522,8 @@ type pageData struct {
 	OIDCRequest       string
 	OIDCConsent       bool
 	OIDCScopes        []string
+	Sessions          []SessionInfo
+	PasswordEnabled   bool
 }
 
 func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int, d Definition, mode, message string, values map[string]string) {

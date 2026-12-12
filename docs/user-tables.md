@@ -70,6 +70,36 @@ Example user table creation:
 
 To configure the same binding through the API, set `"oidc_enabled": true` on the table definition and send `"user_table_id": "members"` in the client configuration at `/auth/v1/clients`. Set `"user_table_id": "_admin"` to use global accounts. Existing managed clients keep their Admin binding until you change it. A binding change takes effect when the next authorization request starts.
 
+## Account administration
+
+Administrators manage service-table accounts under **Service users** in the console, or through the API. These operations do not depend on the table registration policy.
+
+    POST   /auth/v1/user-tables/{collection_id}/users
+    GET    /auth/v1/user-tables/{collection_id}/users/{user_id}
+    PUT    /auth/v1/user-tables/{collection_id}/users/{user_id}
+    DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}
+    POST   /auth/v1/user-tables/{collection_id}/users/{user_id}/password
+    GET    /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions
+    DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions
+    DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions/{session_id}
+
+Create accepts the identifier, an optional password, field values, the disabled state, and the email verification state. A password is accepted only when the table enables password authentication. Update keeps omitted members unchanged.
+
+Resetting a password replaces the credential without the previous password and revokes every table session for the account. Disabling or deleting an account also revokes its table sessions and its OIDC sessions, so issued tokens stop working and back-channel logout can notify relying parties.
+
+Sessions are listed without bearer tokens. The returned id is the session digest, and revoking one or all sessions uses that id.
+
+## Self-service password and sessions
+
+A signed-in account can rotate its own password and manage its sessions with the table bearer token or the browser session.
+
+    POST   /auth/v1/user-tables/{collection}/password
+    GET    /auth/v1/user-tables/{collection}/sessions
+    DELETE /auth/v1/user-tables/{collection}/sessions
+    DELETE /auth/v1/user-tables/{collection}/sessions/{session_id}
+
+An account with a password must supply the current password. An account without a local password must hold a fresh reauthentication proof, which is how a provider-only account gains a password. A password change keeps the current session and revokes the other sessions.
+
 ## Account API
 
 Account creation, local login, public email-code requests, and passkey login start can begin before sign-in. Changing sign-in methods requires a current table session and a fresh authentication proof.

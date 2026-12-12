@@ -7,6 +7,7 @@ const calls = [];
 const elements = new Map();
 const root = {innerHTML: ''};
 let createdPanel = null;
+let sessionActive = true;
 function element(id) {
   if (!elements.has(id)) elements.set(id, {id, innerHTML: '', textContent: '', className: '', value: '', checked: false, disabled: false, querySelectorAll: () => [], querySelector: () => null});
   return elements.get(id);
@@ -26,11 +27,14 @@ const ctx = {
     calls.push({url, options});
     if (!options.method) {
       if (url === '/auth/v1/user-table-providers') return [{id: 'google', name: 'Google', logo_url: '/google.svg'}, {id: 'github', name: 'GitHub', logo_url: '/github.svg'}];
+      if (url.endsWith('/members/users/user-1/sessions')) return sessionActive ? [{id: 'session-1', method: 'password', created_at: '2026-12-10T00:00:00Z', expires_at: '2026-12-20T00:00:00Z', current: true}] : [];
+      if (url.endsWith('/members/users/user-1')) return {id: 'user-1', collection_id: 'members', identifier: 'member@example.test', fields: {display_name: 'Member'}, disabled: false, email_verified: true, created_at: '2026-12-10T00:00:00Z'};
       if (url.endsWith('/members/users')) return [{id: 'user-1', collection_id: 'members', identifier: 'member@example.test', fields: {display_name: 'Member'}, disabled: false, created_at: '2026-12-10T00:00:00Z'}];
       if (url.endsWith('/_admin')) return {id: '_admin', name: 'Admin', identifier: 'email', registration_enabled: false, auth_methods: ['password'], provider_ids: [], revision: 1, fields: []};
       if (url.endsWith('/members')) return {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, oidc_enabled: true, auth_methods: ['password'], provider_ids: ['google'], revision: 4, fields: [{name: 'display_name', label: 'Display name', type: 'string', required: true, max_length: 64}]};
       return [{id: '_admin', name: 'Admin', identifier: 'email', registration_enabled: false, oidc_enabled: true, auth_methods: ['password'], provider_ids: [], revision: 1, fields: []}, {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, oidc_enabled: true, auth_methods: ['password', 'api_key'], provider_ids: ['google'], revision: 4, fields: []}];
     }
+    if (options.method === 'DELETE' && url.includes('/sessions')) sessionActive = false;
     return {};
   },
   confirm: () => true,
@@ -51,6 +55,52 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   assert.match(element('user-tables').innerHTML, /members/);
   assert.match(element('user-table-accounts').innerHTML, /member@example.test/);
   assert.equal(element('user-table-account-status').textContent, '1 accounts');
+  assert.match(element('user-table-accounts').innerHTML, /Actions/);
+  assert.match(createdPanel.innerHTML, /user-table-account-editor/);
+
+  await element('user-table-account-add').onclick();
+  assert.match(element('user-table-account-editor').innerHTML, /user-account-identifier/);
+  assert.match(element('user-table-account-editor').innerHTML, /user-account-password/);
+  element('user-account-identifier').value = 'new@example.test';
+  element('user-account-password').value = 'new-password';
+  element('user-account-disabled').checked = false;
+  element('user-account-verified').checked = true;
+  element('user-table-account-editor').querySelectorAll = () => [{dataset: {userAccountField: 'display_name', userAccountType: 'string'}, value: 'New member'}];
+  await element('user-table-account-form').onsubmit({preventDefault() {}});
+  const created = calls.filter(call => call.options?.method === 'POST' && call.url.endsWith('/members/users')).at(-1);
+  assert.equal(created.url, '/auth/v1/user-tables/members/users');
+  assert.deepEqual(JSON.parse(created.options.body), {identifier: 'new@example.test', password: 'new-password', fields: {display_name: 'New member'}, disabled: false, email_verified: true});
+
+  const accountAction = (action, extra = {}) => element('user-table-accounts').onclick({target: {closest: () => ({dataset: {userAccountAction: action, userAccountId: 'user-1', userAccountIdentifier: 'member@example.test', ...extra}})}});
+  await accountAction('edit');
+  assert.match(element('user-table-account-editor').innerHTML, /user-account-save/);
+  element('user-account-identifier').value = 'changed@example.test';
+  element('user-account-disabled').checked = true;
+  element('user-account-verified').checked = false;
+  element('user-table-account-editor').querySelectorAll = () => [{dataset: {userAccountField: 'display_name', userAccountType: 'string'}, value: 'Changed member'}];
+  await element('user-table-account-form').onsubmit({preventDefault() {}});
+  const accountUpdated = calls.filter(call => call.options?.method === 'PUT' && call.url.endsWith('/members/users/user-1')).at(-1);
+  assert.deepEqual(JSON.parse(accountUpdated.options.body), {identifier: 'changed@example.test', fields: {display_name: 'Changed member'}, disabled: true, email_verified: false});
+
+  await accountAction('password');
+  element('user-account-password-new').value = 'reset-password';
+  element('user-account-password-confirmation').value = 'reset-password';
+  await element('user-table-account-password-form').onsubmit({preventDefault() {}});
+  const passwordReset = calls.filter(call => call.options?.method === 'POST' && call.url.endsWith('/password')).at(-1);
+  assert.deepEqual(JSON.parse(passwordReset.options.body), {password: 'reset-password', password_confirmation: 'reset-password'});
+  assert.equal(element('user-account-result').textContent, 'Password reset.');
+
+  await accountAction('sessions');
+  assert.match(element('user-table-account-editor').innerHTML, /This device/);
+  await element('user-table-account-editor').onclick({target: {closest: () => ({dataset: {userAccountRevokeSession: 'session-1'}})}});
+  assert.equal(calls.filter(call => call.options?.method === 'DELETE' && call.url.endsWith('/sessions/session-1')).length, 1);
+  assert.match(element('user-table-account-editor').innerHTML, /No active sessions\./);
+  await accountAction('sessions');
+  await element('user-table-account-editor').onclick({target: {closest: () => ({dataset: {}})}});
+  assert.equal(calls.filter(call => call.options?.method === 'DELETE' && call.url.endsWith('/sessions')).length, 1);
+
+  await accountAction('delete');
+  assert.equal(calls.filter(call => call.options?.method === 'DELETE' && call.url.endsWith('/members/users/user-1')).length, 1);
   await ctx.loginCollections();
   assert.match(element('login-collection-list').innerHTML, /Members/);
   assert.doesNotMatch(element('login-collection-list').innerHTML, /user-tables\/_admin\/edit/);

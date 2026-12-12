@@ -14,11 +14,105 @@ async function userTablesPanel() {
   if (!anchor || !anchor.parentNode) return;
   const panel = document.createElement('section');
   panel.id = 'user-tables-panel';
-  panel.innerHTML = `<div class="toolbar"><h2>${h('User tables')}</h2><a data-slot="button" data-variant="primary" href="/auth/v1/admin/user-tables/new">${h('New user table')}</a></div><div id="user-tables" aria-live="polite"></div><div class="user-table-account-controls"><label for="user-table-account-select">${h('View accounts')}<select id="user-table-account-select" data-slot="select" disabled><option>${h('Loading…')}</option></select></label><span class="hint" id="user-table-account-status" role="status"></span></div><div id="user-table-accounts" aria-live="polite"></div>`;
+  panel.innerHTML = `<div class="toolbar"><h2>${h('User tables')}</h2><a data-slot="button" data-variant="primary" href="/auth/v1/admin/user-tables/new">${h('New user table')}</a></div><div id="user-tables" aria-live="polite"></div><div class="user-table-account-controls"><label for="user-table-account-select">${h('View accounts')}<select id="user-table-account-select" data-slot="select" disabled><option>${h('Loading…')}</option></select></label><button type="button" data-slot="button" data-variant="secondary" id="user-table-account-add" disabled>${h('Add account')}</button><span class="hint" id="user-table-account-status" role="status"></span></div><div id="user-table-account-editor" aria-live="polite"></div><div id="user-table-accounts" aria-live="polite"></div>`;
   anchor.parentNode.insertBefore(panel, anchor);
   const select = document.getElementById('user-table-account-select');
+  const addAccount = document.getElementById('user-table-account-add');
   const accountStatus = document.getElementById('user-table-account-status');
+  const editor = document.getElementById('user-table-account-editor');
   const accounts = document.getElementById('user-table-accounts');
+  const collectionURL = id => loginCollectionsEndpoint + '/' + encodeURIComponent(id);
+  const usersURL = id => collectionURL(id) + '/users';
+  const userURL = (collectionID, userID) => usersURL(collectionID) + '/' + encodeURIComponent(userID);
+  const accountField = (field, user = {}) => {
+    const value = user.fields?.[field.name];
+    const label = esc(field.label || field.name);
+    const name = esc(field.name);
+    if (field.type === 'boolean') return `<label class="checks"><input type="checkbox" data-user-account-field="${name}" data-user-account-type="boolean"${value ? ' checked' : ''}> ${label}</label>`;
+    if (field.type === 'select') return `<label>${label}<select data-user-account-field="${name}" data-user-account-type="select">${(field.options || []).map(option => `<option value="${esc(option)}"${String(value) === String(option) ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select></label>`;
+    const type = ['email', 'url', 'number', 'date'].includes(field.type) ? field.type : 'text';
+    return `<label>${label}<input type="${type}" data-user-account-field="${name}" data-user-account-type="${esc(field.type || 'string')}" value="${esc(value)}"></label>`;
+  };
+  const accountFields = () => {
+    const values = {};
+    editor.querySelectorAll('[data-user-account-field]').forEach(input => {
+      const name = input.dataset.userAccountField;
+      const type = input.dataset.userAccountType;
+      if (type === 'boolean') values[name] = input.checked;
+      else if (type === 'number') {
+        if (input.value !== '') values[name] = Number(input.value);
+      } else values[name] = input.value;
+    });
+    return values;
+  };
+  const closeEditor = () => { editor.innerHTML = ''; editor.onclick = null; };
+  const showAccountForm = (collection, user = null) => {
+    editor.onclick = null;
+    const editing = !!user;
+    const fields = (collection.fields || []).map(field => accountField(field, user || {})).join('');
+    const identifierType = collection.identifier === 'email' ? 'email' : 'text';
+    editor.innerHTML = `<div class="panel"><form id="user-table-account-form"><label for="user-account-identifier">${h('Identifier')}<input id="user-account-identifier" type="${identifierType}" required value="${esc(user?.identifier)}"></label>${editing ? '' : `<label for="user-account-password">${h('Password')} <span class="hint">${h('Optional')}</span><input id="user-account-password" type="password" autocomplete="new-password"></label>`}<div class="checks"><label><input id="user-account-disabled" type="checkbox"${user?.disabled ? ' checked' : ''}> ${h('Disabled')}</label><label><input id="user-account-verified" type="checkbox"${user?.email_verified ? ' checked' : ''}> ${h('Email verified')}</label></div>${fields}<div class="actions"><button id="user-account-save">${h(editing ? 'Save changes' : 'Create account')}</button><button type="button" data-slot="button" data-variant="secondary" id="user-account-cancel">${h('Cancel')}</button><span id="user-account-result" role="status"></span></div></form></div>`;
+    const form = document.getElementById('user-table-account-form');
+    const result = document.getElementById('user-account-result');
+    document.getElementById('user-account-cancel').onclick = closeEditor;
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const body = {identifier: document.getElementById('user-account-identifier').value, fields: accountFields(), disabled: document.getElementById('user-account-disabled').checked, email_verified: document.getElementById('user-account-verified').checked};
+      const password = document.getElementById('user-account-password')?.value;
+      if (!editing && password) body.password = password;
+      result.className = '';
+      result.textContent = t('Saving…');
+      try {
+        await api(editing ? userURL(collection.id, user.id) : usersURL(collection.id), {method: editing ? 'PUT' : 'POST', body: JSON.stringify(body)});
+        closeEditor();
+        await loadAccounts(collection.id);
+      } catch (error) {
+        result.className = 'error';
+        result.textContent = error.message;
+      }
+    };
+  };
+  const showPasswordForm = (collectionID, userID) => {
+    editor.onclick = null;
+    editor.innerHTML = `<div class="panel"><form id="user-table-account-password-form"><label>${h('New password')}<input id="user-account-password-new" type="password" required autocomplete="new-password"></label><label>${h('Confirm password')}<input id="user-account-password-confirmation" type="password" required autocomplete="new-password"></label><div class="actions"><button>${h('Reset password')}</button><button type="button" data-slot="button" data-variant="secondary" id="user-account-cancel">${h('Cancel')}</button><span id="user-account-result" role="status"></span></div></form></div>`;
+    const form = document.getElementById('user-table-account-password-form');
+    const result = document.getElementById('user-account-result');
+    document.getElementById('user-account-cancel').onclick = closeEditor;
+    form.onsubmit = async event => {
+      event.preventDefault();
+      result.className = '';
+      result.textContent = t('Saving…');
+      try {
+        await api(userURL(collectionID, userID) + '/password', {method: 'POST', body: JSON.stringify({password: document.getElementById('user-account-password-new').value, password_confirmation: document.getElementById('user-account-password-confirmation').value})});
+        result.textContent = t('Password reset.');
+      } catch (error) {
+        result.className = 'error';
+        result.textContent = error.message;
+      }
+    };
+  };
+  const showSessions = async (collectionID, userID) => {
+    editor.innerHTML = `<p class="state">${h('Loading…')}</p>`;
+    try {
+      const sessions = await api(userURL(collectionID, userID) + '/sessions');
+      const list = Array.isArray(sessions) ? sessions : [];
+      editor.innerHTML = `<div class="panel"><div class="toolbar"><h2>${h('Sessions')}</h2><button type="button" data-slot="button" data-variant="secondary" data-user-account-revoke-all>${h('Sign out all')}</button><button type="button" data-slot="button" data-variant="secondary" id="user-account-cancel">${h('Cancel')}</button></div>${list.length ? `<table><thead><tr><th>${h('Method')}</th><th>${h('Created')}</th><th>${h('Expires')}</th><th>${h('Actions')}</th></tr></thead><tbody>${list.map(session => `<tr><td>${esc(session.method)}${session.current ? ` ${h('This device')}` : ''}</td><td>${esc(session.created_at ? new Date(session.created_at).toLocaleString() : '')}</td><td>${esc(session.expires_at ? new Date(session.expires_at).toLocaleString() : '')}</td><td><button type="button" data-slot="button" data-variant="secondary" data-user-account-revoke-session="${esc(session.id)}">${h('Sign out')}</button></td></tr>`).join('')}</tbody></table>` : `<p class="state">${h('No active sessions.')}</p>`}</div>`;
+      document.getElementById('user-account-cancel').onclick = closeEditor;
+      editor.onclick = async event => {
+        const button = event.target.closest('[data-user-account-revoke-session], [data-user-account-revoke-all]');
+        if (!button) return;
+        const sessionID = button.dataset.userAccountRevokeSession;
+        try {
+          await api(userURL(collectionID, userID) + '/sessions' + (sessionID ? '/' + encodeURIComponent(sessionID) : ''), {method: 'DELETE'});
+          await showSessions(collectionID, userID);
+        } catch (error) {
+          editor.innerHTML = '<p class="error" role="alert">' + esc(error.message) + '</p>';
+        }
+      };
+    } catch (error) {
+      editor.innerHTML = `<p class="error" role="alert">${esc(error.message)}</p>`;
+    }
+  };
   const loadAccounts = async id => {
     if (!id || !accounts) return;
     accounts.innerHTML = `<p class="state">${h('Loading…')}</p>`;
@@ -27,12 +121,42 @@ async function userTablesPanel() {
       const users = await api(loginCollectionsEndpoint + '/' + encodeURIComponent(id) + '/users');
       const list = Array.isArray(users) ? users : [];
       accountStatus.textContent = t('{count} accounts', {count: list.length});
-      accounts.innerHTML = list.length ? `<table><thead><tr><th>${h('Identifier')}</th><th>${h('Fields')}</th><th>${h('Status')}</th><th>${h('Created')}</th></tr></thead><tbody>${list.map(user => `<tr><td>${esc(user.identifier)}</td><td>${esc(Object.entries(user.fields || {}).map(([key, value]) => `${key}: ${value}`).join(', '))}</td><td>${h(user.disabled ? 'Disabled' : 'Enabled')}</td><td>${esc(user.created_at ? new Date(user.created_at).toLocaleString() : '')}</td></tr>`).join('')}</tbody></table>` : `<p class="state">${h('No accounts in this user table.')}</p>`;
+      accounts.innerHTML = list.length ? `<table><thead><tr><th>${h('Identifier')}</th><th>${h('Fields')}</th><th>${h('Status')}</th><th>${h('Created')}</th><th>${h('Actions')}</th></tr></thead><tbody>${list.map(user => `<tr><td>${esc(user.identifier)}</td><td>${esc(Object.entries(user.fields || {}).map(([key, value]) => `${key}: ${value}`).join(', '))}</td><td>${h(user.disabled ? 'Disabled' : 'Enabled')}</td><td>${esc(user.created_at ? new Date(user.created_at).toLocaleString() : '')}</td><td><button type="button" data-slot="button" data-variant="secondary" data-user-account-action="edit" data-user-account-id="${esc(user.id)}">${h('Edit')}</button><button type="button" data-slot="button" data-variant="secondary" data-user-account-action="password" data-user-account-id="${esc(user.id)}">${h('Reset password')}</button><button type="button" data-slot="button" data-variant="secondary" data-user-account-action="sessions" data-user-account-id="${esc(user.id)}">${h('Sessions')}</button><button type="button" data-slot="button" data-variant="secondary" data-user-account-action="delete" data-user-account-id="${esc(user.id)}" data-user-account-identifier="${esc(user.identifier)}">${h('Delete')}</button></td></tr>`).join('')}</tbody></table>` : `<p class="state">${h('No accounts in this user table.')}</p>`;
     } catch (error) {
       accounts.innerHTML = `<p class="error" role="alert">${esc(error.message)}</p>`;
     }
   };
   if (select) select.onchange = () => loadAccounts(select.value);
+  if (addAccount) addAccount.onclick = async () => {
+    if (!select.value) return;
+    try {
+      showAccountForm(await api(collectionURL(select.value)));
+    } catch (error) {
+      editor.innerHTML = `<p class="error" role="alert">${esc(error.message)}</p>`;
+    }
+  };
+  if (accounts) accounts.onclick = async event => {
+    const button = event.target.closest('[data-user-account-action]');
+    if (!button || !select.value) return;
+    const collectionID = select.value;
+    const userID = button.dataset.userAccountId;
+    try {
+      if (button.dataset.userAccountAction === 'edit') {
+        const [collection, user] = await Promise.all([api(collectionURL(collectionID)), api(userURL(collectionID, userID))]);
+        showAccountForm(collection, user);
+      } else if (button.dataset.userAccountAction === 'password') {
+        showPasswordForm(collectionID, userID);
+      } else if (button.dataset.userAccountAction === 'sessions') {
+        await showSessions(collectionID, userID);
+      } else if (button.dataset.userAccountAction === 'delete' && confirm(t('Delete account {identifier}?', {identifier: button.dataset.userAccountIdentifier}))) {
+        await api(userURL(collectionID, userID), {method: 'DELETE'});
+        closeEditor();
+        await loadAccounts(collectionID);
+      }
+    } catch (error) {
+      editor.innerHTML = `<p class="error" role="alert">${esc(error.message)}</p>`;
+    }
+  };
   try {
     const rows = await api(loginCollectionsEndpoint);
     const list = Array.isArray(rows) ? rows : [];
@@ -43,6 +167,7 @@ async function userTablesPanel() {
       const serviceTables = list.filter(item => item.id !== '_admin');
       select.innerHTML = serviceTables.length ? serviceTables.map(item => `<option value="${esc(item.id)}">${esc(item.name)} (${esc(item.id)})</option>`).join('') : `<option>${h('No user tables yet.')}</option>`;
       select.disabled = serviceTables.length === 0;
+      if (addAccount) addAccount.disabled = serviceTables.length === 0;
       if (serviceTables.length) {
         select.value = serviceTables[0].id;
         await loadAccounts(serviceTables[0].id);
