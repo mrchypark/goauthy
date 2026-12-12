@@ -211,7 +211,7 @@ func TestFedCMRuntimeRejectsLegacyEmptyPeerSession(t *testing.T) {
 
 func TestFedCMRuntimeDisabledWhenConfigUnset(t *testing.T) {
 	t.Parallel()
-	runtime, err := fedcmRuntimeFromEnv(func(string) string { return "" }, nil, nil, "https://issuer.example.test", nil, nil)
+	runtime, err := fedcmRuntimeFromEnv(func(string) string { return "" }, nil, nil, "https://issuer.example.test", nil, nil, nil)
 	if err != nil || runtime != nil {
 		t.Fatalf("runtime=%#v err=%v", runtime, err)
 	}

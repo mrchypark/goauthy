@@ -183,6 +183,9 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 		}
 	}
 	clientID, subject := request.GetClient().GetID(), request.GetSession().GetSubject()
+	if isUserTableSubject(subject) {
+		return reject("table_subject", nil)
+	}
 	policy, policySet, err := s.clientGroupPolicy(r.Context(), clientID)
 	if err != nil {
 		return reject("client_group_policy", err)

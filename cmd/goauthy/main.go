@@ -1142,6 +1142,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	if err := loginCollectionHandler.ConfigureOIDCAuthorization(oauthServer, loginCollections); err != nil {
+		return fmt.Errorf("configure user table authorization: %w", err)
+	}
+	loginHandler.SetUserTableAuthorization(loginCollectionHandler.StartOIDCAuthorization)
 	loginHandler.SetPolicy(loginPolicyStore)
 	loginHandler.SetClientNameResolver(func(ctx context.Context, id string) (string, error) {
 		managed, err := managedClients.GetWithGuard(ctx, id, func() (string, []any) { return "1", nil })
@@ -1363,7 +1367,13 @@ func run() (err error) {
 	}
 	logoutHandler.SetBrandResolver(commonBrand)
 	logoutHandler.SetClientBrandResolver(clientBrand)
-	fedcmRuntime, err := fedcmRuntimeFromEnv(os.Getenv, db, keyring, issuer, browserStore, identityStore)
+	fedcmRuntime, err := fedcmRuntimeFromEnv(os.Getenv, db, keyring, issuer, browserStore, identityStore, func(ctx context.Context, id string) (bool, error) {
+		managed, err := managedClients.GetWithGuard(ctx, id, func() (string, []any) { return "1", nil })
+		if errors.Is(err, clients.ErrNotFound) {
+			return true, nil
+		}
+		return err == nil && managed.UserTableID == oauth.AdminUserTableID, err
+	})
 	if err != nil {
 		return err
 	}
@@ -1563,6 +1573,14 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/v1/user-tables", rbacHandler.LoginCollections)
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}", rbacHandler.LoginCollection)
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/users", rbacHandler.LoginCollectionUsers)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection_id}/users", rbacHandler.LoginCollectionUserCreate)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/users/{user_id}", rbacHandler.LoginCollectionUser)
+	handler.HandleFunc("PUT /auth/v1/user-tables/{collection_id}/users/{user_id}", rbacHandler.LoginCollectionUser)
+	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}", rbacHandler.LoginCollectionUser)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection_id}/users/{user_id}/password", rbacHandler.LoginCollectionUserPassword)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions", rbacHandler.LoginCollectionUserSessions)
+	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions", rbacHandler.LoginCollectionUserSessions)
+	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions/{session_id}", rbacHandler.LoginCollectionUserSession)
 	handler.HandleFunc("PUT /auth/v1/user-tables/{collection_id}", rbacHandler.LoginCollection)
 	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}", rbacHandler.LoginCollection)
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection}/config", loginCollectionHandler.Config)
@@ -1570,6 +1588,10 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/login", loginCollectionHandler.LoginAPI)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/email-otp/request", loginCollectionHandler.RequestEmailOTPAPI)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/reauth", loginCollectionHandler.Reauthenticate)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/password", loginCollectionHandler.ChangePasswordAPI)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection}/sessions", loginCollectionHandler.SessionsAPI)
+	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection}/sessions", loginCollectionHandler.SessionsAPI)
+	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection}/sessions/{session_id}", loginCollectionHandler.SessionAPI)
 	handler.HandleFunc("POST /auth/user-tables/{collection}/reauth", loginCollectionHandler.Reauthenticate)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/register/email-otp/request", loginCollectionHandler.SignupEmailOTPAPI)
 	for _, prefix := range []string{"/auth/v1/user-tables/{collection}", "/auth/user-tables/{collection}"} {
@@ -1581,9 +1603,12 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/logout", loginCollectionHandler.LogoutAPI)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/signup", loginCollectionHandler.SignupPage)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/login", loginCollectionHandler.LoginPage)
+	handler.HandleFunc("GET /auth/user-tables/{collection}/authorize", loginCollectionHandler.AuthorizeOIDC)
+	handler.HandleFunc("POST /auth/user-tables/{collection}/authorize", loginCollectionHandler.AuthorizeOIDC)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/oidc/{provider}/start", loginCollectionHandler.OIDCStart)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/account", loginCollectionHandler.AccountPage)
 	handler.HandleFunc("POST /auth/user-tables/{collection}/{mode}", loginCollectionHandler.SubmitForm)
+	handler.HandleFunc("POST /auth/user-tables/{collection}/sessions/{session_id}", loginCollectionHandler.RevokeSessionPage)
 	handler.HandleFunc("GET /auth/v1/account/auth-collections", rbacHandler.AccountAuthCollections)
 	handler.HandleFunc("GET /auth/v1/connection-collections", rbacHandler.UserResourceAuthCollections)
 	handler.HandleFunc("GET /auth/v1/connections/{collection_id}", rbacHandler.UserResourceConnections)

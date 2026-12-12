@@ -15,6 +15,7 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	cdpwebauthn "github.com/chromedp/cdproto/webauthn"
 	"github.com/chromedp/chromedp"
+	"github.com/mrchypark/goauthy/internal/oauth"
 	"github.com/mrchypark/goauthy/internal/passkey"
 	"github.com/mrchypark/goauthy/internal/recovery"
 	"github.com/mrchypark/goauthy/internal/storage"
@@ -24,6 +25,12 @@ import (
 type capturingOTP struct {
 	*recovery.OTPService
 	subject, recipient, code string
+}
+
+type passkeyBrowserAuthorizationServer struct{ oidcAuthorizationServerStub }
+
+func (*passkeyBrowserAuthorizationServer) CompleteUserTableAuthorization(w http.ResponseWriter, r *http.Request, _, _ string, _ []string, _ time.Time, _, _ string) {
+	http.Redirect(w, r, "/oidc/done", http.StatusSeeOther)
 }
 
 func (o *capturingOTP) SendOTPForSubject(ctx context.Context, subject, email, _ string, _ time.Time) error {
@@ -141,12 +148,23 @@ func TestUserTablePasskeyBrowser(t *testing.T) {
 	mux.HandleFunc("POST /auth/user-tables/{collection}/{mode}", h.SubmitForm)
 	h.MountWebAuthnRoutes(mux)
 	mux.HandleFunc("POST /auth/user-tables/{collection}/reauth", h.Reauthenticate)
+	mux.HandleFunc("GET /auth/user-tables/{collection}/authorize", h.AuthorizeOIDC)
+	mux.HandleFunc("POST /auth/user-tables/{collection}/authorize", h.AuthorizeOIDC)
+	authorization := &passkeyBrowserAuthorizationServer{oidcAuthorizationServerStub{request: oauth.AuthorizationRequest{ClientID: "client", UserTableID: "members", RequestedScopes: []string{"openid"}, Prompt: []string{"login"}}}}
+	if err := h.ConfigureOIDCAuthorization(authorization, store); err != nil {
+		t.Fatal(err)
+	}
+	mux.HandleFunc("GET /oidc/authorize", func(w http.ResponseWriter, r *http.Request) { h.StartOIDCAuthorization(w, r, authorization.request) })
+	mux.HandleFunc("GET /oidc/done", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`<p id="oidc-complete">Signed in</p>`))
+	})
 	if err := store.ConfigureWebAuthn(passkey.Config{
 		RPID: "localhost", RPDisplayName: "GoAuthy", Origins: []string{base}, CookieKey: make([]byte, 32),
 	}); err != nil {
 		t.Fatal(err)
 	}
-	def := DefinitionInput{ID: "members", Name: "Members", Identifier: "username", RegistrationEnabled: true, Fields: []Field{}, AuthMethods: []string{"password", "passkey"}}
+	oidcEnabled := true
+	def := DefinitionInput{ID: "members", Name: "Members", Identifier: "username", RegistrationEnabled: true, Fields: []Field{}, AuthMethods: []string{"password", "passkey"}, OIDCEnabled: &oidcEnabled}
 	if _, err := store.CreateDefinition(ctx, def, allowAll()); err != nil {
 		t.Fatal(err)
 	}
@@ -204,6 +222,8 @@ func TestUserTablePasskeyBrowser(t *testing.T) {
 	run("register a resident passkey",
 		chromedp.SetValue(`#table-passkey-register input[name=name]`, keyName),
 		chromedp.Click("#table-passkey-register button", chromedp.ByQuery), chromedp.WaitReady("[data-passkey-remove]", chromedp.ByQuery))
+	run("complete forced OIDC login with a passkey", chromedp.Navigate(base+"/oidc/authorize?client_id=client"), chromedp.WaitVisible("#table-passkey-login", chromedp.ByQuery), chromedp.Click("#table-passkey-login", chromedp.ByQuery), chromedp.WaitVisible("#oidc-complete", chromedp.ByQuery))
+	run("return to account", chromedp.Navigate(root+"members/account"), chromedp.WaitReady("[data-passkey-remove]", chromedp.ByQuery))
 	run("sign out", chromedp.Click(`form[action$="/logout"] button`, chromedp.ByQuery), chromedp.WaitVisible("#table-passkey-login", chromedp.ByQuery))
 	run("reject a passkey from another table", chromedp.Navigate(root+"other/login"), chromedp.Click("#table-passkey-login", chromedp.ByQuery),
 		chromedp.Poll(`document.querySelector("#table-passkey-status").textContent === "Could not sign in with this passkey."`, nil))

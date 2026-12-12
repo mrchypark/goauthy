@@ -3,23 +3,25 @@ const device = 'urn:ietf:params:oauth:grant-type:device_code';
 const elements = new Map(), calls = [];
 const decode = s => s.replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
 const get = id => elements.get(id) || null;
+const nodeList = items => ({length: items.length, item: i => items[i] || null, forEach: callback => items.forEach(callback), *[Symbol.iterator]() { yield* items; }});
 const buttons = () => [...elements.values()].filter(e => e.tagName === 'BUTTON');
 const controls = () => [...elements.values()].filter(e => ['BUTTON', 'INPUT', 'TEXTAREA', 'SELECT'].includes(e.tagName));
-let current, handler;
+let current, handler, rendered = '';
 const ctx = {
   console, location: {href: ''}, encodeURIComponent,
   esc: s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])),
   confirm: s => { assert.equal(s, 'Delete client c1 permanently?'); return true; },
   document: {getElementById: get, querySelectorAll(selector) {
-    if (selector === '#client-form button') return buttons();
-    if (selector === '#client-form input, #client-form select, #client-form textarea, #client-form button') return controls();
-    if (selector === '[data-client-flow]') return [...elements.values()].filter(e => e.dataset.clientFlow);
-    if (selector === '[data-client-flow]:checked') return [...elements.values()].filter(e => e.dataset.clientFlow && e.checked);
+    if (selector === '#client-form button') return nodeList(buttons());
+    if (selector === '#client-form input, #client-form select, #client-form textarea, #client-form button') return nodeList(controls());
+    if (selector === '[data-client-flow]') return nodeList([...elements.values()].filter(e => e.dataset.clientFlow));
+    if (selector === '[data-client-flow]:checked') return nodeList([...elements.values()].filter(e => e.dataset.clientFlow && e.checked));
     throw Error('Unexpected selector: ' + selector);
   }},
   // Bounded form fixture, not a browser substitute: missing IDs return null,
   // rerender discards removed controls, and native input defaults survive.
   shell(_title, _hint, html) {
+    rendered = html;
     elements.clear();
     for (const m of html.matchAll(/<(\w+)\b([^>]*\bid="([^"]+)"[^>]*)>/g)) {
       const attrs = m[2], tag = m[1].toUpperCase();
@@ -34,11 +36,12 @@ const ctx = {
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(__dirname + '/clients.js', 'utf8'), ctx);
 const submit = () => get('client-form').onsubmit({preventDefault() {}});
-const fixture = confidential => ({id: 'c1', name: 'One', confidential, enabled: true, revision: 7,
+const fixture = confidential => ({id: 'c1', name: 'One', confidential, enabled: true, revision: 7, user_table_id: '_admin',
   backchannel_logout_uri: 'https://app.example/logout', restrict_group_prefix: 'team/',
   redirect_uris: ['https://app.example/cb?a=one,two'], scopes: ['goauthy.read', 'offline_access'],
   audience: ['https://resource.example/api/one,two'], default_scopes: ['goauthy.read'], enabled_flows: ['authorization_code', 'refresh_token', device, 'urn:ietf:params:oauth:grant-type:token-exchange']});
-function normalAPI(_url, opts) {
+function normalAPI(url, opts) {
+  if (url === '/auth/v1/user-tables') return [{id: '_admin', name: 'Admin', oidc_enabled: true}, {id: 'members', name: 'Members', oidc_enabled: true}, {id: 'disabled', name: 'Disabled', oidc_enabled: false}];
   if (!opts.method) return {...current};
   if (opts.method === 'PUT') { current = {...current, ...JSON.parse(opts.body), revision: 11}; return {...current}; }
   return {revision: 1};
@@ -56,6 +59,7 @@ function normalAPI(_url, opts) {
   assert.deepEqual(JSON.parse(update.opts.body).enabled_flows, originalFlows);
   assert.deepEqual(JSON.parse(update.opts.body).redirect_uris, ['https://app.example/cb?a=one,two']);
   assert.deepEqual(JSON.parse(update.opts.body).audience, ['https://resource.example/api/one,two']);
+  assert.equal(JSON.parse(update.opts.body).user_table_id, '_admin');
   assert.equal(JSON.parse(update.opts.body).backchannel_logout_uri, current.backchannel_logout_uri);
   assert.equal(JSON.parse(update.opts.body).restrict_group_prefix, current.restrict_group_prefix);
   await submit();
@@ -64,17 +68,28 @@ function normalAPI(_url, opts) {
   get('client-device').onclick();
   assert.equal(get('client-confidential').checked, false);
   assert.equal(get('client-redirects').value, '');
-  assert.deepEqual(ctx.document.querySelectorAll('[data-client-flow]:checked').map(e => e.dataset.clientFlow), ['refresh_token', device]);
+  assert.deepEqual([...ctx.document.querySelectorAll('[data-client-flow]:checked')].map(e => e.dataset.clientFlow), ['refresh_token', device]);
   get('client-audience').value = 'https://resource.example/api/one,two';
   get('client-device').onclick();
   assert.equal(get('client-audience').value, 'https://resource.example/api/one,two');
   get('client-web').onclick();
-  assert.deepEqual(ctx.document.querySelectorAll('[data-client-flow]:checked').map(e => e.dataset.clientFlow), ['authorization_code', 'refresh_token']);
+  assert.deepEqual([...ctx.document.querySelectorAll('[data-client-flow]:checked')].map(e => e.dataset.clientFlow), ['authorization_code', 'refresh_token']);
   assert.match(get('client-scopes').value, /offline_access/);
   assert.equal(get('client-audience').value, 'https://resource.example/api/one,two');
+  assert.match(rendered, /<option value="_admin" selected>Admin<\/option>/);
+  assert.match(rendered, /Members \(members\)/);
+  assert.doesNotMatch(rendered, /Disabled \(disabled\)/);
+  get('client-user-table').value = 'members';
   get('client-id').value = 'new-client'; get('client-name').value = 'New client'; get('client-redirects').value = 'https://app.example/cb';
   await submit();
   assert.deepEqual(JSON.parse(calls.filter(c => c.opts.method === 'POST').at(-1).opts.body).audience, ['https://resource.example/api/one,two']);
+  assert.equal(JSON.parse(calls.filter(c => c.opts.method === 'POST').at(-1).opts.body).user_table_id, 'members');
+  get('client-flow-authorization_code').checked = false;
+  get('client-flow-refresh_token').checked = false;
+  get('client-flow-client_credentials').checked = true;
+  get('client-confidential').checked = true;
+  await submit();
+  assert.equal(Object.hasOwn(JSON.parse(calls.filter(c => c.opts.method === 'POST').at(-1).opts.body), 'user_table_id'), false);
   current = {...fixture(true)}; handler = normalAPI;
   await ctx.clients('c1', 'edit');
   await submit();

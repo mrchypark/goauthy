@@ -11,8 +11,9 @@ import (
 type accountExpiryContextKey struct{}
 
 type accountExpiry struct {
-	subject  string
-	deadline *int64 // Only SQL NULL is unlimited.
+	subject            string
+	deadline           *int64 // Only SQL NULL is unlimited.
+	tableSID, clientID string
 }
 
 // Replaced with the submission clock before a replicated Execute. Never send
@@ -28,6 +29,17 @@ func (s *Store) issuanceAccounts(ctx context.Context, request fosite.AccessReque
 	if err != nil {
 		return ctx, err
 	}
+	if len(subjects) == 1 && isUserTableSubject(subjects[0]) {
+		session, ok := request.GetSession().(*fosite.DefaultSession)
+		if !ok || request.GetClient() == nil {
+			return ctx, fosite.ErrInvalidGrant
+		}
+		sid, _ := session.Extra[oidcSessionIDExtra].(string)
+		ctx, err = s.bindUserTableIssuance(ctx, subjects[0], sid, request.GetClient().GetID())
+		if err != nil {
+			return ctx, err
+		}
+	}
 	if err := capAccountSession(ctx, request.GetSession(), s.now().UTC()); err != nil {
 		return ctx, err
 	}
@@ -39,6 +51,19 @@ func (s *Store) issuanceAccounts(ctx context.Context, request fosite.AccessReque
 func (s *Store) accountContext(ctx context.Context, subjects ...string) (context.Context, error) {
 	accounts := make([]accountExpiry, 0, len(subjects))
 	for _, subject := range subjects {
+		if tableID, userID, ok := parseUserTableSubject(subject); ok {
+			result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM login_collection_users u
+				JOIN login_collection_definitions d ON d.id=u.collection_id
+				WHERE u.collection_id=? AND u.id=? AND u.disabled=0 AND d.enabled=1`, Args: []any{tableID, userID}, Consistency: rhiza.ConsistencyLinearizable})
+			if err != nil {
+				return ctx, err
+			}
+			if len(result.Rows) != 1 {
+				return ctx, fosite.ErrInvalidGrant
+			}
+			accounts = append(accounts, accountExpiry{subject: subject})
+			continue
+		}
 		result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT user_expires_at_unix_ms FROM identity_users WHERE subject=? AND disabled=0`, Args: []any{subject}, Consistency: rhiza.ConsistencyLinearizable})
 		if err != nil {
 			return ctx, err
@@ -80,6 +105,20 @@ func (s *Store) validateTokenAccounts(ctx context.Context, request fosite.Reques
 	args := []any{}
 	now := s.now().UTC().UnixMilli()
 	for _, subject := range subjects {
+		if _, _, ok := parseUserTableSubject(subject); ok {
+			session, ok := request.GetSession().(*fosite.DefaultSession)
+			if !ok || session.Extra == nil {
+				return fosite.ErrInactiveToken
+			}
+			sid, _ := session.Extra[oidcSessionIDExtra].(string)
+			tableGuard, tableArgs := userTableSessionGuard(subject, sid, request.GetClient().GetID(), now)
+			if tableGuard == " AND 0" {
+				return fosite.ErrInactiveToken
+			}
+			guard += tableGuard
+			args = append(args, tableArgs...)
+			continue
+		}
 		guard += ` AND EXISTS (SELECT 1 FROM identity_users WHERE subject=? AND disabled=0
 			AND (user_expires_at_unix_ms IS NULL OR user_expires_at_unix_ms>?))`
 		args = append(args, subject, now)
@@ -144,6 +183,12 @@ func (tx *transaction) accountExpiryGuard() (string, []any) {
 	var guard string
 	var args []any
 	for _, account := range tx.accounts {
+		if isUserTableSubject(account.subject) {
+			tableGuard, tableArgs := userTableSessionGuard(account.subject, account.tableSID, account.clientID, accountExpiryCutoff{})
+			guard += tableGuard
+			args = append(args, tableArgs...)
+			continue
+		}
 		var deadline any
 		if account.deadline != nil {
 			deadline = *account.deadline

@@ -150,6 +150,16 @@ wait_ready
 second_kid=$(jwks_kid)
 [ "$second_kid" = "$first_kid" ] || { echo 'standalone restart changed the persisted JWKS kid' >&2; exit 1; }
 verify_runtime
+GOAUTHY_E2E_OIDC_USER_TABLES=1 \
+GOAUTHY_E2E_URL="http://127.0.0.1:$port" \
+GOAUTHY_E2E_BROWSER_USERNAME=admin \
+GOAUTHY_E2E_BROWSER_PASSWORD="$browser_password" \
+go test -count=1 -v ./test/e2e -run '^TestOIDCUserTableBinding$'
+GOAUTHY_E2E_USER_TABLE_ADMIN=1 \
+GOAUTHY_E2E_URL="http://127.0.0.1:$port" \
+GOAUTHY_E2E_BROWSER_USERNAME=admin \
+GOAUTHY_E2E_BROWSER_PASSWORD="$browser_password" \
+go test -count=1 -v ./test/e2e -run '^TestUserTableAccountAdministration$'
 if [ "${GOAUTHY_E2E_FORCED_LOGOUT:-0}" = 1 ]; then
 	GOAUTHY_E2E_FORCED_LOGOUT_PERSISTENCE=1 \
 	GOAUTHY_E2E_FORCED_LOGOUT_STATE="$temp_dir/forced-logout.json" \

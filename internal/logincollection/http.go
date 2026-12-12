@@ -32,17 +32,31 @@ const (
 type BrandResolver func(*http.Request) branding.Brand
 
 type Handler struct {
-	store         *Store
-	issuer        *url.URL
-	issuerPath    string
-	secureCookies bool
-	brand         BrandResolver
-	policy        *loginpolicy.Store
-	page          *template.Template
-	oidc          *OIDCService
+	store             *Store
+	issuer            *url.URL
+	issuerPath        string
+	secureCookies     bool
+	brand             BrandResolver
+	policy            *loginpolicy.Store
+	page              *template.Template
+	oidc              *OIDCService
+	oidcAuthorization ConfigureOIDCAuthorization
+	oidcRequests      OIDCAuthorizationStore
 }
 
 func (h *Handler) SetPolicy(store *loginpolicy.Store) { h.policy = store }
+
+// ConfigureOIDCAuthorization connects the user-table browser flow to the
+// OAuth server. The request store is deliberately separate from browser.Store:
+// a user-table authorization never creates or reads a global browser session.
+func (h *Handler) ConfigureOIDCAuthorization(server ConfigureOIDCAuthorization, requests OIDCAuthorizationStore) error {
+	if h == nil || server == nil || requests == nil {
+		return errors.New("OIDC authorization dependencies required")
+	}
+	h.oidcAuthorization = server
+	h.oidcRequests = requests
+	return nil
+}
 
 func NewHandler(store *Store, issuer string, brand BrandResolver) (*Handler, error) {
 	if store == nil {
@@ -300,6 +314,27 @@ func (h *Handler) AccountPage(w http.ResponseWriter, r *http.Request) {
 	data.Methods = d.AuthMethods
 	data.Nonce = newNonce()
 	data.AccountPasskeys = h.store.WebAuthnEnabled() && slices.Contains(d.AuthMethods, "passkey")
+	data.PasswordEnabled = slices.Contains(d.AuthMethods, "password")
+	switch r.URL.Query().Get("notice") {
+	case "password":
+		data.Notice = "Password updated. Other sessions were signed out."
+	case "sessions":
+		data.Notice = "Session signed out."
+	}
+	switch r.URL.Query().Get("error") {
+	case "password":
+		data.Error = "Password change failed. Check the current password and the password policy."
+	case "sessions":
+		data.Error = "The session could not be signed out."
+	}
+	if digest, digestErr := tokenDigest(cookie.Value); digestErr == nil {
+		if sessions, sessionsErr := h.store.ListUserSessions(r.Context(), collectionID, user.ID, nil); sessionsErr == nil {
+			for i := range sessions {
+				sessions[i].Current = sessions[i].ID == digest
+			}
+			data.Sessions = sessions
+		}
+	}
 	if data.AccountPasskeys {
 		data.Passkeys, _ = h.store.ListWebAuthnCredentials(r.Context(), collectionID, user.ID)
 	}
@@ -313,7 +348,7 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 	}
 	collectionID := r.PathValue("collection")
 	mode := r.PathValue("mode")
-	if mode != "signup" && mode != "login" && mode != "logout" {
+	if mode != "signup" && mode != "login" && mode != "logout" && mode != "password" {
 		h.renderError(w, r, http.StatusNotFound, "Not found", nil)
 		return
 	}
@@ -327,6 +362,15 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 		h.renderError(w, r, http.StatusForbidden, "Invalid request", &d)
 		return
 	}
+	oidcRequest := ""
+	if mode == "signup" {
+		var ok bool
+		oidcRequest, ok = h.oidcSignupContinuation(r, collectionID)
+		if !ok {
+			h.renderError(w, r, http.StatusForbidden, "Invalid authorization request", &d)
+			return
+		}
+	}
 	switch mode {
 	case "signup":
 		if !h.allowAttempt(w, r, true, false) {
@@ -335,7 +379,7 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 		identifier := r.FormValue("identifier")
 		if r.FormValue("send_code") == "1" {
 			_ = h.store.RequestSignupEmailOTP(r.Context(), collectionID, identifier, preferredLanguage(r))
-			h.renderForm(w, r, http.StatusOK, d, mode, "", map[string]string{"identifier": identifier, "notice": "If registration is available, a code was sent."})
+			h.renderSignupForm(w, r, http.StatusOK, d, "", map[string]string{"identifier": identifier, "notice": "If registration is available, a code was sent."}, oidcRequest)
 			return
 		}
 		values := map[string]any{}
@@ -343,7 +387,7 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 			raw := r.FormValue(field.Name)
 			parsed, fieldErr := parseFormField(field, raw)
 			if fieldErr != nil {
-				h.renderForm(w, r, http.StatusBadRequest, d, "signup", "Check the highlighted fields", map[string]string{"identifier": identifier})
+				h.renderSignupForm(w, r, http.StatusBadRequest, d, "Check the highlighted fields", map[string]string{"identifier": identifier}, oidcRequest)
 				return
 			}
 			if parsed != nil {
@@ -360,11 +404,19 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 			} else if errors.Is(err, ErrInvalid) {
 				message = "Check the identifier, password, and required fields"
 			}
-			h.renderForm(w, r, http.StatusBadRequest, d, mode, message, map[string]string{"identifier": identifier})
+			h.renderSignupForm(w, r, http.StatusBadRequest, d, message, map[string]string{"identifier": identifier}, oidcRequest)
 			return
 		}
 		if created.APIKey != "" {
-			h.renderPage(w, http.StatusCreated, pageData{Brand: h.resolveBrand(r), Collection: d, User: &created, Mode: "created", APIKey: created.APIKey, IssuerPath: h.issuerPath, SignupURL: h.basePath(collectionID) + "/signup", LoginURL: h.basePath(collectionID) + "/login", HomeURL: h.issuerPath + "/"})
+			loginURL := h.basePath(collectionID) + "/login"
+			if oidcRequest != "" {
+				loginURL = h.oidcAuthorizationAction(collectionID, oidcRequest)
+			}
+			h.renderPage(w, http.StatusCreated, pageData{Brand: h.resolveBrand(r), Collection: d, User: &created, Mode: "created", APIKey: created.APIKey, IssuerPath: h.issuerPath, SignupURL: h.basePath(collectionID) + "/signup", LoginURL: loginURL, HomeURL: h.issuerPath + "/"})
+			return
+		}
+		if oidcRequest != "" {
+			h.redirect(w, r, h.oidcAuthorizationAction(collectionID, oidcRequest))
 			return
 		}
 		h.redirect(w, r, h.basePath(collectionID)+"/login")
@@ -407,10 +459,41 @@ func (h *Handler) SubmitForm(w http.ResponseWriter, r *http.Request) {
 		h.redirect(w, r, h.basePath(collectionID)+"/account")
 	case "logout":
 		if cookie, err := r.Cookie(h.sessionCookieName(collectionID)); err == nil {
-			_ = h.store.RevokeToken(r.Context(), collectionID, cookie.Value)
+			if err := h.store.RevokeToken(r.Context(), collectionID, cookie.Value); err != nil && err != ErrUnauthorized {
+				h.renderError(w, r, http.StatusServiceUnavailable, "Sign out failed", &d)
+				return
+			}
 		}
 		h.clearSessionCookie(w, collectionID)
 		h.redirect(w, r, h.basePath(collectionID)+"/login")
+	case "password":
+		if !h.allowAttempt(w, r, false, true) {
+			return
+		}
+		cookie, err := r.Cookie(h.sessionCookieName(collectionID))
+		if err != nil {
+			h.redirect(w, r, h.basePath(collectionID)+"/login")
+			return
+		}
+		user, err := h.store.UserForToken(r.Context(), collectionID, cookie.Value)
+		if err != nil {
+			h.redirect(w, r, h.basePath(collectionID)+"/login")
+			return
+		}
+		digest, err := tokenDigest(cookie.Value)
+		if err != nil {
+			h.redirect(w, r, h.basePath(collectionID)+"/login")
+			return
+		}
+		if r.FormValue("new_password") != r.FormValue("new_password_confirmation") {
+			h.redirect(w, r, h.basePath(collectionID)+"/account?error=password")
+			return
+		}
+		if err := h.store.ChangePassword(r.Context(), collectionID, user.ID, digest, r.FormValue("current_password"), r.FormValue("new_password")); err != nil {
+			h.redirect(w, r, h.basePath(collectionID)+"/account?error=password")
+			return
+		}
+		h.redirect(w, r, h.basePath(collectionID)+"/account?notice=password")
 	}
 }
 
@@ -423,6 +506,15 @@ func (h *Handler) formPage(w http.ResponseWriter, r *http.Request, mode string) 
 	d, err := h.store.PublicDefinition(r.Context(), collectionID)
 	if err != nil || mode == "signup" && !d.RegistrationEnabled {
 		h.renderError(w, r, http.StatusNotFound, "User table not found", nil)
+		return
+	}
+	if mode == "signup" {
+		oidcRequest, ok := h.oidcSignupContinuation(r, collectionID)
+		if !ok {
+			h.renderError(w, r, http.StatusForbidden, "Invalid authorization request", &d)
+			return
+		}
+		h.renderSignupForm(w, r, http.StatusOK, d, "", nil, oidcRequest)
 		return
 	}
 	h.renderForm(w, r, http.StatusOK, d, mode, "", nil)
@@ -456,14 +548,35 @@ type pageData struct {
 	SignupEmailOTP    bool
 	EmailVerification bool
 	AccountPasskeys   bool
+	OIDCRequest       string
+	OIDCConsent       bool
+	OIDCScopes        []string
+	Sessions          []SessionInfo
+	PasswordEnabled   bool
 }
 
 func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int, d Definition, mode, message string, values map[string]string) {
+	h.renderFormWithOIDCSignup(w, r, status, d, mode, message, values, "")
+}
+
+func (h *Handler) renderSignupForm(w http.ResponseWriter, r *http.Request, status int, d Definition, message string, values map[string]string, oidcRequest string) {
+	h.renderFormWithOIDCSignup(w, r, status, d, "signup", message, values, oidcRequest)
+}
+
+func (h *Handler) renderFormWithOIDCSignup(w http.ResponseWriter, r *http.Request, status int, d Definition, mode, message string, values map[string]string, oidcRequest string) {
 	label := "Email"
 	if d.Identifier == "username" {
 		label = "Username"
 	}
-	data := pageData{Brand: h.resolveBrand(r), Collection: d, Mode: mode, Action: h.basePath(d.ID) + "/" + mode, CSRF: h.issueCSRF(w, d.ID), Error: message, Values: values, IdentifierLabel: label, IssuerPath: h.issuerPath, SignupURL: h.basePath(d.ID) + "/signup", LoginURL: h.basePath(d.ID) + "/login", HomeURL: h.issuerPath + "/"}
+	action := h.basePath(d.ID) + "/" + mode
+	signupURL := h.basePath(d.ID) + "/signup"
+	loginURL := h.basePath(d.ID) + "/login"
+	if mode == "signup" && oidcRequest != "" {
+		signupURL = h.oidcSignupURL(d.ID, oidcRequest)
+		action = signupURL
+		loginURL = h.oidcAuthorizationAction(d.ID, oidcRequest)
+	}
+	data := pageData{Brand: h.resolveBrand(r), Collection: d, Mode: mode, Action: action, CSRF: h.issueCSRF(w, d.ID), Error: message, Values: values, IdentifierLabel: label, IssuerPath: h.issuerPath, SignupURL: signupURL, LoginURL: loginURL, HomeURL: h.issuerPath + "/"}
 	data.Notice = values["notice"]
 	if mode == "login" {
 		data.Methods = d.AuthMethods
@@ -472,7 +585,7 @@ func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int,
 			data.Nonce = newNonce()
 		}
 	}
-	data.Providers = h.providerLinks(r.Context(), d, nil, "")
+	data.Providers = h.providerLinks(r.Context(), d, nil, "", oidcRequest)
 	if mode == "signup" {
 		data.Submit = "Create account"
 		data.PasswordSignup = slices.Contains(d.AuthMethods, "password")

@@ -41,6 +41,43 @@ func (s *Store) grantReauth(ctx context.Context, collectionID, userID, sessionDi
 	return err
 }
 
+func (s *Store) grantPasswordReauth(ctx context.Context, collectionID, userID, sessionDigest, verifiedPHC string) error {
+	grant := reauthGrant(collectionID, userID, sessionDigest, s.now().UTC())
+	grant.SQL += " AND EXISTS (SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.id=? AND u.collection_id=? AND u.password_phc=? AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='password'))"
+	grant.Args = append(grant.Args, userID, collectionID, verifiedPHC)
+	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+		RequestID:  "table-reauth-" + randomID(),
+		Statements: []rhiza.SQLStatement{grant},
+	})
+	return err
+}
+
+func (s *Store) grantEmailReauth(ctx context.Context, collectionID, userID, sessionDigest, verifiedIdentifier string) error {
+	grant := reauthGrant(collectionID, userID, sessionDigest, s.now().UTC())
+	grant.SQL += " AND EXISTS (SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.id=? AND u.collection_id=? AND u.identifier=? AND u.email_verified=1 AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='email_otp'))"
+	grant.Args = append(grant.Args, userID, collectionID, verifiedIdentifier)
+	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+		RequestID:  "table-reauth-" + randomID(),
+		Statements: []rhiza.SQLStatement{grant},
+	})
+	return err
+}
+
+func (s *Store) grantAPIKeyReauth(ctx context.Context, collectionID, userID, sessionDigest, verifiedDigest string) error {
+	grant := reauthGrant(collectionID, userID, sessionDigest, s.now().UTC())
+	grant.SQL += " AND EXISTS (SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.id=? AND u.collection_id=? AND u.api_key_digest=? AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='api_key'))"
+	grant.Args = append(grant.Args, userID, collectionID, verifiedDigest)
+	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+		RequestID:  "table-reauth-" + randomID(),
+		Statements: []rhiza.SQLStatement{grant},
+	})
+	return err
+}
+
+func reauthEmailOTPSubject(sessionDigest, identifier string) string {
+	return "user-table:reauth:" + sessionDigest + ":" + identifier
+}
+
 func consumeReauth(collectionID, userID, sessionDigest string, now time.Time) rhiza.SQLStatement {
 	one := int64(1)
 	return rhiza.SQLStatement{
@@ -79,7 +116,7 @@ func (h *Handler) Reauthenticate(w http.ResponseWriter, r *http.Request) {
 			h.writeStoreError(w, ErrUnauthorized)
 			return
 		}
-		subject := "user-table:reauth:" + digest
+		subject := reauthEmailOTPSubject(digest, verified.Identifier)
 		if in.SendCode {
 			if err := h.store.emailOTP.SendOTPForSubject(ctx, subject, verified.Identifier, preferredLanguage(r), h.store.now().UTC().Add(emailOTPTTL)); err != nil {
 				h.writeStoreError(w, err)
@@ -93,16 +130,18 @@ func (h *Handler) Reauthenticate(w http.ResponseWriter, r *http.Request) {
 			h.writeStoreError(w, ErrUnauthorized)
 			return
 		}
-		h.completeReauth(w, r, collectionID, user.ID, digest)
+		h.completeEmailReauth(w, r, collectionID, user.ID, digest, verified.Identifier)
 		return
 	}
 	var verified User
+	var verifiedPHC string
+	var verifiedAPIKeyDigest string
 	var err error
 	switch in.Method {
 	case "password":
-		verified, err = h.store.verifyPassword(ctx, collectionID, user.Identifier, in.Password)
+		verified, verifiedPHC, err = h.store.verifyPasswordForLogin(ctx, collectionID, user.Identifier, in.Password)
 	case "api_key":
-		verified, err = h.store.verifyAPIKey(ctx, collectionID, user.Identifier, in.APIKey)
+		verified, verifiedAPIKeyDigest, err = h.store.verifyAPIKey(ctx, collectionID, user.Identifier, in.APIKey)
 	default:
 		err = ErrInvalid
 	}
@@ -110,11 +149,43 @@ func (h *Handler) Reauthenticate(w http.ResponseWriter, r *http.Request) {
 		h.writeStoreError(w, ErrUnauthorized)
 		return
 	}
+	if in.Method == "password" {
+		h.completePasswordReauth(w, r, collectionID, user.ID, digest, verifiedPHC)
+		return
+	}
+	if in.Method == "api_key" {
+		h.completeAPIKeyReauth(w, r, collectionID, user.ID, digest, verifiedAPIKeyDigest)
+		return
+	}
 	h.completeReauth(w, r, collectionID, user.ID, digest)
 }
 
 func (h *Handler) completeReauth(w http.ResponseWriter, r *http.Request, collectionID, userID, digest string) {
 	if err := h.store.grantReauth(r.Context(), collectionID, userID, digest); err != nil {
+		h.writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) completePasswordReauth(w http.ResponseWriter, r *http.Request, collectionID, userID, digest, verifiedPHC string) {
+	if err := h.store.grantPasswordReauth(r.Context(), collectionID, userID, digest, verifiedPHC); err != nil {
+		h.writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) completeAPIKeyReauth(w http.ResponseWriter, r *http.Request, collectionID, userID, digest, verifiedDigest string) {
+	if err := h.store.grantAPIKeyReauth(r.Context(), collectionID, userID, digest, verifiedDigest); err != nil {
+		h.writeStoreError(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *Handler) completeEmailReauth(w http.ResponseWriter, r *http.Request, collectionID, userID, digest, verifiedIdentifier string) {
+	if err := h.store.grantEmailReauth(r.Context(), collectionID, userID, digest, verifiedIdentifier); err != nil {
 		h.writeStoreError(w, err)
 		return
 	}

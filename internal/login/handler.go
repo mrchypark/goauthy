@@ -154,6 +154,7 @@ type UpstreamProvider struct {
 
 // Handler wires the concrete state stores to two browser endpoints.
 type Handler struct {
+	userTableAuthorization          func(http.ResponseWriter, *http.Request, oauth.AuthorizationRequest)
 	recoveryPages, registrationPage bool
 	issuer                          string
 	browser                         *browser.Store
@@ -327,6 +328,10 @@ func (h *Handler) resolvePeerIP(r *http.Request) (string, bool) {
 	return loginpolicy.PeerIP(r.RemoteAddr)
 }
 
+func (h *Handler) SetUserTableAuthorization(start func(http.ResponseWriter, *http.Request, oauth.AuthorizationRequest)) {
+	h.userTableAuthorization = start
+}
+
 func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 	securityHeaders(w)
 	if r.Method != http.MethodGet {
@@ -337,6 +342,14 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 	request, valid := h.oauth.ValidateAuthorizationRequestForLogin(w, r)
 	h.recordAuthStage(r.Context(), metrics.AuthStageAuthorizeValidate, validateStart)
 	if !valid {
+		return
+	}
+	if request.UserTableID != "" && request.UserTableID != oauth.AdminUserTableID {
+		if h.userTableAuthorization == nil {
+			h.oauth.WriteLoginRequired(w, r)
+			return
+		}
+		h.userTableAuthorization(w, r, request)
 		return
 	}
 	var err error

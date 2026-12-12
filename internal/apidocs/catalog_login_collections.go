@@ -20,7 +20,7 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	definition := func(includeID, includeRevision bool, required ...string) *openapi3.Schema {
 		props := map[string]*openapi3.Schema{
 			"name": str, "identifier": openapi3.NewStringSchema().WithEnum("email", "username"),
-			"registration_enabled": openapi3.NewBoolSchema(), "auth_methods": methods, "provider_ids": providerIDs, "fields": fields,
+			"registration_enabled": openapi3.NewBoolSchema(), "oidc_enabled": openapi3.NewBoolSchema(), "auth_methods": methods, "provider_ids": providerIDs, "fields": fields,
 		}
 		if includeID {
 			props["id"] = str
@@ -116,6 +116,17 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	reauthOp.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Identity confirmed for one credential change in this session"))
 	reauthOp.AddResponse(http.StatusAccepted, openapi3.NewResponse().WithDescription("Email confirmation requested"))
 	browserPrefix := "/auth/user-tables/{collection}"
+	for _, route := range []struct{ method, operation, summary string }{
+		{"GET", "resumeUserTableAuthorization", "Resume a user table authorization request"},
+		{"POST", "decideUserTableAuthorization", "Submit consent for a user table authorization request"},
+	} {
+		path := browserPrefix + "/authorize"
+		add(route.method, path, route.operation, route.summary, nil, nil, public, http.StatusSeeOther)
+		op := doc.Paths.Value(path).GetOperation(route.method)
+		op.Description = "Uses the pending authorization and session cookies for this user table."
+		op.AddResponse(http.StatusOK, openapi3.NewResponse().WithDescription("Authorization interaction"))
+		op.AddResponse(http.StatusSeeOther, openapi3.NewResponse().WithDescription("Continue authorization"))
+	}
 	add("POST", browserPrefix+"/reauth", "reauthenticateLoginCollectionBrowser", "Verify the session owner's credential from the account page", reauth, nil, public, http.StatusNoContent)
 	browserReauth := doc.Paths.Value(browserPrefix + "/reauth").Post
 	browserReauth.Description = "Uses the table session cookie and same-origin X-CSRF-Token."
@@ -127,6 +138,65 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	browserEmailRequest.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Verification code requested"))
 	add("POST", browserPrefix+"/email/verify", "verifyLoginCollectionBrowserEmail", "Verify the account email from the account page", verifyEmail, user, public, http.StatusOK)
 	doc.Paths.Value(browserPrefix + "/email/verify").Post.Description = "Uses the table session cookie and same-origin X-CSRF-Token."
+	accountInput := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"identifier": str, "password": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128), "fields": openapi3.NewObjectSchema(),
+		"disabled": openapi3.NewBoolSchema(), "email_verified": openapi3.NewBoolSchema(),
+	}).WithRequired([]string{"identifier"})
+	accountInput.Description = "Creates an account without the public registration policy. Password is optional and requires the password method on the table."
+	accountUpdate := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"identifier": str, "fields": openapi3.NewObjectSchema(), "disabled": openapi3.NewBoolSchema(), "email_verified": openapi3.NewBoolSchema(),
+	})
+	accountUpdate.Description = "Omitted members keep their current value. Disabling an account revokes its table and OIDC sessions."
+	accountView := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"id": str, "collection_id": str, "identifier": str, "fields": openapi3.NewObjectSchema(), "disabled": openapi3.NewBoolSchema(),
+		"email_verified": openapi3.NewBoolSchema(), "created_at": openapi3.NewDateTimeSchema(),
+	})
+	passwordReset := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"password": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128), "password_confirmation": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128),
+	}).WithRequired([]string{"password", "password_confirmation"})
+	passwordChange := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"current_password": str, "new_password": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128), "new_password_confirmation": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128),
+	}).WithRequired([]string{"new_password", "new_password_confirmation"})
+	passwordChange.Description = "An account with a password must supply current_password. An account without one must hold a fresh reauthentication proof."
+	sessionInfo := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"id": str, "created_at": openapi3.NewDateTimeSchema(), "expires_at": openapi3.NewDateTimeSchema(), "method": str, "current": openapi3.NewBoolSchema(),
+	})
+	addAccountOp := func(method, path, id, summary string, body, response *openapi3.Schema, security *openapi3.SecurityRequirements, status int) {
+		op := &openapi3.Operation{OperationID: id, Summary: summary, Tags: []string{"User tables"}, Security: security, Responses: openapi3.NewResponses()}
+		for _, name := range []string{"collection_id", "collection", "user_id", "session_id"} {
+			if strings.Contains(path, "{"+name+"}") {
+				op.AddParameter(openapi3.NewPathParameter(name).WithSchema(str))
+			}
+		}
+		if body != nil {
+			op.RequestBody = &openapi3.RequestBodyRef{Value: openapi3.NewRequestBody().WithRequired(true).WithJSONSchema(body)}
+		}
+		if response != nil {
+			resp := openapi3.NewResponse().WithDescription(http.StatusText(status))
+			if status != http.StatusNoContent {
+				resp.WithJSONSchema(response)
+			}
+			op.AddResponse(status, resp)
+		}
+		for _, code := range []int{400, 401, 404, 409, 503} {
+			op.AddResponse(code, openapi3.NewResponse().WithDescription(http.StatusText(code)))
+		}
+		doc.AddOperation(path, method, op)
+	}
+	adminUserPrefix := "/auth/v1/user-tables/{collection_id}/users"
+	addAccountOp("POST", adminUserPrefix, "createLoginCollectionAccount", "Create an account in a user table", accountInput, accountView, adminWrite, http.StatusCreated)
+	addAccountOp("GET", adminUserPrefix+"/{user_id}", "getLoginCollectionAccount", "Read one account in a user table", nil, accountView, adminRead, http.StatusOK)
+	addAccountOp("PUT", adminUserPrefix+"/{user_id}", "updateLoginCollectionAccount", "Update one account in a user table", accountUpdate, accountView, adminWrite, http.StatusOK)
+	addAccountOp("DELETE", adminUserPrefix+"/{user_id}", "deleteLoginCollectionAccount", "Delete one account and its sessions", nil, nil, adminWrite, http.StatusNoContent)
+	addAccountOp("POST", adminUserPrefix+"/{user_id}/password", "resetLoginCollectionAccountPassword", "Reset an account password and revoke its sessions", passwordReset, nil, adminWrite, http.StatusNoContent)
+	addAccountOp("GET", adminUserPrefix+"/{user_id}/sessions", "listLoginCollectionAccountSessions", "List active sessions for an account", nil, openapi3.NewArraySchema().WithItems(sessionInfo), adminRead, http.StatusOK)
+	addAccountOp("DELETE", adminUserPrefix+"/{user_id}/sessions", "revokeLoginCollectionAccountSessions", "Revoke every active session for an account", nil, nil, adminWrite, http.StatusNoContent)
+	addAccountOp("DELETE", adminUserPrefix+"/{user_id}/sessions/{session_id}", "revokeLoginCollectionAccountSession", "Revoke one active session for an account", nil, nil, adminWrite, http.StatusNoContent)
+	addAccountOp("POST", apiPrefix+"/password", "changeLoginCollectionPassword", "Change the signed-in account password", passwordChange, nil, bearer, http.StatusNoContent)
+	addAccountOp("GET", apiPrefix+"/sessions", "listLoginCollectionSessions", "List the signed-in account sessions", nil, openapi3.NewArraySchema().WithItems(sessionInfo), bearer, http.StatusOK)
+	addAccountOp("DELETE", apiPrefix+"/sessions", "revokeLoginCollectionSessions", "Revoke the other signed-in account sessions", nil, nil, bearer, http.StatusNoContent)
+	addAccountOp("DELETE", apiPrefix+"/sessions/{session_id}", "revokeLoginCollectionSession", "Revoke one signed-in account session", nil, nil, bearer, http.StatusNoContent)
+	addAccountOp("POST", browserPrefix+"/sessions/{session_id}", "revokeLoginCollectionSessionPage", "Revoke one signed-in account session from the account page", nil, nil, public, http.StatusSeeOther)
 
 	assertion := openapi3.NewObjectSchema()
 	start := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{

@@ -3,6 +3,7 @@ package upstreamprovider
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/base64"
 	"regexp"
 	"strings"
 	"time"
@@ -47,6 +48,11 @@ type Transaction struct {
 	// UserTableReauth marks a user-table OIDC flow that must produce a fresh
 	// signed authentication assertion before it can grant reauthentication.
 	UserTableReauth bool
+
+	// UserTableOIDCRequest carries the pending browser OIDC authorization token
+	// for a table login. The callback returns to that authorization after it
+	// establishes the table session.
+	UserTableOIDCRequest string
 
 	// ProviderID identifies the upstream provider (e.g., "google").
 	ProviderID string
@@ -153,6 +159,13 @@ func validUserTableBinding(tableID, linkUserID, linkSessionDigest string, reauth
 
 func validLinkSubject(subject string) bool {
 	return len(subject) <= 512 && subject != "" && strings.TrimSpace(subject) == subject
+}
+
+// validUserTableOIDCRequest accepts the opaque token emitted by the user-table
+// authorization store. It is 32 random bytes in unpadded base64url form.
+func validUserTableOIDCRequest(token string) bool {
+	decoded, err := base64.RawURLEncoding.DecodeString(token)
+	return err == nil && len(decoded) == 32 && base64.RawURLEncoding.EncodeToString(decoded) == token
 }
 
 func digestEqual(left, right string) bool {

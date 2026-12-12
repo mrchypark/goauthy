@@ -26,7 +26,7 @@ func (s *Server) UserInfoHandler() http.Handler {
 			return
 		}
 		_, token, ok := authorizationToken(r)
-		if !ok || s.oidc == nil || s.oidc.ValidateSubject == nil {
+		if !ok || s.oidc == nil {
 			writeUserInfoUnauthorized(w)
 			return
 		}
@@ -76,7 +76,7 @@ func (s *Server) UserInfoHandler() http.Handler {
 			writeUserInfoUnauthorized(w)
 			return
 		}
-		if err := s.oidc.ValidateSubject(r.Context(), subject); err != nil {
+		if err := s.validateSubject(r.Context(), subject); err != nil {
 			if oauthBackendUnavailable(err) {
 				writeOAuthServiceUnavailable(w)
 				return
@@ -106,8 +106,8 @@ func (s *Server) UserInfoHandler() http.Handler {
 		if request.GetGrantedScopes().Has(groupsScope) {
 			response["groups"] = claims.Groups
 		}
-		if s.oidc.ResolveProfile != nil && request.GetGrantedScopes().HasOneOf("profile", "email", "address", "phone") {
-			profile, profileErr := s.oidc.ResolveProfile(r.Context(), subject)
+		if request.GetGrantedScopes().HasOneOf("profile", "email", "address", "phone") {
+			profile, profileErr := s.resolveProfile(r.Context(), subject)
 			if profileErr != nil {
 				if oauthBackendUnavailable(profileErr) {
 					writeOAuthServiceUnavailable(w)

@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/mrchypark/goauthy/internal/storage"
@@ -33,6 +34,7 @@ var (
 	ErrNotFound           = errors.New("managed OAuth client not found")
 	ErrReserved           = errors.New("managed OAuth client ID is reserved")
 	idPattern             = regexp.MustCompile(`^[A-Za-z0-9._-]{2,256}$`)
+	userTableIDPattern    = regexp.MustCompile(`^[a-z][a-z0-9_-]{1,63}$`)
 )
 
 type NewRequest struct {
@@ -49,6 +51,8 @@ type NewRequest struct {
 	Audiences            []string `json:"audience"`
 	DefaultAudiences     []string `json:"default_aud"`
 	ForceMFA             bool     `json:"force_mfa"`
+	UserTableID          string   `json:"user_table_id"`
+	UserTableIDPresent   bool     `json:"-"`
 }
 type UpdateRequest struct {
 	BackchannelLogoutURI *string  `json:"backchannel_logout_uri"`
@@ -65,6 +69,8 @@ type UpdateRequest struct {
 	Audiences            []string `json:"audience"`
 	DefaultAudiences     []string `json:"default_aud"`
 	ForceMFA             bool     `json:"force_mfa"`
+	UserTableID          string   `json:"user_table_id"`
+	UserTableIDPresent   bool     `json:"-"`
 }
 type Client struct {
 	BackchannelLogoutURI *string  `json:"backchannel_logout_uri"`
@@ -84,7 +90,8 @@ type Client struct {
 	Generation           string   `json:"-"`
 	SecretHash           []byte   `json:"-"`
 	secretEnvelope       []byte
-	ForceMFA             bool `json:"force_mfa"`
+	ForceMFA             bool   `json:"force_mfa"`
+	UserTableID          string `json:"user_table_id"`
 }
 type Store struct {
 	db       storage.Database
@@ -168,15 +175,24 @@ func (s *Store) CreateWithGuard(ctx context.Context, in NewRequest, authority fu
 		return Client{}, err
 	}
 	scopes, defaults, grants := managedDefaults(in)
-	c := Client{BackchannelLogoutURI: in.BackchannelLogoutURI, RestrictGroupPrefix: in.RestrictGroupPrefix, ClientURI: in.ClientURI, ID: in.ID, Name: in.Name, Confidential: in.Confidential, RedirectURIs: append([]string{}, in.RedirectURIs...), Enabled: true, Scopes: scopes, DefaultScopes: defaults, GrantTypes: grants, Audiences: append([]string{}, in.Audiences...), DefaultAudiences: append([]string{}, in.DefaultAudiences...), Revision: 1, Generation: randomGeneration(), ForceMFA: in.ForceMFA}
+	userTableID := in.UserTableID
+	if !in.UserTableIDPresent && userTableID == "" {
+		if !machineOnly(grants) {
+			userTableID = "_admin"
+		}
+	}
+	if err := validateUserTableBinding(userTableID, grants, in.ForceMFA, in.RestrictGroupPrefix); err != nil {
+		return Client{}, err
+	}
+	c := Client{BackchannelLogoutURI: in.BackchannelLogoutURI, RestrictGroupPrefix: in.RestrictGroupPrefix, ClientURI: in.ClientURI, ID: in.ID, Name: in.Name, Confidential: in.Confidential, RedirectURIs: append([]string{}, in.RedirectURIs...), Enabled: true, Scopes: scopes, DefaultScopes: defaults, GrantTypes: grants, Audiences: append([]string{}, in.Audiences...), DefaultAudiences: append([]string{}, in.DefaultAudiences...), Revision: 1, Generation: randomGeneration(), ForceMFA: in.ForceMFA, UserTableID: userTableID}
 	if in.Confidential {
 		if err := sealSecret(s, &c); err != nil {
 			return Client{}, err
 		}
 	}
 	meta, _ := json.Marshal(c.metadata())
-	q := append([]any{c.ID, c.Generation, c.Revision, 1, 0, string(meta), c.SecretHash, c.secretEnvelope, boolInt(c.ForceMFA), c.ID}, args...)
-	request := rhiza.ExecuteRequest{RequestID: "managed-client-create-" + randomID(), SQL: "INSERT INTO managed_oauth_clients(id,generation,revision,enabled,deleted,metadata_json,secret_hash,secret_envelope,force_mfa) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM dynamic_oauth_clients WHERE client_id=?) AND (" + guard + ")", Args: q}
+	q := append([]any{c.ID, c.Generation, c.Revision, 1, 0, string(meta), c.SecretHash, c.secretEnvelope, boolInt(c.ForceMFA), c.ID, c.UserTableID, c.UserTableID}, args...)
+	request := rhiza.ExecuteRequest{RequestID: "managed-client-create-" + randomID(), SQL: "INSERT INTO managed_oauth_clients(id,generation,revision,enabled,deleted,metadata_json,secret_hash,secret_envelope,force_mfa) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM dynamic_oauth_clients WHERE client_id=?) AND (?='' OR EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=? AND enabled=1 AND oidc_enabled=1)) AND (" + guard + ")", Args: q}
 	res, err := s.execute(ctx, request, in.Confidential)
 	if err != nil {
 		return Client{}, err
@@ -226,9 +242,20 @@ func (s *Store) updateWithGuard(ctx context.Context, id string, rev int64, in Up
 		c.DefaultAudiences = append([]string{}, in.DefaultAudiences...)
 	}
 	c.ForceMFA = in.ForceMFA
+	if in.UserTableIDPresent {
+		c.UserTableID = in.UserTableID
+	} else if machineOnly(c.GrantTypes) {
+		c.UserTableID = ""
+	} else if c.UserTableID == "" {
+		c.UserTableID = "_admin"
+	}
+	if err := validateUserTableBinding(c.UserTableID, c.GrantTypes, c.ForceMFA, c.RestrictGroupPrefix); err != nil {
+		return Client{}, err
+	}
 	c.Revision = rev + 1
 	c.Generation = old.Generation
-	if !slices.Equal(c.Audiences, old.Audiences) || !slices.Equal(c.DefaultAudiences, old.DefaultAudiences) || old.Confidential != in.Confidential || old.Enabled && !in.Enabled {
+	bindingChanged := c.UserTableID != old.UserTableID
+	if bindingChanged || !slices.Equal(c.Audiences, old.Audiences) || !slices.Equal(c.DefaultAudiences, old.DefaultAudiences) || old.Confidential != in.Confidential || old.Enabled && !in.Enabled {
 		c.Generation = randomGeneration()
 	}
 	if forceRotate {
@@ -255,9 +282,30 @@ func (s *Store) updateWithGuard(ctx context.Context, id string, rev int64, in Up
 		c.secretEnvelope = old.secretEnvelope
 	}
 	meta, _ := json.Marshal(c.metadata())
-	q := append([]any{c.Generation, c.Revision, boolInt(c.Enabled), string(meta), c.SecretHash, c.secretEnvelope, boolInt(c.ForceMFA), id, rev}, args...)
+	q := append([]any{c.Generation, c.Revision, boolInt(c.Enabled), string(meta), c.SecretHash, c.secretEnvelope, boolInt(c.ForceMFA), id, rev, c.UserTableID, c.UserTableID}, args...)
 	one := int64(1)
-	statements := []rhiza.SQLStatement{{SQL: "UPDATE managed_oauth_clients SET generation=?,revision=?,enabled=?,metadata_json=?,secret_hash=?,secret_envelope=?,force_mfa=? WHERE id=? AND revision=? AND deleted=0 AND (" + guard + ") RETURNING id", Args: q, WantRows: true, ExpectedReturnedRows: &one}}
+	statements := []rhiza.SQLStatement{{SQL: "UPDATE managed_oauth_clients SET generation=?,revision=?,enabled=?,metadata_json=?,secret_hash=?,secret_envelope=?,force_mfa=? WHERE id=? AND revision=? AND deleted=0 AND (?='' OR EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=? AND enabled=1 AND oidc_enabled=1)) AND (" + guard + ") RETURNING id", Args: q, WantRows: true, ExpectedReturnedRows: &one}}
+	if bindingChanged {
+		now := time.Now().UTC().UnixMilli()
+		statements = append(statements,
+			rhiza.SQLStatement{SQL: `INSERT INTO oidc_backchannel_deliveries
+				(event_id,client_id,sid,logout_uri,allow_private,allow_http,attempts,next_attempt_at_unix_ms,created_at_unix_ms)
+				SELECT 'client-rebind:' || sc.sid || ':' || ?, sc.client_id, sc.sid, sc.logout_uri, sc.allow_private, sc.allow_http, 0, ?, ?
+				FROM oidc_session_clients sc
+				WHERE sc.client_id=? AND sc.logout_uri<>'' AND (
+					EXISTS (SELECT 1 FROM user_table_oidc_sessions os WHERE os.sid=sc.sid AND os.client_id=sc.client_id AND os.revoked_at_unix_ms IS NULL)
+					OR EXISTS (SELECT 1 FROM browser_sessions bs WHERE bs.token_digest=sc.sid AND bs.revoked_at_unix_ms IS NULL)
+				)
+				ON CONFLICT(sid,client_id) DO UPDATE SET
+					event_id=excluded.event_id, logout_uri=excluded.logout_uri,
+					allow_private=excluded.allow_private, allow_http=excluded.allow_http,
+					attempts=0, next_attempt_at_unix_ms=excluded.next_attempt_at_unix_ms,
+					lease_token=NULL, lease_until_unix_ms=NULL,
+					delivered_at_unix_ms=NULL, failed_at_unix_ms=NULL, last_error=NULL,
+					created_at_unix_ms=excluded.created_at_unix_ms`, Args: []any{c.Generation, now, now, id}},
+			rhiza.SQLStatement{SQL: "UPDATE user_table_oidc_sessions SET revoked_at_unix_ms=? WHERE client_id=? AND revoked_at_unix_ms IS NULL", Args: []any{now, id}},
+		)
+	}
 	for _, table := range []string{"oidc_user_clients", "oidc_session_clients"} {
 		statements = append(statements, rhiza.SQLStatement{SQL: "UPDATE " + table + " SET logout_uri=? WHERE client_id=?", Args: []any{c.GetBackchannelLogoutURI(), id}})
 	}
@@ -312,7 +360,7 @@ func (s *Store) RotateSecretWithGuard(ctx context.Context, id string, rev int64,
 	if e != nil {
 		return Client{}, e
 	}
-	return s.updateWithGuard(ctx, id, rev, UpdateRequest{ClientURI: c.ClientURI, BackchannelLogoutURI: c.BackchannelLogoutURI, RestrictGroupPrefix: c.RestrictGroupPrefix, Name: c.Name, Confidential: true, RedirectURIs: c.RedirectURIs, Enabled: c.Enabled, Scopes: c.Scopes, DefaultScopes: c.DefaultScopes, GrantTypes: c.GrantTypes, Audiences: c.Audiences, DefaultAudiences: c.DefaultAudiences, ForceMFA: c.ForceMFA}, authority, true)
+	return s.updateWithGuard(ctx, id, rev, UpdateRequest{ClientURI: c.ClientURI, BackchannelLogoutURI: c.BackchannelLogoutURI, RestrictGroupPrefix: c.RestrictGroupPrefix, Name: c.Name, Confidential: true, RedirectURIs: c.RedirectURIs, Enabled: c.Enabled, Scopes: c.Scopes, DefaultScopes: c.DefaultScopes, GrantTypes: c.GrantTypes, Audiences: c.Audiences, DefaultAudiences: c.DefaultAudiences, ForceMFA: c.ForceMFA, UserTableID: c.UserTableID, UserTableIDPresent: true}, authority, true)
 }
 
 func (s *Store) execute(ctx context.Context, request rhiza.ExecuteRequest, envelope bool) (rhiza.ExecuteResponse, error) {
@@ -452,7 +500,7 @@ func guardArgs(fn func() (string, []any)) (string, []any) {
 	return g, a
 }
 func (c Client) metadata() map[string]any {
-	return map[string]any{"backchannel_logout_uri": c.BackchannelLogoutURI, "restrict_group_prefix": c.RestrictGroupPrefix, "client_uri": c.ClientURI, "name": c.Name, "confidential": c.Confidential, "redirect_uris": c.RedirectURIs, "scopes": c.Scopes, "default_scopes": c.DefaultScopes, "enabled_flows": c.GrantTypes, "audience": c.Audiences, "default_aud": c.DefaultAudiences}
+	return map[string]any{"backchannel_logout_uri": c.BackchannelLogoutURI, "restrict_group_prefix": c.RestrictGroupPrefix, "client_uri": c.ClientURI, "name": c.Name, "confidential": c.Confidential, "redirect_uris": c.RedirectURIs, "scopes": c.Scopes, "default_scopes": c.DefaultScopes, "enabled_flows": c.GrantTypes, "audience": c.Audiences, "default_aud": c.DefaultAudiences, "user_table_id": c.UserTableID}
 }
 func decode(row []any) (Client, error) {
 	if len(row) != 8 {
@@ -630,6 +678,33 @@ func managedDefaults(in NewRequest) (scopes, defaults, grants []string) {
 	}
 	return
 }
+
+func machineOnly(grants []string) bool {
+	return len(grants) == 1 && grants[0] == "client_credentials"
+}
+
+func validateUserTableBinding(id string, grants []string, forceMFA bool, groupPrefix *string) error {
+	if machineOnly(grants) {
+		if id == "" {
+			return nil
+		}
+		return ErrInvalid
+	}
+	if id == "" {
+		return ErrInvalid
+	}
+	if id == "_admin" {
+		return nil
+	}
+	if !userTableIDPattern.MatchString(id) {
+		return ErrInvalid
+	}
+	if !contains(grants, "authorization_code") || contains(grants, "password") || contains(grants, "urn:ietf:params:oauth:grant-type:device_code") || contains(grants, "urn:ietf:params:oauth:grant-type:token-exchange") || forceMFA || groupPrefix != nil {
+		return ErrInvalid
+	}
+	return nil
+}
+
 func validatePolicy(confidential bool, redirects, grants, scopes, defaults []string) error {
 	if len(grants) == 0 || len(scopes) == 0 || len(defaults) == 0 {
 		return ErrInvalid

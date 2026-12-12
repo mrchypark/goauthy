@@ -95,6 +95,94 @@ func TestLoginCollectionUsersHTTP(t *testing.T) {
 	}
 }
 
+func TestLoginCollectionAccountAdministrationHTTP(t *testing.T) {
+	t.Parallel()
+	h, store, cookie, csrf := membershipHTTPFixture(t)
+	loginStore := logincollection.NewStore(store.db)
+	if err := h.BindLoginCollections(loginStore); err != nil {
+		t.Fatal(err)
+	}
+	create := "{\"id\":\"members\",\"name\":\"Members\",\"identifier\":\"email\",\"registration_enabled\":false,\"auth_methods\":[\"password\"],\"provider_ids\":[],\"fields\":[{\"name\":\"display_name\",\"type\":\"string\",\"required\":true,\"max_length\":64}]}"
+	request := authCollectionRequest(http.MethodPost, "/auth/v1/user-tables", create, cookie, csrf)
+	response := httptest.NewRecorder()
+	h.LoginCollections(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create table status=%d body=%s", response.Code, response.Body.String())
+	}
+	paths := map[string]string{"collection_id": "members"}
+	body := "{\"identifier\":\"Admin@Example.Test\",\"password\":\"X7!cobalt-river\",\"fields\":{\"display_name\":\"Admin\"}}"
+	request = authCollectionRequestWithPath(http.MethodPost, "/auth/v1/user-tables/members/users", body, cookie, csrf, paths)
+	response = httptest.NewRecorder()
+	h.LoginCollectionUserCreate(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("create account status=%d body=%s", response.Code, response.Body.String())
+	}
+	var created logincollection.User
+	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil || created.ID == "" || created.Identifier != "admin@example.test" {
+		t.Fatalf("created=%+v err=%v", created, err)
+	}
+	paths["user_id"] = created.ID
+	request = authCollectionRequestWithPath(http.MethodGet, "/auth/v1/user-tables/members/users/"+created.ID, "", cookie, "", paths)
+	response = httptest.NewRecorder()
+	h.LoginCollectionUser(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "\"email_verified\":false") {
+		t.Fatalf("read account status=%d body=%s", response.Code, response.Body.String())
+	}
+	update := "{\"disabled\":true,\"email_verified\":true}"
+	request = authCollectionRequestWithPath(http.MethodPut, "/auth/v1/user-tables/members/users/"+created.ID, update, cookie, csrf, paths)
+	response = httptest.NewRecorder()
+	h.LoginCollectionUser(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "\"disabled\":true") {
+		t.Fatalf("update account status=%d body=%s", response.Code, response.Body.String())
+	}
+	enable := "{\"disabled\":false}"
+	request = authCollectionRequestWithPath(http.MethodPut, "/auth/v1/user-tables/members/users/"+created.ID, enable, cookie, csrf, paths)
+	response = httptest.NewRecorder()
+	h.LoginCollectionUser(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("enable account status=%d body=%s", response.Code, response.Body.String())
+	}
+	if _, err := loginStore.Authenticate(request.Context(), "members", "admin@example.test", "X7!cobalt-river"); err != nil {
+		t.Fatal(err)
+	}
+	request = authCollectionRequestWithPath(http.MethodGet, "/auth/v1/user-tables/members/users/"+created.ID+"/sessions", "", cookie, "", paths)
+	response = httptest.NewRecorder()
+	h.LoginCollectionUserSessions(response, request)
+	if response.Code != http.StatusOK || strings.Contains(response.Body.String(), "\"access_token\"") {
+		t.Fatalf("sessions status=%d body=%s", response.Code, response.Body.String())
+	}
+	var sessions []logincollection.SessionInfo
+	if err := json.Unmarshal(response.Body.Bytes(), &sessions); err != nil || len(sessions) != 1 {
+		t.Fatalf("sessions=%+v err=%v", sessions, err)
+	}
+	paths["session_id"] = sessions[0].ID
+	request = authCollectionRequestWithPath(http.MethodDelete, "/auth/v1/user-tables/members/users/"+created.ID+"/sessions/"+sessions[0].ID, "", cookie, csrf, paths)
+	response = httptest.NewRecorder()
+	h.LoginCollectionUserSession(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("revoke session status=%d body=%s", response.Code, response.Body.String())
+	}
+	password := "{\"password\":\"X8!copper-river\",\"password_confirmation\":\"X8!copper-river\"}"
+	request = authCollectionRequestWithPath(http.MethodPost, "/auth/v1/user-tables/members/users/"+created.ID+"/password", password, cookie, csrf, paths)
+	response = httptest.NewRecorder()
+	h.LoginCollectionUserPassword(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("reset password status=%d body=%s", response.Code, response.Body.String())
+	}
+	if _, err := loginStore.Authenticate(request.Context(), "members", "admin@example.test", "X8!copper-river"); err != nil {
+		t.Fatal(err)
+	}
+	request = authCollectionRequestWithPath(http.MethodDelete, "/auth/v1/user-tables/members/users/"+created.ID, "", cookie, csrf, paths)
+	response = httptest.NewRecorder()
+	h.LoginCollectionUser(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("delete account status=%d body=%s", response.Code, response.Body.String())
+	}
+	if _, err := loginStore.Authenticate(request.Context(), "members", "admin@example.test", "X8!copper-river"); err == nil {
+		t.Fatal("deleted account still authenticates")
+	}
+}
+
 func TestLoginCollectionProviderOptionsHTTP(t *testing.T) {
 	t.Parallel()
 	h, store, cookie, _ := membershipHTTPFixture(t)

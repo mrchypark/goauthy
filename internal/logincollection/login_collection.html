@@ -8,6 +8,19 @@
 {{if eq .Mode "account"}}
 <h1 class="auth-account-identifier">{{.User.Identifier}}</h1>
 <dl>{{range $field := .Collection.Fields}}<dt>{{if $field.Label}}{{$field.Label}}{{else}}{{$field.Name}}{{end}}</dt><dd>{{loginCollectionValue $.User.Fields $field.Name}}</dd>{{end}}</dl>
+{{if .PasswordEnabled}}
+<section aria-labelledby="table-password-title">
+<h2 id="table-password-title">Change password</h2>
+<form method="post" action="{{.IssuerPath}}/auth/user-tables/{{.Collection.ID}}/password">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>Current password<input name="current_password" type="password" autocomplete="current-password"></label>
+<label>New password<input name="new_password" type="password" autocomplete="new-password" required></label>
+<label>Confirm new password<input name="new_password_confirmation" type="password" autocomplete="new-password" required></label>
+<button type="submit">Update password</button>
+</form>
+<p class="hint">Leave the current password empty after confirming your identity with a provider or passkey.</p>
+</section>
+{{end}}
 {{if .Providers}}<section class="provider-options" aria-label="Identity providers"><div class="auth-divider"><span>Identity providers</span></div><div class="provider-list">{{range .Providers}}{{$display := providerPresentation .Name .LogoURL $.IssuerPath}}{{if .Linked}}<span class="provider-button provider-button--connected" aria-disabled="true"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">{{$display.Name}} connected</span></span>{{else}}<a class="provider-button" data-provider-brand="{{$display.Brand}}" href="{{.URL}}"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">Connect {{$display.Name}}</span></a>{{end}}{{end}}</div></section>{{end}}
 {{if .EmailVerification}}
 <section aria-labelledby="table-email-title">
@@ -48,6 +61,16 @@
 <p role="status" id="table-passkey-status"></p>
 </section>
 {{end}}
+{{if .Sessions}}
+<section aria-labelledby="table-sessions-title">
+<h2 id="table-sessions-title">Active sessions</h2>
+<ul>
+{{range .Sessions}}<li>{{.Method}} {{.CreatedAt}}{{if .Current}} (this device){{end}}
+<form method="post" action="{{$.IssuerPath}}/auth/user-tables/{{$.Collection.ID}}/sessions/{{.ID}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button type="submit">Sign out</button></form></li>
+{{end}}
+</ul>
+</section>
+{{end}}
 <form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
 {{else if eq .Mode "created"}}
 <h1>Account created</h1>
@@ -56,6 +79,11 @@
 <p><a data-slot="button" href="{{.LoginURL}}">Sign in</a></p>
 {{else}}
 <h1>{{if eq .Mode "signup"}}Create account{{else}}Sign in{{end}}</h1>
+{{if .OIDCConsent}}
+<p>Approve access to your account.</p>
+<p>{{range .OIDCScopes}}<span>{{.}}</span> {{end}}</p>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="request" value="{{.OIDCRequest}}"><button name="decision" value="allow" type="submit">Allow</button><button name="decision" value="deny" type="submit">Deny</button></form>
+{{else}}
 {{if eq .Mode "signup"}}
 {{if .LocalSignup}}
 {{if .SignupEmailOTP}}
@@ -85,13 +113,13 @@
 {{end}}
 {{else}}
 {{range .Methods}}{{if or (eq . "password") (eq . "api_key")}}
-<form method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="method" value="{{.}}">
+<form method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">{{if $.OIDCRequest}}<input type="hidden" name="request" value="{{$.OIDCRequest}}">{{end}}<input type="hidden" name="method" value="{{.}}">
 <label>{{$.IdentifierLabel}}<input name="identifier" type="{{if eq $.Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254"></label>
 {{if eq . "password"}}<label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in with password</button>
 {{else}}<label>API key<input name="api_key" type="password" autocomplete="off" required></label><button type="submit">Sign in with API key</button>{{end}}</form>{{end}}{{end}}
 {{if .EmailOTP}}
 <form method="post" action="{{.Action}}">
-<input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="method" value="email_otp">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">{{if .OIDCRequest}}<input type="hidden" name="request" value="{{.OIDCRequest}}">{{end}}<input type="hidden" name="method" value="email_otp">
 <label>Email<input name="identifier" type="email" autocomplete="username" required maxlength="254" value="{{index .Values "identifier"}}"></label>
 {{if index .Values "identifier"}}
 <label>Email code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></label>
@@ -111,11 +139,13 @@
 {{end}}
 {{if .Providers}}<section class="provider-options" aria-label="Other sign-in options"><div class="auth-divider"><span>or continue with</span></div><div class="provider-list">{{range .Providers}}{{$display := providerPresentation .Name .LogoURL $.IssuerPath}}<a class="provider-button" data-provider-brand="{{$display.Brand}}" href="{{.URL}}"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">Continue with {{$display.Name}}</span></a>{{end}}</div></section>{{end}}
 {{end}}
+{{end}}
 </main>
 {{if .Nonce}}<script nonce="{{.Nonce}}">
 (() => {
   const base = {{.IssuerPath}} + "/auth/user-tables/" + {{.Collection.ID}};
   const csrf = {{.CSRF}};
+	const authorizationRequest = {{.OIDCRequest}};
   const status = document.getElementById("table-passkey-status");
   const registration = document.getElementById("table-passkey-register");
   const login = document.getElementById("table-passkey-login");
@@ -158,7 +188,8 @@
       const start = await request("webauthn/" + mode + "/start", "POST", body);
       const publicKey = parse.call(window.PublicKeyCredential, start.public_key);
       const credential = await navigator.credentials[action]({publicKey});
-      await request("webauthn/" + mode + "/finish", "POST", credential.toJSON(), start.ceremony);
+	      const finish = "webauthn/" + mode + "/finish" + (mode === "login" && authorizationRequest ? "?request=" + encodeURIComponent(authorizationRequest) : "");
+	      await request(finish, "POST", credential.toJSON(), start.ceremony);
     };
     if (mode === "reauth") {
       await confirmIdentity(reauth, ceremony, "Identity confirmed. You can change one sign-in method.");
@@ -166,7 +197,7 @@
     }
     await run(async () => {
       await ceremony();
-      window.location.assign(base + "/account");
+		window.location.assign(authorizationRequest ? base + "/authorize?request=" + encodeURIComponent(authorizationRequest) : base + "/account");
     }, mode === "login" ? "Could not sign in with this passkey." : "Could not add the passkey.");
   }
 
