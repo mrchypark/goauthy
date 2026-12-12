@@ -1142,6 +1142,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	if err := loginCollectionHandler.ConfigureOIDCAuthorization(oauthServer, loginCollections); err != nil {
+		return fmt.Errorf("configure user table authorization: %w", err)
+	}
+	loginHandler.SetUserTableAuthorization(loginCollectionHandler.StartOIDCAuthorization)
 	loginHandler.SetPolicy(loginPolicyStore)
 	loginHandler.SetClientNameResolver(func(ctx context.Context, id string) (string, error) {
 		managed, err := managedClients.GetWithGuard(ctx, id, func() (string, []any) { return "1", nil })
@@ -1363,7 +1367,13 @@ func run() (err error) {
 	}
 	logoutHandler.SetBrandResolver(commonBrand)
 	logoutHandler.SetClientBrandResolver(clientBrand)
-	fedcmRuntime, err := fedcmRuntimeFromEnv(os.Getenv, db, keyring, issuer, browserStore, identityStore)
+	fedcmRuntime, err := fedcmRuntimeFromEnv(os.Getenv, db, keyring, issuer, browserStore, identityStore, func(ctx context.Context, id string) (bool, error) {
+		managed, err := managedClients.GetWithGuard(ctx, id, func() (string, []any) { return "1", nil })
+		if errors.Is(err, clients.ErrNotFound) {
+			return true, nil
+		}
+		return err == nil && managed.UserTableID == oauth.AdminUserTableID, err
+	})
 	if err != nil {
 		return err
 	}
@@ -1581,6 +1591,8 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/logout", loginCollectionHandler.LogoutAPI)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/signup", loginCollectionHandler.SignupPage)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/login", loginCollectionHandler.LoginPage)
+	handler.HandleFunc("GET /auth/user-tables/{collection}/authorize", loginCollectionHandler.AuthorizeOIDC)
+	handler.HandleFunc("POST /auth/user-tables/{collection}/authorize", loginCollectionHandler.AuthorizeOIDC)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/oidc/{provider}/start", loginCollectionHandler.OIDCStart)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/account", loginCollectionHandler.AccountPage)
 	handler.HandleFunc("POST /auth/user-tables/{collection}/{mode}", loginCollectionHandler.SubmitForm)

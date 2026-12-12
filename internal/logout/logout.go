@@ -115,6 +115,10 @@ func validateClients(configured []Client) (map[string]map[string]struct{}, error
 // hint auto-logs out when no browser session is present or it is bound to that
 // session; a different browser session needs confirmation.
 func (e *Engine) Plan(request Request) (Decision, error) {
+	return e.plan(request, nil)
+}
+
+func (e *Engine) plan(request Request, isTableSession func(Decision) (bool, error)) (Decision, error) {
 	if e == nil || len(request.State) > maxStateLength || len(request.IDTokenHint) > maxHintLength || (request.CurrentSubject == "") != (request.CurrentSessionID == "") {
 		return Decision{}, ErrInvalidRequest
 	}
@@ -141,10 +145,20 @@ func (e *Engine) Plan(request Request) (Decision, error) {
 	if err != nil {
 		return Decision{}, err
 	}
+	decision := Decision{Action: ActionLogout, ClientID: clientID, Subject: claims.Subject, SessionID: claims.SessionID, RedirectURI: redirect}
+	if isTableSession != nil {
+		tableSession, err := isTableSession(decision)
+		if err != nil {
+			return Decision{}, err
+		}
+		if tableSession {
+			return decision, nil
+		}
+	}
 	if hasSession && (claims.Subject != request.CurrentSubject || claims.SessionID != request.CurrentSessionID) {
 		return Decision{Action: ActionConfirm, ClientID: clientID, RedirectURI: redirect}, nil
 	}
-	return Decision{Action: ActionLogout, ClientID: clientID, Subject: claims.Subject, SessionID: claims.SessionID, RedirectURI: redirect}, nil
+	return decision, nil
 }
 
 func (e *Engine) verifyHint(hint, requestedClient string) (string, oidc.IDTokenClaims, error) {

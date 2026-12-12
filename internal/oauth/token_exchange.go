@@ -60,6 +60,12 @@ func (h *tokenExchangeHandler) HandleTokenEndpointRequest(ctx context.Context, r
 	if request.GetClient().IsPublic() || (isManaged && !managed.Enabled) || (!isManaged && (h.store.client == nil || request.GetClient().GetID() != h.store.client.GetID())) {
 		return fosite.ErrUnauthorizedClient
 	}
+	if clientUserTable(request.GetClient()) != AdminUserTableID {
+		return fosite.ErrInvalidGrant
+	}
+	if request.GetSession() != nil && isUserTableSubject(request.GetSession().GetSubject()) {
+		return fosite.ErrInvalidGrant
+	}
 	form := request.GetRequestForm()
 	if !onlyExchangeFields(form) {
 		return fosite.ErrInvalidRequest
@@ -105,6 +111,9 @@ func (h *tokenExchangeHandler) HandleTokenEndpointRequest(ctx context.Context, r
 	source, signature, sourceSession, sourceExpiry, err := h.exchangePrincipal(ctx, subjectToken, now)
 	if err != nil {
 		return err
+	}
+	if isUserTableSubject(sourceSession.Subject) {
+		return fosite.ErrInvalidGrant
 	}
 	if sourceExpiry, err = h.store.accessTokenExpiry(ctx, signature); err != nil {
 		if isUnavailableErr(err) {
@@ -177,6 +186,9 @@ func (h *tokenExchangeHandler) HandleTokenEndpointRequest(ctx context.Context, r
 			return actorErr
 		}
 		actorSignature, actorExpiry = actorSignatureValue, expiry
+		if isUserTableSubject(actorSession.Subject) {
+			return fosite.ErrInvalidGrant
+		}
 		priorActor, parseErr := accessSessionActor(actorSession.Extra)
 		if parseErr != nil {
 			return fosite.ErrInvalidGrant

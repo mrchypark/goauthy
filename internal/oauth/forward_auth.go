@@ -26,7 +26,7 @@ func (s *Server) ForwardAuthHandler() http.Handler {
 			return
 		}
 		scheme, token, ok := authorizationToken(r)
-		if !ok || !sameAuthorizationScheme(scheme, "Bearer") || s.oidc == nil || s.oidc.ValidateSubject == nil {
+		if !ok || !sameAuthorizationScheme(scheme, "Bearer") || s.oidc == nil {
 			writeForwardAuthUnauthorized(w)
 			if s.metrics != nil {
 				s.metrics.TokenReject()
@@ -70,7 +70,7 @@ func (s *Server) ForwardAuthHandler() http.Handler {
 			}
 			return
 		}
-		if err := s.oidc.ValidateSubject(r.Context(), request.GetSession().GetSubject()); err != nil {
+		if err := s.validateSubject(r.Context(), request.GetSession().GetSubject()); err != nil {
 			if oauthBackendUnavailable(err) {
 				writeOAuthServiceUnavailable(w)
 				if s.metrics != nil {

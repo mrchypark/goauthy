@@ -125,8 +125,8 @@ func (s *Server) refreshIntrospectionPrincipal(ctx context.Context, response fos
 	if session.Subject == "" {
 		return false, nil
 	}
-	if s.oidc.ValidateSubject != nil {
-		if err := s.oidc.ValidateSubject(ctx, session.Subject); err != nil {
+	if s.oidc.ValidateSubject != nil || isUserTableSubject(session.Subject) {
+		if err := s.validateSubject(ctx, session.Subject); err != nil {
 			if oauthBackendUnavailable(err) {
 				return false, err
 			}

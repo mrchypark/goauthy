@@ -140,6 +140,69 @@ func TestStoreReservesBootstrapAndGlobalBrandIDs(t *testing.T) {
 	}
 }
 
+func TestStoreUserTableBindingPolicyAndCommitGuard(t *testing.T) {
+	s, ctx := testStore(t)
+	if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "managed-client-user-table-service", SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision,enabled,created_at_unix_ms,updated_at_unix_ms,oidc_enabled) VALUES('members','Members','email',0,'["password"]','[]','[]',1,1,0,0,1)`}); err != nil {
+		t.Fatal(err)
+	}
+	browser, err := s.CreateWithGuard(ctx, NewRequest{ID: "browser-client", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}}, auth())
+	if err != nil || browser.UserTableID != "_admin" {
+		t.Fatalf("default binding=%+v err=%v", browser, err)
+	}
+	machine, err := s.CreateWithGuard(ctx, NewRequest{ID: "machine-client", Confidential: true, GrantTypes: []string{"client_credentials"}, Scopes: []string{"openid"}, DefaultScopes: []string{"openid"}}, auth())
+	if err != nil || machine.UserTableID != "" {
+		t.Fatalf("machine binding=%+v err=%v", machine, err)
+	}
+	if _, err := s.CreateWithGuard(ctx, NewRequest{ID: "interactive-empty", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}, UserTableIDPresent: true}, auth()); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("explicit interactive empty binding=%v", err)
+	}
+	if _, err := s.CreateWithGuard(ctx, NewRequest{ID: "machine-bound", Confidential: true, GrantTypes: []string{"client_credentials"}, Scopes: []string{"openid"}, DefaultScopes: []string{"openid"}, UserTableID: "_admin", UserTableIDPresent: true}, auth()); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("bound machine client=%v", err)
+	}
+	for _, request := range []NewRequest{
+		{ID: "service-password", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}, GrantTypes: []string{"authorization_code", "password"}, UserTableID: "members"},
+		{ID: "service-device", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}, GrantTypes: []string{"authorization_code", "urn:ietf:params:oauth:grant-type:device_code"}, UserTableID: "members"},
+		{ID: "service-mfa", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}, ForceMFA: true, UserTableID: "members"},
+	} {
+		if _, err := s.CreateWithGuard(ctx, request, auth()); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid service policy %+v: %v", request, err)
+		}
+	}
+	update := updateOf(browser, true, true)
+	update.UserTableID, update.UserTableIDPresent = "members", true
+	bound, err := s.UpdateWithGuard(ctx, browser.ID, browser.Revision, update, auth())
+	if err != nil || bound.UserTableID != "members" || bound.Generation != browser.Generation {
+		t.Fatalf("binding update=%+v err=%v", bound, err)
+	}
+	preserve := updateOf(bound, true, true)
+	preserved, err := s.UpdateWithGuard(ctx, bound.ID, bound.Revision, preserve, auth())
+	if err != nil || preserved.UserTableID != "members" || preserved.Generation != bound.Generation {
+		t.Fatalf("old update did not preserve binding=%+v err=%v", preserved, err)
+	}
+	machineUpdate := updateOf(preserved, true, true)
+	machineUpdate.GrantTypes = []string{"client_credentials"}
+	machineUpdate.RedirectURIs = nil
+	machine, err = s.UpdateWithGuard(ctx, preserved.ID, preserved.Revision, machineUpdate, auth())
+	if err != nil || machine.UserTableID != "" {
+		t.Fatalf("legacy machine transition=%+v err=%v", machine, err)
+	}
+	browserUpdate := updateOf(machine, true, true)
+	browserUpdate.GrantTypes = []string{"authorization_code"}
+	browserUpdate.RedirectURIs = []string{"https://example.test/callback"}
+	browser, err = s.UpdateWithGuard(ctx, machine.ID, machine.Revision, browserUpdate, auth())
+	if err != nil || browser.UserTableID != "_admin" {
+		t.Fatalf("legacy interactive transition=%+v err=%v", browser, err)
+	}
+	if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "managed-client-disable-user-table", SQL: `UPDATE login_collection_definitions SET enabled=0 WHERE id='members'`}); err != nil {
+		t.Fatal(err)
+	}
+	update = updateOf(browser, true, true)
+	update.UserTableID, update.UserTableIDPresent = "members", true
+	if _, err := s.UpdateWithGuard(ctx, browser.ID, browser.Revision, update, auth()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("disabled service source update=%v", err)
+	}
+}
+
 func TestStoreRejectsDynamicIDCollisionsBothDirections(t *testing.T) {
 	s, ctx := testStore(t)
 	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "managed-client-dynamic-owner", SQL: `INSERT INTO dynamic_oauth_clients(client_id,secret_hash,registration_token_digest,redirect_uris_json,scopes_json,grant_types_json,response_types_json,audiences_json,token_endpoint_auth_method,name,created_at_unix_ms) VALUES ('dynamic-owned',NULL,'token-dynamic-owned','[]','[]','[]','[]','[]','none','dynamic',1)`})

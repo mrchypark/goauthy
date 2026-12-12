@@ -148,6 +148,7 @@ type principalSnapshot struct {
 // AuthorizationRequest is the safe authorize-request view for login and
 // consent rendering. It deliberately excludes Fosite request/session state.
 type AuthorizationRequest struct {
+	UserTableID        string
 	ClientID           string
 	RedirectURI        string
 	RequestID          string
@@ -1182,8 +1183,13 @@ func (s *Server) authorizationRequestView(ctx context.Context, authorizeRequest 
 	if err != nil {
 		return AuthorizationRequest{}, err
 	}
+	tableID := clientUserTable(authorizeRequest.GetClient())
+	if tableID == "" {
+		return AuthorizationRequest{}, ErrInvalidAuthorizationRequest
+	}
 	forceMFA := s.store.forceMFA(authorizeRequest.GetClient())
 	return AuthorizationRequest{
+		UserTableID:        tableID,
 		ClientID:           authorizeRequest.GetClient().GetID(),
 		RedirectURI:        authorizeRequest.GetRedirectURI().String(),
 		RequestID:          authorizeRequest.GetID(),
@@ -1397,16 +1403,16 @@ func authorizationPromptAndMaxAge(form url.Values) ([]string, *int64, error) {
 // The login/session layer must supply the subject and approved scopes; this
 // method never authenticates a browser request by itself.
 func (s *Server) CompleteAuthorization(w http.ResponseWriter, r *http.Request, subject string, approvedScopes []string) {
-	s.completeAuthorization(w, r, subject, approvedScopes, time.Time{}, "", "", false)
+	s.completeAuthorization(w, r, subject, approvedScopes, time.Time{}, "", "", false, nil)
 }
 
 // CompleteAuthorizationWithSession binds an OAuth or OIDC authorization to the
 // authenticated browser session without exposing its raw cookie token.
 func (s *Server) CompleteAuthorizationWithSession(w http.ResponseWriter, r *http.Request, subject string, approvedScopes []string, authTime time.Time, sessionID, authMethod string) {
-	s.completeAuthorization(w, r, subject, approvedScopes, authTime, sessionID, authMethod, true)
+	s.completeAuthorization(w, r, subject, approvedScopes, authTime, sessionID, authMethod, true, nil)
 }
 
-func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, subject string, approvedScopes []string, authTime time.Time, sessionID, authMethod string, sessionBound bool) {
+func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, subject string, approvedScopes []string, authTime time.Time, sessionID, authMethod string, sessionBound bool, tableAuth *userTableAuthorization) {
 	w = s.AuthorizationResponseWriter(w)
 	authorizeRequest, err := s.parseAuthorizationRequest(r)
 	if err != nil {
@@ -1417,6 +1423,10 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied.WithHint("Authentication is required."))
 		return
 	}
+	if tableAuth == nil && isUserTableSubject(subject) {
+		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
+		return
+	}
 	approved := make(map[string]bool, len(approvedScopes))
 	for _, scope := range approvedScopes {
 		approved[scope] = true
@@ -1424,6 +1434,25 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 	for _, scope := range authorizeRequest.GetRequestedScopes() {
 		if approved[scope] {
 			authorizeRequest.GrantScope(scope)
+		}
+	}
+	if tableAuth != nil {
+		if !validOIDCAuthMethod(authMethod) {
+			s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
+			return
+		}
+		clientID := authorizeRequest.GetClient().GetID()
+		if s.ConsentRequired(clientID) {
+			covered, err := s.ConsentCovers(r.Context(), subject, clientID, authorizeRequest.GetGrantedScopes())
+			if err != nil || !covered {
+				s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, errConsentRequired)
+				return
+			}
+		}
+		sessionID, err = s.createUserTableOIDCSession(r.Context(), authorizeRequest, subject, tableAuth)
+		if err != nil {
+			s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
+			return
 		}
 	}
 	policy, policySet, err := s.clientGroupPolicy(r.Context(), authorizeRequest.GetClient().GetID())
@@ -1461,7 +1490,11 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 	} else if custom.enabled {
 		issueContext = context.WithValue(issueContext, principalSnapshotContextKey{}, principalSnapshot{subject: subject, revision: principal.Revision, claims: principal, custom: custom})
 	}
-	issueContext, err = s.store.accountContext(issueContext, subject)
+	if tableAuth != nil {
+		issueContext, err = s.store.bindUserTableIssuance(issueContext, subject, sessionID, authorizeRequest.GetClient().GetID())
+	} else {
+		issueContext, err = s.store.accountContext(issueContext, subject)
+	}
 	if err != nil {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
 		return
@@ -1469,7 +1502,7 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 	// Capture the raw identity_user_profiles snapshot BEFORE ResolveProfile
 	// and NeedsProfileUpdate. The snapshot fences the code commit so a
 	// concurrent profile mutation cannot issue a code on a stale profile.
-	if s.needsProfileUpdate != nil && s.userValuesPolicy.RevalidateDuringLogin {
+	if tableAuth == nil && s.needsProfileUpdate != nil && s.userValuesPolicy.RevalidateDuringLogin {
 		profileSnap, snapErr := s.store.captureProfileSnapshot(issueContext, subject)
 		if snapErr != nil {
 			s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
@@ -1588,6 +1621,9 @@ func (s *Server) applyCurrentPrincipalClaims(ctx context.Context, request fosite
 
 func (s *Server) currentPrincipal(ctx context.Context, subject string) (PrincipalClaims, error) {
 	claims := PrincipalClaims{Roles: []string{}}
+	if _, _, ok := parseUserTableSubject(subject); ok {
+		return claims, s.validateSubject(ctx, subject)
+	}
 	if s.oidc == nil || s.oidc.ResolvePrincipal == nil {
 		if s.oidc != nil && s.oidc.ResolveCustomClaims != nil {
 			// Attribute changes share the principal revision even when role/group
@@ -1618,6 +1654,9 @@ func (s *Server) currentPrincipal(ctx context.Context, subject string) (Principa
 }
 
 func (s *Server) currentCustomClaims(ctx context.Context, subject string, granted []string) (customClaimsSnapshot, error) {
+	if _, _, ok := parseUserTableSubject(subject); ok {
+		return customClaimsSnapshot{}, nil
+	}
 	if s.oidc == nil || s.oidc.ResolveCustomClaims == nil || subject == "" {
 		return customClaimsSnapshot{}, nil
 	}
@@ -1944,7 +1983,7 @@ func (s *Server) signIDToken(ctx context.Context, request fosite.AccessRequester
 		}
 		profile = profileSnapshot.profile
 	} else if s.oidc.ResolveProfile != nil && profileNeeded {
-		profile, err = s.oidc.ResolveProfile(ctx, session.Subject)
+		profile, err = s.resolveProfile(ctx, session.Subject)
 		if err != nil {
 			return "", fmt.Errorf("resolve OIDC profile: %w", err)
 		}
@@ -1967,7 +2006,7 @@ func (s *Server) preflightIDTokenProfile(ctx context.Context, request fosite.Acc
 	}
 	snapshot := idTokenProfileSnapshot{subject: session.Subject, needed: request.GetGrantedScopes().HasOneOf("profile", "email", "address", "phone")}
 	if s.oidc.ResolveProfile != nil && snapshot.needed {
-		profile, err := s.oidc.ResolveProfile(ctx, session.Subject)
+		profile, err := s.resolveProfile(ctx, session.Subject)
 		if err != nil {
 			return idTokenProfileSnapshot{}, fmt.Errorf("resolve OIDC profile: %w", err)
 		}
@@ -2009,7 +2048,7 @@ func oidcSessionClaims(extra map[string]interface{}) (time.Time, string, string,
 }
 
 func validOIDCAuthMethod(method string) bool {
-	return method == oidcAuthMethodPwd || method == oidcAuthMethodWebAuthn || method == oidcAuthMethodMFA || method == oidcAuthMethodExternal
+	return method == oidcAuthMethodPwd || method == oidcAuthMethodWebAuthn || method == oidcAuthMethodMFA || method == oidcAuthMethodExternal || method == "otp" || method == "api_key"
 }
 
 func oidcAMR(method string) string {
@@ -2018,8 +2057,8 @@ func oidcAMR(method string) string {
 		return oidcAuthMethodPwd
 	case oidcAuthMethodWebAuthn, oidcAuthMethodMFA:
 		return oidcAuthMethodMFA
-	case oidcAuthMethodExternal:
-		return oidcAuthMethodExternal
+	case oidcAuthMethodExternal, "otp", "api_key":
+		return method
 	}
 	return ""
 }

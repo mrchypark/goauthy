@@ -527,10 +527,17 @@ func (tx *transaction) principalGuard() (string, []any) {
 		}
 	} else {
 		now := tx.issueNowMillis()
-		guard += ` AND EXISTS (SELECT 1 FROM identity_users WHERE subject=? AND disabled=0
-			AND (user_expires_at_unix_ms IS NULL OR user_expires_at_unix_ms > ?))`
-		args = append(args, tx.principalSubject, now)
-		if tx.principalRevision >= 1 {
+		if tableID, userID, ok := parseUserTableSubject(tx.principalSubject); ok {
+			guard += ` AND EXISTS (SELECT 1 FROM login_collection_users u
+				JOIN login_collection_definitions d ON d.id=u.collection_id
+				WHERE u.collection_id=? AND u.id=? AND u.disabled=0 AND d.enabled=1)`
+			args = append(args, tableID, userID)
+		} else {
+			guard += ` AND EXISTS (SELECT 1 FROM identity_users WHERE subject=? AND disabled=0
+				AND (user_expires_at_unix_ms IS NULL OR user_expires_at_unix_ms > ?))`
+			args = append(args, tx.principalSubject, now)
+		}
+		if tx.principalRevision >= 1 && !isUserTableSubject(tx.principalSubject) {
 			guard += ` AND COALESCE((SELECT revision FROM rbac_principal_versions WHERE subject=?), 1)=?`
 			args = append(args, tx.principalSubject, tx.principalRevision)
 		}
@@ -791,9 +798,9 @@ func (s *Store) CreateAuthorizeCodeSession(ctx context.Context, signature string
 		codeSQL = `INSERT INTO oauth_authorize_codes (signature, request_json, expires_at_unix_ms)
 			SELECT ?, ?, ? WHERE 1=1`
 		if tx.oidcSID != "" {
-			codeSQL += ` AND EXISTS (SELECT 1 FROM browser_sessions
-				WHERE token_digest = ? AND subject = ? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms > ? AND last_seen_at_unix_ms > ?)`
-			codeArgs = append(codeArgs, tx.oidcSID, request.GetSession().GetSubject(), now, now-s.browserSessionIdleTimeout.Milliseconds())
+			sessionGuard, sessionArgs := oidcSessionIssueGuard(request, tx.oidcSID, now, s.browserSessionIdleTimeout)
+			codeSQL += sessionGuard
+			codeArgs = append(codeArgs, sessionArgs...)
 		}
 		codeSQL += guard
 		codeArgs = append(codeArgs, guardArgs...)
@@ -898,9 +905,9 @@ func (s *Store) CreatePKCERequestSession(ctx context.Context, signature string, 
 		sql = `INSERT INTO oauth_pkce_requests (signature, request_json, expires_at_unix_ms)
 			SELECT ?, ?, ? WHERE 1=1`
 		if tx.oidcSID != "" {
-			sql += ` AND EXISTS (SELECT 1 FROM browser_sessions
-				WHERE token_digest = ? AND subject = ? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms > ? AND last_seen_at_unix_ms > ?)`
-			args = append(args, tx.oidcSID, request.GetSession().GetSubject(), now, now-s.browserSessionIdleTimeout.Milliseconds())
+			sessionGuard, sessionArgs := oidcSessionIssueGuard(request, tx.oidcSID, now, s.browserSessionIdleTimeout)
+			sql += sessionGuard
+			args = append(args, sessionArgs...)
 		}
 		sql += guard
 		args = append(args, guardArgs...)
@@ -948,6 +955,35 @@ func (tx *transaction) guardOIDCIssue(request fosite.Requester) error {
 	}
 	tx.oidcSID = sid
 	return nil
+}
+
+func isUserTableSubject(subject string) bool {
+	_, _, ok := parseUserTableSubject(subject)
+	return ok
+}
+
+func oidcSessionIssueGuard(request fosite.Requester, sid string, cutoff int64, idleTimeout time.Duration) (string, []any) {
+	if request == nil || request.GetSession() == nil || request.GetClient() == nil {
+		return ` AND 0`, nil
+	}
+	if isUserTableSubject(request.GetSession().GetSubject()) {
+		return userTableSessionGuard(request.GetSession().GetSubject(), sid, request.GetClient().GetID(), cutoff)
+	}
+	return ` AND EXISTS (SELECT 1 FROM browser_sessions
+		WHERE token_digest = ? AND subject = ? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms > ? AND last_seen_at_unix_ms > ?)`,
+		[]any{sid, request.GetSession().GetSubject(), cutoff, cutoff - idleTimeout.Milliseconds()}
+}
+
+func userTableTokenSessionGuard(request fosite.Requester, cutoff any) (string, []any) {
+	if request == nil || request.GetSession() == nil || !isUserTableSubject(request.GetSession().GetSubject()) {
+		return "", nil
+	}
+	session, ok := request.GetSession().(*fosite.DefaultSession)
+	if !ok || session.Extra == nil || request.GetClient() == nil {
+		return ` AND 0`, nil
+	}
+	sid, _ := session.Extra[oidcSessionIDExtra].(string)
+	return userTableSessionGuard(session.Subject, sid, request.GetClient().GetID(), cutoff)
 }
 
 func (s *Store) GetPKCERequestSession(ctx context.Context, signature string, session fosite.Session) (fosite.Requester, error) {
@@ -1011,6 +1047,9 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 		condition := ` WHERE EXISTS (SELECT 1 FROM ` + table + ` WHERE signature = ? AND ` + column + ` = ?)` + guard
 		args = append(args, tx.key, tx.attempt)
 		args = append(args, guardArgs...)
+		sessionGuard, sessionArgs := userTableTokenSessionGuard(request, accountExpiryCutoff{})
+		condition += sessionGuard
+		args = append(args, sessionArgs...)
 		insertSQL = `INSERT INTO oauth_access_tokens
 			(signature, request_id, client_id, requested_at_unix_ms, expires_at_unix_ms,
 			 requested_scopes, granted_scopes, requested_audience, granted_audience)
@@ -1162,6 +1201,8 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 		requestArgs = append(requestArgs, tx.key, tx.attempt)
 		_, guardArgs := tx.principalGuard()
 		requestArgs = append(requestArgs, guardArgs...)
+		_, sessionArgs := userTableTokenSessionGuard(request, accountExpiryCutoff{})
+		requestArgs = append(requestArgs, sessionArgs...)
 	} else if tx := txFrom(ctx); tx != nil && tx.kind == "device" {
 		_, guardArgs := tx.deviceGuard()
 		requestArgs = append(requestArgs, guardArgs...)
@@ -1411,6 +1452,9 @@ func (s *Store) CreateRefreshTokenSession(ctx context.Context, signature, access
 			SELECT ?, ?, ?, ?, ? WHERE EXISTS (SELECT 1 FROM ` + table + ` WHERE signature = ? AND ` + column + ` = ?)` + guard
 		args = append(args, tx.key, tx.attempt)
 		args = append(args, guardArgs...)
+		sessionGuard, sessionArgs := userTableTokenSessionGuard(request, accountExpiryCutoff{})
+		sql += sessionGuard
+		args = append(args, sessionArgs...)
 	} else if tx := txFrom(ctx); tx != nil && tx.kind == "device" {
 		guard, guardArgs := tx.deviceGuard()
 		sql = `INSERT INTO oauth_refresh_tokens
@@ -1578,9 +1622,12 @@ func SessionRevocationStatements(sid, eventID string, at time.Time) ([]rhiza.SQL
 			SELECT ?, client_id, sid, logout_uri, allow_private, allow_http, 0, ?, ?
 			FROM oidc_session_clients
 			WHERE sid = ? AND logout_uri <> '' AND EXISTS (
-				SELECT 1 FROM browser_sessions WHERE token_digest = ? AND revoked_at_unix_ms IS NULL)`, Args: []any{eventID, now, now, sid, sid}},
+				SELECT 1 FROM browser_sessions WHERE token_digest = ? AND revoked_at_unix_ms IS NULL
+				UNION ALL SELECT 1 FROM user_table_oidc_sessions WHERE sid = ? AND revoked_at_unix_ms IS NULL)`, Args: []any{eventID, now, now, sid, sid, sid}},
 		rhiza.SQLStatement{SQL: `UPDATE browser_sessions SET revoked_at_unix_ms = COALESCE(revoked_at_unix_ms, ?)
 			WHERE token_digest = ?`, Args: []any{now, sid}},
+		rhiza.SQLStatement{SQL: `UPDATE user_table_oidc_sessions SET revoked_at_unix_ms = COALESCE(revoked_at_unix_ms, ?)
+			WHERE sid = ?`, Args: []any{now, sid}},
 		{SQL: `DELETE FROM browser_authorization_interactions WHERE session_digest=?`, Args: []any{sid}},
 		rhiza.SQLStatement{SQL: `UPDATE oauth_authorize_codes SET invalidated = 1
 			WHERE invalidated = 0 AND json_extract(request_json, '` + sidJSONPath + `') = ?`, Args: []any{sid}},

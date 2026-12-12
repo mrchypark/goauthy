@@ -56,6 +56,11 @@
 <p><a data-slot="button" href="{{.LoginURL}}">Sign in</a></p>
 {{else}}
 <h1>{{if eq .Mode "signup"}}Create account{{else}}Sign in{{end}}</h1>
+{{if .OIDCConsent}}
+<p>Approve access to your account.</p>
+<p>{{range .OIDCScopes}}<span>{{.}}</span> {{end}}</p>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="request" value="{{.OIDCRequest}}"><button name="decision" value="allow" type="submit">Allow</button><button name="decision" value="deny" type="submit">Deny</button></form>
+{{else}}
 {{if eq .Mode "signup"}}
 {{if .LocalSignup}}
 {{if .SignupEmailOTP}}
@@ -85,13 +90,13 @@
 {{end}}
 {{else}}
 {{range .Methods}}{{if or (eq . "password") (eq . "api_key")}}
-<form method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="method" value="{{.}}">
+<form method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">{{if $.OIDCRequest}}<input type="hidden" name="request" value="{{$.OIDCRequest}}">{{end}}<input type="hidden" name="method" value="{{.}}">
 <label>{{$.IdentifierLabel}}<input name="identifier" type="{{if eq $.Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254"></label>
 {{if eq . "password"}}<label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in with password</button>
 {{else}}<label>API key<input name="api_key" type="password" autocomplete="off" required></label><button type="submit">Sign in with API key</button>{{end}}</form>{{end}}{{end}}
 {{if .EmailOTP}}
 <form method="post" action="{{.Action}}">
-<input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="method" value="email_otp">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">{{if .OIDCRequest}}<input type="hidden" name="request" value="{{.OIDCRequest}}">{{end}}<input type="hidden" name="method" value="email_otp">
 <label>Email<input name="identifier" type="email" autocomplete="username" required maxlength="254" value="{{index .Values "identifier"}}"></label>
 {{if index .Values "identifier"}}
 <label>Email code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></label>
@@ -111,11 +116,13 @@
 {{end}}
 {{if .Providers}}<section class="provider-options" aria-label="Other sign-in options"><div class="auth-divider"><span>or continue with</span></div><div class="provider-list">{{range .Providers}}{{$display := providerPresentation .Name .LogoURL $.IssuerPath}}<a class="provider-button" data-provider-brand="{{$display.Brand}}" href="{{.URL}}"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">Continue with {{$display.Name}}</span></a>{{end}}</div></section>{{end}}
 {{end}}
+{{end}}
 </main>
 {{if .Nonce}}<script nonce="{{.Nonce}}">
 (() => {
   const base = {{.IssuerPath}} + "/auth/user-tables/" + {{.Collection.ID}};
   const csrf = {{.CSRF}};
+	const authorizationRequest = {{.OIDCRequest}};
   const status = document.getElementById("table-passkey-status");
   const registration = document.getElementById("table-passkey-register");
   const login = document.getElementById("table-passkey-login");
@@ -166,7 +173,7 @@
     }
     await run(async () => {
       await ceremony();
-      window.location.assign(base + "/account");
+		window.location.assign(authorizationRequest ? base + "/authorize?request=" + encodeURIComponent(authorizationRequest) : base + "/account");
     }, mode === "login" ? "Could not sign in with this passkey." : "Could not add the passkey.");
   }
 

@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 124
+const schemaVersion = 125
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -489,6 +489,9 @@ func Migrate(ctx context.Context, db Database) error {
 	}
 	if err := migrateLoginCollectionCredentialProofs(ctx, db); err != nil {
 		return fmt.Errorf("migrate schema v124: %w", err)
+	}
+	if err := migrateLoginCollectionOIDC(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v125: %w", err)
 	}
 	return nil
 }
@@ -4324,6 +4327,64 @@ func migrateLoginCollectionCredentialProofs(ctx context.Context, db Database) er
 			{SQL: "ALTER TABLE login_collection_users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0 CHECK(email_verified IN (0,1))"},
 			{SQL: "ALTER TABLE login_collection_sessions ADD COLUMN reauth_until_unix_ms INTEGER NOT NULL DEFAULT 0 CHECK(reauth_until_unix_ms>=0)"},
 			{SQL: "INSERT INTO goauthy_schema_migrations(version) VALUES(124)"},
+		},
+	})
+	return err
+}
+
+// migrateLoginCollectionOIDC provisions the immutable default OIDC source.
+// A pre-existing _admin table is not safe to reinterpret as an OIDC source.
+func migrateLoginCollectionOIDC(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{
+		SQL:         "SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=125)",
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 125 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	collision, err := db.Query(ctx, rhiza.QueryRequest{
+		SQL:         "SELECT EXISTS(SELECT 1 FROM login_collection_definitions WHERE id='_admin')",
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return err
+	}
+	if len(collision.Rows) != 1 || len(collision.Rows[0]) != 1 {
+		return errors.New("invalid schema 125 admin inspection")
+	}
+	if collision.Rows[0][0] == int64(1) {
+		return errors.New("reserved OIDC user table _admin already exists")
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{
+		RequestID: "goauthy-schema-v125",
+		Statements: []rhiza.SQLStatement{
+			{SQL: "ALTER TABLE login_collection_definitions ADD COLUMN oidc_enabled INTEGER NOT NULL DEFAULT 0 CHECK(oidc_enabled IN (0,1))"},
+			{SQL: "INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,revision,enabled,created_at_unix_ms,updated_at_unix_ms,oidc_enabled) VALUES('_admin','Admin','email',0,'[\"password\"]','[]','[]',1,1,0,0,1)"},
+			{SQL: `CREATE TABLE user_table_oidc_sessions (
+				sid TEXT PRIMARY KEY,
+				client_id TEXT NOT NULL,
+				table_id TEXT NOT NULL,
+				user_id TEXT NOT NULL,
+				expires_at_unix_ms INTEGER NOT NULL,
+				revoked_at_unix_ms INTEGER
+			) STRICT`},
+			{SQL: "CREATE INDEX user_table_oidc_sessions_expiry ON user_table_oidc_sessions(expires_at_unix_ms)"},
+			{SQL: `CREATE TABLE user_table_oidc_authorizations (
+				token_digest TEXT PRIMARY KEY NOT NULL CHECK(length(token_digest)=43),
+				table_id TEXT NOT NULL,
+				browser_binding TEXT NOT NULL CHECK(length(browser_binding)=43),
+				original_url TEXT NOT NULL,
+				expires_at_unix_ms INTEGER NOT NULL
+			) STRICT`},
+			{SQL: "CREATE INDEX user_table_oidc_authorizations_expiry ON user_table_oidc_authorizations(expires_at_unix_ms)"},
+			{SQL: "UPDATE managed_oauth_clients SET metadata_json=json_set(metadata_json,'$.user_table_id',CASE WHEN EXISTS(SELECT 1 FROM json_each(managed_oauth_clients.metadata_json,'$.enabled_flows') f WHERE f.value<>'client_credentials') OR NOT EXISTS(SELECT 1 FROM json_each(managed_oauth_clients.metadata_json,'$.enabled_flows')) THEN '_admin' ELSE '' END)"},
+			{SQL: "INSERT INTO goauthy_schema_migrations(version) VALUES(125)"},
 		},
 	})
 	return err

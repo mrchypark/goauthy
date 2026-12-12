@@ -1,6 +1,8 @@
 # User tables
 
-User tables provide table-local account authentication with independently enabled password, API-key, and upstream identity-provider methods. They are separate from OAuth clients, the global OIDC user store, and the SaaS connection collections described in [auth-collections.md](auth-collections.md). The proposed future OIDC client-binding model is documented in [user-table-identity-design.md](user-table-identity-design.md).
+User tables provide separate account namespaces. GoAuthy creates the **Admin** table (`_admin`) automatically. It uses the existing global accounts and policies. Manage those accounts in the administrator console under **Operators** and **Service users**.
+
+Service tables have their own passwords, API keys, passkeys, email OTP, and configured identity providers. They can provide direct sign-in and serve as the user source for a managed OIDC client. SaaS connection collections have a separate purpose. See [User-table identity design](user-table-identity-design.md) and [Auth collections](auth-collections.md).
 
 ## User table definition
 
@@ -14,6 +16,7 @@ An administrator creates a user table with one identifier mode and an ordered li
 - `provider_ids` selects up to 16 enabled login providers. Provider order controls the order of buttons on the table login and account pages.
 - At least one local authentication method or provider is required.
 - `registration_enabled` controls the public signup endpoint and signup page.
+- `oidc_enabled` allows a managed OIDC client to select the table. The default for service tables is `false`.
 - `fields` accepts `string`, `email`, `url`, `number`, `boolean`, `date`, and `select`.
 - A field can be required and can define `max_length` or select `options`.
 - Field names cannot reuse `identifier`, `password`, `password_confirmation`, `fields`, or `id`.
@@ -58,6 +61,14 @@ Example user table creation:
   ]
 }
 ```
+
+## Bind a managed OIDC client
+
+1. Edit the service table and select **Enable OIDC sign-in**.
+2. Open **OAuth clients** and edit the client. Set **User table** to the service table.
+3. Start a new authorization-code request with PKCE from that client. GoAuthy displays the selected table's sign-in page when authentication is needed.
+
+To configure the same binding through the API, set `"oidc_enabled": true` on the table definition and send `"user_table_id": "members"` in the client configuration at `/auth/v1/clients`. Set `"user_table_id": "_admin"` to use global accounts. Existing managed clients keep their Admin binding until you change it. A binding change takes effect when the next authorization request starts.
 
 ## Account API
 

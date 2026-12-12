@@ -20,7 +20,7 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	definition := func(includeID, includeRevision bool, required ...string) *openapi3.Schema {
 		props := map[string]*openapi3.Schema{
 			"name": str, "identifier": openapi3.NewStringSchema().WithEnum("email", "username"),
-			"registration_enabled": openapi3.NewBoolSchema(), "auth_methods": methods, "provider_ids": providerIDs, "fields": fields,
+			"registration_enabled": openapi3.NewBoolSchema(), "oidc_enabled": openapi3.NewBoolSchema(), "auth_methods": methods, "provider_ids": providerIDs, "fields": fields,
 		}
 		if includeID {
 			props["id"] = str
@@ -116,6 +116,17 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	reauthOp.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Identity confirmed for one credential change in this session"))
 	reauthOp.AddResponse(http.StatusAccepted, openapi3.NewResponse().WithDescription("Email confirmation requested"))
 	browserPrefix := "/auth/user-tables/{collection}"
+	for _, route := range []struct{ method, operation, summary string }{
+		{"GET", "resumeUserTableAuthorization", "Resume a user table authorization request"},
+		{"POST", "decideUserTableAuthorization", "Submit consent for a user table authorization request"},
+	} {
+		path := browserPrefix + "/authorize"
+		add(route.method, path, route.operation, route.summary, nil, nil, public, http.StatusSeeOther)
+		op := doc.Paths.Value(path).GetOperation(route.method)
+		op.Description = "Uses the pending authorization and session cookies for this user table."
+		op.AddResponse(http.StatusOK, openapi3.NewResponse().WithDescription("Authorization interaction"))
+		op.AddResponse(http.StatusSeeOther, openapi3.NewResponse().WithDescription("Continue authorization"))
+	}
 	add("POST", browserPrefix+"/reauth", "reauthenticateLoginCollectionBrowser", "Verify the session owner's credential from the account page", reauth, nil, public, http.StatusNoContent)
 	browserReauth := doc.Paths.Value(browserPrefix + "/reauth").Post
 	browserReauth.Description = "Uses the table session cookie and same-origin X-CSRF-Token."

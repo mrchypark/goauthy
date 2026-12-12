@@ -41,6 +41,10 @@ type AuthorizationParams struct {
 	// linked user-table identity.
 	UserTableReauth bool
 
+	// UserTableOIDCRequest is the pending browser OIDC authorization token for
+	// a table login started from an OIDC client.
+	UserTableOIDCRequest string
+
 	// ProviderSource indicates the origin of the provider configuration
 	// (e.g., "registry"). Empty for legacy flows.
 	ProviderSource string
@@ -91,6 +95,9 @@ func GenerateAuthorizationURL(
 	if !validUserTableBinding(params.UserTableID, params.UserTableLinkUserID, params.UserTableLinkSessionDigest, params.UserTableReauth) {
 		return nil, fmt.Errorf("generate auth URL: user table binding: %w", ErrInvalidConfig)
 	}
+	if params.UserTableOIDCRequest != "" && !validUserTableOIDCRequest(params.UserTableOIDCRequest) {
+		return nil, fmt.Errorf("generate auth URL: user table OIDC request: %w", ErrInvalidConfig)
+	}
 	if err := validateRuntimeBinding(params.ProviderSource, params.RuntimeVersion); err != nil {
 		return nil, fmt.Errorf("generate auth URL: runtime binding: %w", err)
 	}
@@ -128,6 +135,7 @@ func GenerateAuthorizationURL(
 		UserTableLinkUserID:        params.UserTableLinkUserID,
 		UserTableLinkSessionDigest: params.UserTableLinkSessionDigest,
 		UserTableReauth:            params.UserTableReauth,
+		UserTableOIDCRequest:       params.UserTableOIDCRequest,
 		ProviderID:                 providerID,
 		Nonce:                      nonce,
 		PKCEVerifier:               verifier,

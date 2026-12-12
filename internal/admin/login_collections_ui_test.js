@@ -27,8 +27,9 @@ const ctx = {
     if (!options.method) {
       if (url === '/auth/v1/user-table-providers') return [{id: 'google', name: 'Google', logo_url: '/google.svg'}, {id: 'github', name: 'GitHub', logo_url: '/github.svg'}];
       if (url.endsWith('/members/users')) return [{id: 'user-1', collection_id: 'members', identifier: 'member@example.test', fields: {display_name: 'Member'}, disabled: false, created_at: '2026-12-10T00:00:00Z'}];
-      if (url.endsWith('/members')) return {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, auth_methods: ['password'], provider_ids: ['google'], revision: 4, fields: [{name: 'display_name', label: 'Display name', type: 'string', required: true, max_length: 64}]};
-      return [{id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, auth_methods: ['password', 'api_key'], provider_ids: ['google'], revision: 4, fields: []}];
+      if (url.endsWith('/_admin')) return {id: '_admin', name: 'Admin', identifier: 'email', registration_enabled: false, auth_methods: ['password'], provider_ids: [], revision: 1, fields: []};
+      if (url.endsWith('/members')) return {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, oidc_enabled: true, auth_methods: ['password'], provider_ids: ['google'], revision: 4, fields: [{name: 'display_name', label: 'Display name', type: 'string', required: true, max_length: 64}]};
+      return [{id: '_admin', name: 'Admin', identifier: 'email', registration_enabled: false, oidc_enabled: true, auth_methods: ['password'], provider_ids: [], revision: 1, fields: []}, {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, oidc_enabled: true, auth_methods: ['password', 'api_key'], provider_ids: ['google'], revision: 4, fields: []}];
     }
     return {};
   },
@@ -52,8 +53,9 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   assert.equal(element('user-table-account-status').textContent, '1 accounts');
   await ctx.loginCollections();
   assert.match(element('login-collection-list').innerHTML, /Members/);
+  assert.doesNotMatch(element('login-collection-list').innerHTML, /user-tables\/_admin\/edit/);
   assert.doesNotMatch(element('login-collection-list').innerHTML, /<th>Status<\/th>/);
-  assert.equal(element('login-collection-status').textContent, '1 user tables');
+  assert.equal(element('login-collection-status').textContent, '2 user tables');
 
   await ctx.loginCollections('new', 'new');
   assert.ok(root.innerHTML.indexOf('login-collection-name') < root.innerHTML.indexOf('login-collection-id'));
@@ -105,11 +107,13 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   assert.match(root.innerHTML, /Google/);
   assert.match(root.innerHTML, /Passkey/);
   assert.match(root.innerHTML, /Email OTP/);
+  assert.match(root.innerHTML, /login-collection-oidc-enabled" type="checkbox" checked/);
   element('login-collection-id').value = 'members';
   element('login-collection-name').value = 'Members';
   element('login-collection-identifier').value = 'email';
   element('login-collection-identifier').onchange();
   element('login-collection-registration').checked = true;
+  element('login-collection-oidc-enabled').checked = true;
   element('login-collection-method-password').checked = true;
   element('login-collection-method-api-key').checked = true;
   element('login-collection-method-passkey').checked = true;
@@ -137,6 +141,7 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   assert.deepEqual(body.auth_methods, ['password', 'api_key', 'passkey', 'email_otp']);
   assert.deepEqual(body.provider_ids, ['google']);
   assert.equal(body.enabled, undefined);
+  assert.equal(body.oidc_enabled, true);
   assert.equal(body.fields[0].max_length, 64);
   assert.equal(ctx.location.href, '/auth/v1/admin/user-tables');
 
@@ -145,4 +150,7 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   element('login-collection-identifier').onchange();
   assert.equal(element('login-collection-method-email-otp').disabled, true);
   assert.equal(element('login-collection-method-email-otp').checked, false);
+  await ctx.loginCollections('_admin', 'edit');
+  assert.doesNotMatch(root.innerHTML, /login-collection-form/);
+  assert.match(root.innerHTML, /auth\/v1\/admin\/operators/);
 })();

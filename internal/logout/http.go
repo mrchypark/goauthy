@@ -262,7 +262,16 @@ func (h *Handler) plan(ctx context.Context, request Request) (Decision, error) {
 	if err != nil {
 		return Decision{}, err
 	}
-	return engine.Plan(request)
+	return engine.plan(request, func(decision Decision) (bool, error) {
+		tableSession, found, err := h.oauth.MatchUserTableLogout(ctx, decision.Subject, decision.SessionID, decision.ClientID)
+		if err != nil {
+			return false, fmt.Errorf("%w: load table session", errLogoutUnavailable)
+		}
+		if tableSession && !found {
+			return false, ErrInvalidHint
+		}
+		return tableSession, nil
+	})
 }
 
 // hintedAudienceCandidates reads only the untrusted audience claim to find

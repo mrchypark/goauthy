@@ -32,17 +32,31 @@ const (
 type BrandResolver func(*http.Request) branding.Brand
 
 type Handler struct {
-	store         *Store
-	issuer        *url.URL
-	issuerPath    string
-	secureCookies bool
-	brand         BrandResolver
-	policy        *loginpolicy.Store
-	page          *template.Template
-	oidc          *OIDCService
+	store             *Store
+	issuer            *url.URL
+	issuerPath        string
+	secureCookies     bool
+	brand             BrandResolver
+	policy            *loginpolicy.Store
+	page              *template.Template
+	oidc              *OIDCService
+	oidcAuthorization ConfigureOIDCAuthorization
+	oidcRequests      OIDCAuthorizationStore
 }
 
 func (h *Handler) SetPolicy(store *loginpolicy.Store) { h.policy = store }
+
+// ConfigureOIDCAuthorization connects the user-table browser flow to the
+// OAuth server. The request store is deliberately separate from browser.Store:
+// a user-table authorization never creates or reads a global browser session.
+func (h *Handler) ConfigureOIDCAuthorization(server ConfigureOIDCAuthorization, requests OIDCAuthorizationStore) error {
+	if h == nil || server == nil || requests == nil {
+		return errors.New("OIDC authorization dependencies required")
+	}
+	h.oidcAuthorization = server
+	h.oidcRequests = requests
+	return nil
+}
 
 func NewHandler(store *Store, issuer string, brand BrandResolver) (*Handler, error) {
 	if store == nil {
@@ -456,6 +470,9 @@ type pageData struct {
 	SignupEmailOTP    bool
 	EmailVerification bool
 	AccountPasskeys   bool
+	OIDCRequest       string
+	OIDCConsent       bool
+	OIDCScopes        []string
 }
 
 func (h *Handler) renderForm(w http.ResponseWriter, r *http.Request, status int, d Definition, mode, message string, values map[string]string) {

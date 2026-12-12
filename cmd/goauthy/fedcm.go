@@ -78,7 +78,7 @@ func fedCMAwareLogin(landing http.Handler, legacy http.HandlerFunc) http.Handler
 	}
 }
 
-func fedcmRuntimeFromEnv(getenv func(string) string, db storage.Database, keyring *oidc.Keyring, issuer string, browserStore *browser.Store, identities *identity.Store) (*fedcmRuntime, error) {
+func fedcmRuntimeFromEnv(getenv func(string) string, db storage.Database, keyring *oidc.Keyring, issuer string, browserStore *browser.Store, identities *identity.Store, allowsGlobalUser func(context.Context, string) (bool, error)) (*fedcmRuntime, error) {
 	if getenv == nil {
 		return nil, errors.New("FedCM environment loader is not configured")
 	}
@@ -104,7 +104,18 @@ func fedcmRuntimeFromEnv(getenv func(string) string, db storage.Database, keyrin
 		return nil, err
 	}
 	handler, err := fedcm.NewHandler(fedcm.Config{
-		Issuer: issuer, Enabled: true, ClientOrigins: config.ClientOrigins,
+		Issuer: issuer, Enabled: true,
+		ResolveClientOrigin: func(ctx context.Context, id string) (string, error) {
+			origin := config.ClientOrigins[id]
+			if origin == "" {
+				return "", nil
+			}
+			allowed, err := allowsGlobalUser(ctx, id)
+			if err != nil || !allowed {
+				return "", err
+			}
+			return origin, nil
+		},
 		LoginURL: config.LoginURL, PrivacyPolicyURL: config.PrivacyPolicyURL,
 		TermsOfServiceURL: config.TermsOfServiceURL,
 		ResolveCurrent: func(ctx context.Context, r *http.Request) (fedcm.Account, error) {
