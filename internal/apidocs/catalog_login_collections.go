@@ -196,6 +196,7 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	addAccountOp("GET", apiPrefix+"/sessions", "listLoginCollectionSessions", "List the signed-in account sessions", nil, openapi3.NewArraySchema().WithItems(sessionInfo), bearer, http.StatusOK)
 	addAccountOp("DELETE", apiPrefix+"/sessions", "revokeLoginCollectionSessions", "Revoke the other signed-in account sessions", nil, nil, bearer, http.StatusNoContent)
 	addAccountOp("DELETE", apiPrefix+"/sessions/{session_id}", "revokeLoginCollectionSession", "Revoke one signed-in account session", nil, nil, bearer, http.StatusNoContent)
+	addAccountOp("POST", browserPrefix+"/sessions/{session_id}", "revokeLoginCollectionSessionPage", "Revoke one signed-in account session from the account page", nil, nil, public, http.StatusSeeOther)
 
 	assertion := openapi3.NewObjectSchema()
 	start := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
