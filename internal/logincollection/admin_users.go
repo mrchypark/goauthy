@@ -44,6 +44,9 @@ type SessionInfo struct {
 // administrator supplies the identifier and optional password, and every
 // supplied field must match the table schema.
 func (s *Store) CreateUser(ctx context.Context, collectionID string, in AdminUserInput, guard func() (string, []any)) (AdminUserView, error) {
+	if !collectionIDPattern.MatchString(collectionID) {
+		return AdminUserView{}, ErrInvalid
+	}
 	d, err := s.GetDefinition(ctx, collectionID, guard)
 	if err != nil {
 		return AdminUserView{}, err

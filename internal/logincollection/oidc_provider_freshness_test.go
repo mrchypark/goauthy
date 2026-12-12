@@ -59,7 +59,7 @@ func TestOIDCProviderProvesFreshAuthenticationForPendingRequest(t *testing.T) {
 				origin, _ := url.Parse("https://id.example.test")
 				jar, _ := cookiejar.New(nil)
 				cookieResponse := httptest.NewRecorder()
-				h.setOIDCAuthorizationCookie(cookieResponse, "members", binding)
+				h.setOIDCAuthorizationCookie(cookieResponse, "members", token, binding)
 				jar.SetCookies(origin, cookieResponse.Result().Cookies())
 				start := httptest.NewRequest(http.MethodGet, origin.String()+"/auth/user-tables/members/oidc/google/start?request="+url.QueryEscape(token), nil)
 				start.SetPathValue("collection", "members")
@@ -95,7 +95,7 @@ func TestOIDCProviderProvesFreshAuthenticationForPendingRequest(t *testing.T) {
 				for _, cookie := range jar.Cookies(callback.URL) {
 					callback.AddCookie(cookie)
 				}
-				if _, err := callback.Cookie(h.oidcAuthorizationCookieName("members")); err != nil {
+				if _, err := callback.Cookie(h.oidcAuthorizationCookieName("members", token)); err != nil {
 					t.Fatal("pending binding cookie does not reach provider callback")
 				}
 				completed := httptest.NewRecorder()

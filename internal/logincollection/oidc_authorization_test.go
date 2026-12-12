@@ -99,11 +99,14 @@ func TestOIDCAuthorizationFormActionPreservesRequestForPost(t *testing.T) {
 	get := httptest.NewRequest(http.MethodGet, "https://id.example.test/auth/user-tables/members/authorize?request="+token, nil)
 	get.SetPathValue("collection", def.ID)
 	binding := strings.Repeat("b", 43)
-	get.AddCookie(&http.Cookie{Name: h.oidcAuthorizationCookieName(def.ID), Value: binding})
+	get.AddCookie(&http.Cookie{Name: h.oidcAuthorizationCookieName(def.ID, token), Value: binding})
 	getResponse := httptest.NewRecorder()
 	h.AuthorizeOIDC(getResponse, get)
 	if getResponse.Code != http.StatusOK || !strings.Contains(getResponse.Body.String(), `action="/auth/user-tables/members/authorize?request=`+token+`"`) {
 		t.Fatalf("rendered login=%d body=%s", getResponse.Code, getResponse.Body.String())
+	}
+	if !strings.Contains(getResponse.Body.String(), `href="/auth/user-tables/members/signup?request=`+token+`"`) {
+		t.Fatalf("OIDC login omitted signup continuation: %s", getResponse.Body.String())
 	}
 	consentResponse := httptest.NewRecorder()
 	h.renderOIDCConsent(consentResponse, get, defToDefinition(t, s, ctx, def.ID), token, server.request)
@@ -123,7 +126,7 @@ func TestOIDCAuthorizationFormActionPreservesRequestForPost(t *testing.T) {
 	post := httptest.NewRequest(http.MethodPost, "https://id.example.test/auth/user-tables/members/authorize?request="+token, strings.NewReader(form.Encode()))
 	post.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	post.SetPathValue("collection", def.ID)
-	post.AddCookie(&http.Cookie{Name: h.oidcAuthorizationCookieName(def.ID), Value: binding})
+	post.AddCookie(&http.Cookie{Name: h.oidcAuthorizationCookieName(def.ID, token), Value: binding})
 	post.AddCookie(&http.Cookie{Name: h.csrfCookieName(def.ID), Value: csrf})
 	postResponse := httptest.NewRecorder()
 	h.AuthorizeOIDC(postResponse, post)
@@ -209,7 +212,7 @@ func TestOIDCConsentDecisionRequiresFreshLoginButDenialDoesNot(t *testing.T) {
 				request := httptest.NewRequest(http.MethodPost, "https://id.example.test/auth/user-tables/members/authorize?request="+token, strings.NewReader(form.Encode()))
 				request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				request.SetPathValue("collection", def.ID)
-				request.AddCookie(&http.Cookie{Name: h.oidcAuthorizationCookieName(def.ID), Value: binding})
+				request.AddCookie(&http.Cookie{Name: h.oidcAuthorizationCookieName(def.ID, token), Value: binding})
 				request.AddCookie(&http.Cookie{Name: h.csrfCookieName(def.ID), Value: csrf})
 				request.AddCookie(&http.Cookie{Name: h.sessionCookieName(def.ID), Value: "live-session-token"})
 				response := httptest.NewRecorder()

@@ -28,10 +28,11 @@ async function userTablesPanel() {
     const value = user.fields?.[field.name];
     const label = esc(field.label || field.name);
     const name = esc(field.name);
-    if (field.type === 'boolean') return `<label class="checks"><input type="checkbox" data-user-account-field="${name}" data-user-account-type="boolean"${value ? ' checked' : ''}> ${label}</label>`;
-    if (field.type === 'select') return `<label>${label}<select data-user-account-field="${name}" data-user-account-type="select">${(field.options || []).map(option => `<option value="${esc(option)}"${String(value) === String(option) ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select></label>`;
+    const required = field.required ? 'true' : 'false';
+    if (field.type === 'boolean') return `<label class="checks"><input type="checkbox" data-user-account-field="${name}" data-user-account-type="boolean" data-user-account-required="${required}"${value ? ' checked' : ''}> ${label}</label>`;
+    if (field.type === 'select') return `<label>${label}<select data-user-account-field="${name}" data-user-account-type="select" data-user-account-required="${required}">${(field.options || []).map(option => `<option value="${esc(option)}"${String(value) === String(option) ? ' selected' : ''}>${esc(option)}</option>`).join('')}</select></label>`;
     const type = ['email', 'url', 'number', 'date'].includes(field.type) ? field.type : 'text';
-    return `<label>${label}<input type="${type}" data-user-account-field="${name}" data-user-account-type="${esc(field.type || 'string')}" value="${esc(value)}"></label>`;
+    return `<label>${label}<input type="${type}" data-user-account-field="${name}" data-user-account-type="${esc(field.type || 'string')}" data-user-account-required="${required}" value="${esc(value)}"></label>`;
   };
   const accountFields = () => {
     const values = {};
@@ -41,7 +42,8 @@ async function userTablesPanel() {
       if (type === 'boolean') values[name] = input.checked;
       else if (type === 'number') {
         if (input.value !== '') values[name] = Number(input.value);
-      } else values[name] = input.value;
+        else if (input.dataset.userAccountRequired === 'true') values[name] = input.value;
+      } else if (input.value !== '' || input.dataset.userAccountRequired === 'true') values[name] = input.value;
     });
     return values;
   };

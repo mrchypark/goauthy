@@ -31,7 +31,7 @@ const ctx = {
       if (url.endsWith('/members/users/user-1')) return {id: 'user-1', collection_id: 'members', identifier: 'member@example.test', fields: {display_name: 'Member'}, disabled: false, email_verified: true, created_at: '2026-12-10T00:00:00Z'};
       if (url.endsWith('/members/users')) return [{id: 'user-1', collection_id: 'members', identifier: 'member@example.test', fields: {display_name: 'Member'}, disabled: false, created_at: '2026-12-10T00:00:00Z'}];
       if (url.endsWith('/_admin')) return {id: '_admin', name: 'Admin', identifier: 'email', registration_enabled: false, auth_methods: ['password'], provider_ids: [], revision: 1, fields: []};
-      if (url.endsWith('/members')) return {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, oidc_enabled: true, auth_methods: ['password'], provider_ids: ['google'], revision: 4, fields: [{name: 'display_name', label: 'Display name', type: 'string', required: true, max_length: 64}]};
+      if (url.endsWith('/members')) return {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, oidc_enabled: true, auth_methods: ['password'], provider_ids: ['google'], revision: 4, fields: [{name: 'display_name', label: 'Display name', type: 'string', required: true, max_length: 64}, {name: 'required_note', label: 'Required note', type: 'string', required: true, max_length: 64}, {name: 'contact_email', label: 'Contact email', type: 'email', required: false, max_length: 254}, {name: 'website', label: 'Website', type: 'url', required: false, max_length: 2048}, {name: 'birthday', label: 'Birthday', type: 'date', required: false}, {name: 'age', label: 'Age', type: 'number', required: false}, {name: 'marketing_opt_in', label: 'Marketing opt-in', type: 'boolean', required: false}]};
       return [{id: '_admin', name: 'Admin', identifier: 'email', registration_enabled: false, oidc_enabled: true, auth_methods: ['password'], provider_ids: [], revision: 1, fields: []}, {id: 'members', name: 'Members', identifier: 'email', registration_enabled: true, oidc_enabled: true, auth_methods: ['password', 'api_key'], provider_ids: ['google'], revision: 4, fields: []}];
     }
     if (options.method === 'DELETE' && url.includes('/sessions')) sessionActive = false;
@@ -65,22 +65,39 @@ vm.runInContext(source, ctx, {filename: 'login_collections.js'});
   element('user-account-password').value = 'new-password';
   element('user-account-disabled').checked = false;
   element('user-account-verified').checked = true;
-  element('user-table-account-editor').querySelectorAll = () => [{dataset: {userAccountField: 'display_name', userAccountType: 'string'}, value: 'New member'}];
+  element('user-table-account-editor').querySelectorAll = () => [
+    {dataset: {userAccountField: 'display_name', userAccountType: 'string', userAccountRequired: 'true'}, value: 'New member'},
+    {dataset: {userAccountField: 'required_note', userAccountType: 'string', userAccountRequired: 'true'}, value: ''},
+    {dataset: {userAccountField: 'contact_email', userAccountType: 'email', userAccountRequired: 'false'}, value: ''},
+    {dataset: {userAccountField: 'website', userAccountType: 'url', userAccountRequired: 'false'}, value: ''},
+    {dataset: {userAccountField: 'birthday', userAccountType: 'date', userAccountRequired: 'false'}, value: ''},
+    {dataset: {userAccountField: 'age', userAccountType: 'number', userAccountRequired: 'false'}, value: '0'},
+    {dataset: {userAccountField: 'marketing_opt_in', userAccountType: 'boolean', userAccountRequired: 'false'}, checked: false},
+  ];
   await element('user-table-account-form').onsubmit({preventDefault() {}});
   const created = calls.filter(call => call.options?.method === 'POST' && call.url.endsWith('/members/users')).at(-1);
   assert.equal(created.url, '/auth/v1/user-tables/members/users');
-  assert.deepEqual(JSON.parse(created.options.body), {identifier: 'new@example.test', password: 'new-password', fields: {display_name: 'New member'}, disabled: false, email_verified: true});
+  assert.deepEqual(JSON.parse(created.options.body), {identifier: 'new@example.test', password: 'new-password', fields: {display_name: 'New member', required_note: '', age: 0, marketing_opt_in: false}, disabled: false, email_verified: true});
 
   const accountAction = (action, extra = {}) => element('user-table-accounts').onclick({target: {closest: () => ({dataset: {userAccountAction: action, userAccountId: 'user-1', userAccountIdentifier: 'member@example.test', ...extra}})}});
   await accountAction('edit');
   assert.match(element('user-table-account-editor').innerHTML, /user-account-save/);
+  assert.match(element('user-table-account-editor').innerHTML, /data-user-account-field="contact_email"[^>]*data-user-account-required="false"/);
   element('user-account-identifier').value = 'changed@example.test';
   element('user-account-disabled').checked = true;
   element('user-account-verified').checked = false;
-  element('user-table-account-editor').querySelectorAll = () => [{dataset: {userAccountField: 'display_name', userAccountType: 'string'}, value: 'Changed member'}];
+  element('user-table-account-editor').querySelectorAll = () => [
+    {dataset: {userAccountField: 'display_name', userAccountType: 'string', userAccountRequired: 'true'}, value: 'Changed member'},
+    {dataset: {userAccountField: 'required_note', userAccountType: 'string', userAccountRequired: 'true'}, value: ''},
+    {dataset: {userAccountField: 'contact_email', userAccountType: 'email', userAccountRequired: 'false'}, value: 'contact@example.test'},
+    {dataset: {userAccountField: 'website', userAccountType: 'url', userAccountRequired: 'false'}, value: ''},
+    {dataset: {userAccountField: 'birthday', userAccountType: 'date', userAccountRequired: 'false'}, value: ''},
+    {dataset: {userAccountField: 'age', userAccountType: 'number', userAccountRequired: 'false'}, value: '0'},
+    {dataset: {userAccountField: 'marketing_opt_in', userAccountType: 'boolean', userAccountRequired: 'false'}, checked: false},
+  ];
   await element('user-table-account-form').onsubmit({preventDefault() {}});
   const accountUpdated = calls.filter(call => call.options?.method === 'PUT' && call.url.endsWith('/members/users/user-1')).at(-1);
-  assert.deepEqual(JSON.parse(accountUpdated.options.body), {identifier: 'changed@example.test', fields: {display_name: 'Changed member'}, disabled: true, email_verified: false});
+  assert.deepEqual(JSON.parse(accountUpdated.options.body), {identifier: 'changed@example.test', fields: {display_name: 'Changed member', required_note: '', contact_email: 'contact@example.test', age: 0, marketing_opt_in: false}, disabled: true, email_verified: false});
 
   await accountAction('password');
   element('user-account-password-new').value = 'reset-password';
