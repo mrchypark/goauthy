@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 122
+const schemaVersion = 124
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -483,6 +483,12 @@ func Migrate(ctx context.Context, db Database) error {
 	}
 	if err := migrateLoginCollectionProviders(ctx, db); err != nil {
 		return fmt.Errorf("migrate schema v122: %w", err)
+	}
+	if err := migrateLoginCollectionWebAuthn(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v123: %w", err)
+	}
+	if err := migrateLoginCollectionCredentialProofs(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v124: %w", err)
 	}
 	return nil
 }
@@ -4210,5 +4216,115 @@ func migrateLoginCollectionProviders(ctx context.Context, db Database) error {
 		statements = append(statements, rhiza.SQLStatement{SQL: step.sql})
 	}
 	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v122", Statements: statements})
+	return err
+}
+
+// migrateLoginCollectionWebAuthn adds table-local WebAuthn persistence and
+// widens the session authentication-method constraint. Passkey users and
+// credentials stay in their own collection namespace so a credential enrolled
+// in one user table can never satisfy a login in another table or the global
+// identity store.
+func migrateLoginCollectionWebAuthn(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=123)`, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 123 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v123", Statements: []rhiza.SQLStatement{
+		{SQL: `CREATE TABLE login_collection_sessions_v123_copy (
+			token_digest TEXT PRIMARY KEY NOT NULL CHECK(length(token_digest) = 43),
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 64),
+			created_at_unix_ms INTEGER NOT NULL CHECK(created_at_unix_ms >= 0),
+			expires_at_unix_ms INTEGER NOT NULL CHECK(expires_at_unix_ms > created_at_unix_ms),
+			auth_method TEXT NOT NULL,
+			revoked_at_unix_ms INTEGER
+		) STRICT`},
+		{SQL: `INSERT INTO login_collection_sessions_v123_copy(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method,revoked_at_unix_ms) SELECT token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method,revoked_at_unix_ms FROM login_collection_sessions`},
+		{SQL: `DROP INDEX login_collection_sessions_user`},
+		{SQL: `DROP INDEX login_collection_sessions_expiry`},
+		{SQL: `DROP TABLE login_collection_sessions`},
+		{SQL: `CREATE TABLE login_collection_sessions (
+			token_digest TEXT PRIMARY KEY NOT NULL CHECK(length(token_digest) = 43),
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 64),
+			created_at_unix_ms INTEGER NOT NULL CHECK(created_at_unix_ms >= 0),
+			expires_at_unix_ms INTEGER NOT NULL CHECK(expires_at_unix_ms > created_at_unix_ms),
+			auth_method TEXT NOT NULL CHECK(auth_method IN ('password','api_key','provider','webauthn','email_otp')),
+			revoked_at_unix_ms INTEGER
+		) STRICT`},
+		{SQL: `INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method,revoked_at_unix_ms) SELECT token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method,revoked_at_unix_ms FROM login_collection_sessions_v123_copy`},
+		{SQL: `DROP TABLE login_collection_sessions_v123_copy`},
+		{SQL: `CREATE INDEX login_collection_sessions_user ON login_collection_sessions(collection_id, user_id)`},
+		{SQL: `CREATE INDEX login_collection_sessions_expiry ON login_collection_sessions(expires_at_unix_ms)`},
+		{SQL: `CREATE TABLE login_collection_webauthn_users (
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 64),
+			user_handle TEXT NOT NULL CHECK(length(user_handle) = 43),
+			created_at_unix_ms INTEGER NOT NULL CHECK(created_at_unix_ms >= 0),
+			PRIMARY KEY(collection_id, user_id),
+			UNIQUE(user_handle)
+		) STRICT`},
+		{SQL: `CREATE TABLE login_collection_webauthn_credentials (
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			user_id TEXT NOT NULL CHECK(length(user_id) BETWEEN 1 AND 64),
+			credential_id TEXT NOT NULL CHECK(length(credential_id) BETWEEN 1 AND 1024),
+			name TEXT NOT NULL CHECK(length(name) BETWEEN 1 AND 128),
+			credential_json TEXT NOT NULL CHECK(length(credential_json) BETWEEN 1 AND 16384),
+			sign_count INTEGER NOT NULL DEFAULT 0 CHECK(sign_count >= 0),
+			user_verified INTEGER NOT NULL DEFAULT 0 CHECK(user_verified IN (0,1)),
+			credential_version INTEGER NOT NULL DEFAULT 0 CHECK(credential_version >= 0),
+			registered_at_unix_ms INTEGER NOT NULL CHECK(registered_at_unix_ms >= 0),
+			last_used_at_unix_ms INTEGER NOT NULL CHECK(last_used_at_unix_ms >= 0),
+			PRIMARY KEY(collection_id, user_id, credential_id),
+			UNIQUE(collection_id, credential_id),
+			UNIQUE(collection_id, user_id, name)
+		) STRICT`},
+		{SQL: `CREATE INDEX login_collection_webauthn_credentials_user ON login_collection_webauthn_credentials(collection_id, user_id)`},
+		{SQL: `CREATE TABLE login_collection_webauthn_ceremonies (
+			code_digest TEXT PRIMARY KEY NOT NULL CHECK(length(code_digest) = 43),
+			collection_id TEXT NOT NULL CHECK(length(collection_id) BETWEEN 2 AND 64),
+			purpose TEXT NOT NULL CHECK(purpose IN ('register','login')),
+			user_id TEXT NOT NULL CHECK((purpose='login' AND user_id='') OR (purpose='register' AND length(user_id) BETWEEN 1 AND 64)),
+			passkey_name TEXT,
+			session_digest TEXT NOT NULL CHECK(length(session_digest) = 43),
+			session_json TEXT NOT NULL CHECK(length(session_json) BETWEEN 1 AND 65536),
+			expires_at_unix_ms INTEGER NOT NULL CHECK(expires_at_unix_ms >= 0),
+			consumed_attempt TEXT,
+			consumed_at_unix_ms INTEGER
+		) STRICT`},
+		{SQL: `CREATE INDEX login_collection_webauthn_ceremonies_expiry ON login_collection_webauthn_ceremonies(expires_at_unix_ms)`},
+		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(123)`},
+	}})
+	return err
+}
+
+func migrateLoginCollectionCredentialProofs(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{
+		SQL:         "SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=124)",
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 124 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{
+		RequestID: "goauthy-schema-v124",
+		Statements: []rhiza.SQLStatement{
+			{SQL: "ALTER TABLE login_collection_users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0 CHECK(email_verified IN (0,1))"},
+			{SQL: "ALTER TABLE login_collection_sessions ADD COLUMN reauth_until_unix_ms INTEGER NOT NULL DEFAULT 0 CHECK(reauth_until_unix_ms>=0)"},
+			{SQL: "INSERT INTO goauthy_schema_migrations(version) VALUES(124)"},
+		},
+	})
 	return err
 }

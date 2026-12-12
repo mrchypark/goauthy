@@ -41,8 +41,9 @@ type OIDCProviderSource interface {
 
 type ProviderLink struct {
 	ProviderInfo
-	Linked bool
-	URL    string
+	Linked    bool
+	URL       string
+	ReauthURL string
 }
 
 type OIDCService struct {
@@ -97,10 +98,18 @@ func (h *Handler) providerLinks(ctx context.Context, d Definition, linked map[st
 	out := make([]ProviderLink, 0, len(providers))
 	for _, provider := range providers {
 		target := h.basePath(d.ID) + "/oidc/" + url.PathEscape(provider.ID) + "/start"
+		reauthTarget := target + "?mode=reauth"
 		if mode == "link" {
 			target += "?mode=link"
 		}
-		out = append(out, ProviderLink{ProviderInfo: provider, Linked: linked[provider.ID], URL: target})
+		link := ProviderLink{ProviderInfo: provider, Linked: linked[provider.ID], URL: target}
+		if mode == "link" && link.Linked {
+			resolved, err := h.oidc.source.ResolveProvider(ctx, provider.ID)
+			if err == nil && resolved.Info.ID == provider.ID && resolved.Config.NormalizedKind() == upstreamprovider.ProviderKindOIDC {
+				link.ReauthURL = reauthTarget
+			}
+		}
+		out = append(out, link)
 	}
 	return out
 }
@@ -129,12 +138,12 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	mode := r.URL.Query().Get("mode")
-	if mode != "" && mode != "link" {
+	if mode != "" && mode != "link" && mode != "reauth" {
 		s.fail(w, r, http.StatusBadRequest, "Invalid provider sign-in request", &d)
 		return
 	}
 	var linkUserID, linkSessionDigest string
-	if mode == "link" {
+	if mode == "link" || mode == "reauth" {
 		cookie, err := r.Cookie(s.storeSessionCookieName(collectionID))
 		if err != nil {
 			s.fail(w, r, http.StatusUnauthorized, "Sign in before connecting a provider", &d)
@@ -151,11 +160,26 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, http.StatusUnauthorized, "Sign in before connecting a provider", &d)
 			return
 		}
+		if mode == "link" && !s.store.hasReauth(r.Context(), d.ID, user.ID, linkSessionDigest) {
+			s.fail(w, r, http.StatusUnauthorized, "Reauthenticate before connecting a provider", &d)
+			return
+		}
 	}
 	provider, err := s.source.ResolveProvider(r.Context(), providerID)
 	if err != nil || provider.Info.ID != providerID {
 		s.fail(w, r, http.StatusNotFound, "Provider not found", &d)
 		return
+	}
+	if mode == "reauth" {
+		if provider.Config.NormalizedKind() != upstreamprovider.ProviderKindOIDC {
+			s.fail(w, r, http.StatusBadRequest, "Use another configured reauthentication method", &d)
+			return
+		}
+		links, linkErr := s.store.ListExternalLinks(r.Context(), d.ID, linkUserID)
+		if linkErr != nil || !slices.ContainsFunc(links, func(link ExternalLink) bool { return link.ProviderID == providerID }) {
+			s.fail(w, r, http.StatusUnauthorized, "Connect this provider before using it to reauthenticate", &d)
+			return
+		}
 	}
 	binding, err := randomOIDCToken()
 	if err != nil {
@@ -165,7 +189,7 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 	callbackURI := s.callbackURI(providerID)
 	result, err := upstreamprovider.GenerateAuthorizationURL(r.Context(), upstreamprovider.DefaultCryptoProvider(), provider.Config, s.transactions, upstreamprovider.AuthorizationParams{
 		CallbackURI: callbackURI, Scopes: provider.Config.Scopes, ProviderSource: provider.Config.ProviderSource, RuntimeVersion: provider.Config.RuntimeVersion,
-		UserTableID: collectionID, UserTableLinkUserID: linkUserID, UserTableLinkSessionDigest: linkSessionDigest,
+		UserTableID: collectionID, UserTableLinkUserID: linkUserID, UserTableLinkSessionDigest: linkSessionDigest, UserTableReauth: mode == "reauth",
 	}, upstreamprovider.DigestSHA256(binding), providerID, s.now().UTC())
 	if err != nil {
 		s.fail(w, r, http.StatusServiceUnavailable, "Provider sign-in is unavailable", &d)
@@ -313,6 +337,10 @@ func (s *OIDCService) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	externalKey := identity.ExternalKey()
+	if tx.UserTableReauth {
+		s.completeReauth(w, r, d, tx, providerID, externalKey, claims)
+		return
+	}
 	if tx.UserTableLinkUserID != "" {
 		s.completeLink(w, r, d, tx, providerID, externalKey)
 		return
@@ -358,8 +386,30 @@ func (s *OIDCService) completeLink(w http.ResponseWriter, r *http.Request, d Def
 		s.fail(w, r, http.StatusUnauthorized, "Sign in before connecting a provider", &d)
 		return
 	}
-	if err := s.store.LinkExternal(r.Context(), d.ID, user.ID, providerID, externalKey); err != nil {
+	if err := s.store.LinkExternal(r.Context(), d.ID, user.ID, tx.UserTableLinkSessionDigest, providerID, externalKey); err != nil {
 		s.fail(w, r, http.StatusConflict, "This provider identity is already connected to another account.", &d)
+		return
+	}
+	s.handler.redirect(w, r, s.handler.basePath(d.ID)+"/account")
+}
+
+func (s *OIDCService) completeReauth(w http.ResponseWriter, r *http.Request, d Definition, tx upstreamprovider.Transaction, providerID, externalKey string, claims *upstreamprovider.IDTokenClaims) {
+	cookie, err := r.Cookie(oidcLinkSessionCookie)
+	if err != nil || cookie.Value == "" || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(tx.UserTableLinkSessionDigest)) != 1 {
+		s.fail(w, r, http.StatusUnauthorized, "Sign in before reauthenticating", &d)
+		return
+	}
+	if claims == nil || claims.AuthenticationTime == 0 || time.Unix(claims.AuthenticationTime, 0).Before(tx.CreatedAt.Truncate(time.Second)) {
+		s.fail(w, r, http.StatusUnauthorized, "Provider reauthentication failed", &d)
+		return
+	}
+	user, found, err := s.store.FindExternalUser(r.Context(), d.ID, providerID, externalKey)
+	if err != nil || !found || user.ID != tx.UserTableLinkUserID {
+		s.fail(w, r, http.StatusUnauthorized, "Provider reauthentication failed", &d)
+		return
+	}
+	if err := s.store.grantReauth(r.Context(), d.ID, user.ID, tx.UserTableLinkSessionDigest); err != nil {
+		s.fail(w, r, http.StatusUnauthorized, "Provider reauthentication failed", &d)
 		return
 	}
 	s.handler.redirect(w, r, s.handler.basePath(d.ID)+"/account")

@@ -132,10 +132,21 @@ async function loginCollectionForm(current, t = key => key) {
 	}
 	const selectedProviders = new Set(current?.provider_ids || []);
 	const providerChoices = providerError ? `<p class="error" role="alert">${esc(providerError)}</p>` : providers.length ? `<div class="checks">${providers.map(provider => `<label><input data-login-provider type="checkbox" value="${esc(provider.id)}"${selectedProviders.has(provider.id) ? ' checked' : ''}> ${esc(provider.name)} <span class="hint">${esc(provider.id)}</span></label>`).join('')}</div>` : `<p class="hint">${h('No enabled login providers are available.')}</p>`;
-	shell(edit ? t('Edit user table') : t('New user table'), edit ? t('Change user table {name}. Field and identifier changes are rejected after users exist.', {name: esc(current.name)}) : t('Create a user table with its own fields, sign-in methods, and login screen.'), `<div class="panel"><form id="login-collection-form"><label for="login-collection-name">${h('Name')}<input id="login-collection-name" required maxlength="128" value="${esc(current?.name)}"></label><label for="login-collection-id">${h('ID')} <span class="hint">${h('Generated from the name. Edit if needed.')}</span><input id="login-collection-id" required pattern="[a-z][a-z0-9_-]{1,63}" value="${esc(id)}"${edit ? ' readonly' : ''}></label><label for="login-collection-identifier">${h('Identifier')}<select id="login-collection-identifier"><option value="email"${current?.identifier !== 'username' ? ' selected' : ''}>${h('Email')}</option><option value="username"${current?.identifier === 'username' ? ' selected' : ''}>${h('Username')}</option></select></label><div class="checks"><strong>${h('Authentication methods')}</strong><label><input id="login-collection-method-password" type="checkbox"${!edit || (current.auth_methods || ['password']).includes('password') ? ' checked' : ''}> ${h('Password')}</label><label><input id="login-collection-method-api-key" type="checkbox"${edit && (current.auth_methods || []).includes('api_key') ? ' checked' : ''}> ${h('API key')}</label></div><div><div class="toolbar"><h2>${h('Identity providers')}</h2></div>${providerChoices}</div><div class="checks"><label><input id="login-collection-registration" type="checkbox"${!edit || current.registration_enabled ? ' checked' : ''}> ${h('Allow account creation')}</label></div><div><div class="toolbar"><h2>${h('Profile fields')}</h2><button type="button" data-slot="button" data-variant="secondary" id="add-login-field">${h('Add field')}</button></div><div id="login-collection-fields">${loginCollectionFieldRows(edit ? current?.fields : loginCollectionDefaultFields(), t, !edit)}</div></div><div class="actions"><button id="login-collection-save">${h(edit ? 'Save changes' : 'Create user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/user-tables">${h('Cancel')}</a>${edit ? `<button type="button" data-slot="button" data-variant="secondary" id="login-collection-delete">${h('Delete user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/login">${h('Open login page')}</a>${current.registration_enabled ? `<a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/signup">${h('Open signup page')}</a>` : ''}` : ''}<span id="login-collection-result" role="status"></span></div></form></div>`);
+	const authMethods = current?.auth_methods || (edit ? [] : ['password']);
+	const emailIdentifier = current?.identifier !== 'username';
+	shell(edit ? t('Edit user table') : t('New user table'), edit ? t('Change user table {name}. Field and identifier changes are rejected after users exist.', {name: esc(current.name)}) : t('Create a user table with its own fields, sign-in methods, and login screen.'), `<div class="panel"><form id="login-collection-form"><label for="login-collection-name">${h('Name')}<input id="login-collection-name" required maxlength="128" value="${esc(current?.name)}"></label><label for="login-collection-id">${h('ID')} <span class="hint">${h('Generated from the name. Edit if needed.')}</span><input id="login-collection-id" required pattern="[a-z][a-z0-9_-]{1,63}" value="${esc(id)}"${edit ? ' readonly' : ''}></label><label for="login-collection-identifier">${h('Identifier')}<select id="login-collection-identifier"><option value="email"${emailIdentifier ? ' selected' : ''}>${h('Email')}</option><option value="username"${!emailIdentifier ? ' selected' : ''}>${h('Username')}</option></select></label><div class="checks"><strong>${h('Authentication methods')}</strong><label><input id="login-collection-method-password" type="checkbox"${authMethods.includes('password') ? ' checked' : ''}> ${h('Password')}</label><label><input id="login-collection-method-api-key" type="checkbox"${authMethods.includes('api_key') ? ' checked' : ''}> ${h('API key')}</label><label><input id="login-collection-method-passkey" type="checkbox"${authMethods.includes('passkey') ? ' checked' : ''}> ${h('Passkey')}</label><label><input id="login-collection-method-email-otp" type="checkbox"${authMethods.includes('email_otp') ? ' checked' : ''}${emailIdentifier ? '' : ' disabled'}> ${h('Email OTP')}</label></div><div><div class="toolbar"><h2>${h('Identity providers')}</h2></div>${providerChoices}</div><div class="checks"><label><input id="login-collection-registration" type="checkbox"${!edit || current.registration_enabled ? ' checked' : ''}> ${h('Allow account creation')}</label></div><div><div class="toolbar"><h2>${h('Profile fields')}</h2><button type="button" data-slot="button" data-variant="secondary" id="add-login-field">${h('Add field')}</button></div><div id="login-collection-fields">${loginCollectionFieldRows(edit ? current?.fields : loginCollectionDefaultFields(), t, !edit)}</div></div><div class="actions"><button id="login-collection-save">${h(edit ? 'Save changes' : 'Create user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/user-tables">${h('Cancel')}</a>${edit ? `<button type="button" data-slot="button" data-variant="secondary" id="login-collection-delete">${h('Delete user table')}</button><a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/login">${h('Open login page')}</a>${current.registration_enabled ? `<a data-slot="button" data-variant="secondary" href="/auth/user-tables/${encodeURIComponent(id)}/signup">${h('Open signup page')}</a>` : ''}` : ''}<span id="login-collection-result" role="status"></span></div></form></div>`);
   const form = document.getElementById('login-collection-form');
   const fields = document.getElementById('login-collection-fields');
   const result = document.getElementById('login-collection-result');
+  const identifier = document.getElementById('login-collection-identifier');
+  const emailOTP = document.getElementById('login-collection-method-email-otp');
+  const syncEmailOTP = () => {
+    const enabled = identifier.value === 'email';
+    emailOTP.disabled = !enabled;
+    if (!enabled) emailOTP.checked = false;
+  };
+  identifier.onchange = syncEmailOTP;
+  syncEmailOTP();
   let pending = false;
   if (!edit) {
     const nameInput = document.getElementById('login-collection-name');
@@ -205,7 +216,10 @@ async function loginCollectionForm(current, t = key => key) {
   syncFields();
   const busy = state => {
     form.querySelectorAll('input,select,textarea,button,a').forEach(control => { control.disabled = state || (edit && control.id === 'login-collection-id'); });
-    if (!state) syncFields();
+    if (!state) {
+      syncFields();
+      syncEmailOTP();
+    }
   };
   form.onsubmit = async event => {
     event.preventDefault();
@@ -215,7 +229,7 @@ async function loginCollectionForm(current, t = key => key) {
     result.className = '';
     result.textContent = t('Saving…');
     try {
-      const methods = [...document.querySelectorAll('#login-collection-form input[id^=login-collection-method-]:checked')].map(box => box.id.endsWith('-api-key') ? 'api_key' : 'password');
+      const methods = [...document.querySelectorAll('#login-collection-form input[id^=login-collection-method-]:checked')].map(box => box.id.slice('login-collection-method-'.length).replaceAll('-', '_'));
 	  const providerIDs = [...document.querySelectorAll('#login-collection-form input[data-login-provider]:checked')].map(box => box.value);
 	  if (methods.length === 0 && providerIDs.length === 0) throw Error(t('Select at least one authentication method or provider.'));
       const fieldsValue = [...fields.querySelectorAll('.collection-field')].map(row => {

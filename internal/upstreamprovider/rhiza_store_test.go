@@ -141,6 +141,26 @@ func TestRhizaStoreBindingRoundTrip(t *testing.T) {
 	}
 }
 
+func TestRhizaStoreRoundTripsUserTableReauth(t *testing.T) {
+	t.Parallel()
+	ctx, store, _ := testRhizaStore(t)
+	tx := testRhizaTransaction()
+	tx.UserTableID = "members"
+	tx.UserTableLinkUserID = "member-1"
+	tx.UserTableLinkSessionDigest = DigestSHA256("member-session")
+	tx.UserTableReauth = true
+	if err := store.Save(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.Consume(ctx, tx.StateDigest, tx.BrowserBindingDigest, tx.ProviderID, tx.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.UserTableReauth || got.UserTableID != tx.UserTableID || got.UserTableLinkUserID != tx.UserTableLinkUserID || got.UserTableLinkSessionDigest != tx.UserTableLinkSessionDigest {
+		t.Fatalf("reauth transaction=%+v", got)
+	}
+}
+
 func TestRhizaStoreRoundTripsOAuthProviderWithoutNonce(t *testing.T) {
 	t.Parallel()
 	ctx, store, _ := testRhizaStore(t)

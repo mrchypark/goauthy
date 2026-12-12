@@ -15,7 +15,7 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 		"options": openapi3.NewArraySchema().WithItems(str),
 	}).WithRequired([]string{"name", "type", "required"})
 	fields := openapi3.NewArraySchema().WithMaxItems(32).WithItems(field)
-	methods := openapi3.NewArraySchema().WithMaxItems(2).WithItems(openapi3.NewStringSchema().WithEnum("password", "api_key"))
+	methods := openapi3.NewArraySchema().WithMaxItems(4).WithItems(openapi3.NewStringSchema().WithEnum("password", "api_key", "passkey", "email_otp"))
 	providerIDs := openapi3.NewArraySchema().WithMaxItems(16).WithItems(openapi3.NewStringSchema().WithPattern(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`))
 	definition := func(includeID, includeRevision bool, required ...string) *openapi3.Schema {
 		props := map[string]*openapi3.Schema{
@@ -35,13 +35,13 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	})
 	register := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"identifier": str, "password": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128),
-		"password_confirmation": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128), "fields": openapi3.NewObjectSchema(),
+		"password_confirmation": openapi3.NewStringSchema().WithMinLength(8).WithMaxLength(128), "email_code": str, "fields": openapi3.NewObjectSchema(),
 	}).WithRequired([]string{"identifier"})
-	register.Description = "Password and password_confirmation are required when the user table enables password authentication. API-key-only tables accept identifier and fields."
+	register.Description = "Password and password_confirmation are required when the user table enables password authentication. Tables with email OTP require a one-time signup email_code before credentials are issued."
 	login := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
-		"identifier": str, "method": openapi3.NewStringSchema().WithEnum("password", "api_key"), "password": openapi3.NewStringSchema().WithMinLength(1).WithMaxLength(128), "api_key": openapi3.NewStringSchema(),
+		"identifier": str, "method": openapi3.NewStringSchema().WithEnum("password", "api_key", "email_otp"), "password": openapi3.NewStringSchema().WithMinLength(1).WithMaxLength(128), "api_key": openapi3.NewStringSchema(), "code": str,
 	}).WithRequired([]string{"identifier"})
-	login.Description = "Supply password for password login or api_key for API-key login."
+	login.Description = "Supply password for password login, api_key for API-key login, or code for email_otp login."
 	session := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"access_token": str, "token_type": str, "expires_at": openapi3.NewDateTimeSchema(), "user": user,
 	})
@@ -91,7 +91,101 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	add("DELETE", "/auth/v1/user-tables/{collection_id}", "deleteLoginCollection", "Delete an unused user table", nil, nil, adminWrite, 204)
 	add("GET", "/auth/v1/user-tables/{collection}/config", "getLoginCollectionConfig", "Read public user table configuration", nil, openapi3.NewObjectSchema(), public, 200)
 	add("POST", "/auth/v1/user-tables/{collection}/register", "registerLoginCollectionUser", "Create an account in a user table", register, user, public, 201)
-	add("POST", "/auth/v1/user-tables/{collection}/login", "loginLoginCollectionUser", "Sign in with an account and password", login, session, public, 200)
+	add("POST", "/auth/v1/user-tables/{collection}/login", "loginLoginCollectionUser", "Sign in with a user table account", login, session, public, 200)
+	add("POST", "/auth/v1/user-tables/{collection}/email-otp/request", "requestLoginCollectionEmailOTP", "Request a user table email code", openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperty("identifier", str).WithRequired([]string{"identifier"}), nil, public, http.StatusAccepted)
+	emailRequest := doc.Paths.Value("/auth/v1/user-tables/{collection}/email-otp/request").Post
+	emailRequest.AddResponse(http.StatusAccepted, openapi3.NewResponse().WithDescription(http.StatusText(http.StatusAccepted)))
+	emailRequest.Description = "Returns 202 whether or not the email address belongs to an active account."
+
+	apiPrefix := "/auth/v1/user-tables/{collection}"
+	signupCode := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperty("identifier", str).WithRequired([]string{"identifier"})
+	add("POST", apiPrefix+"/register/email-otp/request", "requestLoginCollectionSignupCode", "Request a signup email code", signupCode, nil, public, http.StatusNoContent)
+	doc.Paths.Value(apiPrefix+"/register/email-otp/request").Post.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Code request accepted"))
+
+	add("POST", apiPrefix+"/email/verify/request", "requestLoginCollectionEmailVerification", "Request a code to verify the account email", openapi3.NewObjectSchema().WithoutAdditionalProperties(), nil, bearer, http.StatusNoContent)
+	doc.Paths.Value(apiPrefix+"/email/verify/request").Post.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Verification code requested"))
+	verifyEmail := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperty("code", str).WithRequired([]string{"code"})
+	add("POST", apiPrefix+"/email/verify", "verifyLoginCollectionEmail", "Verify the account email in the current session", verifyEmail, user, bearer, http.StatusOK)
+
+	reauth := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"method":   openapi3.NewStringSchema().WithEnum("password", "api_key", "email_otp"),
+		"password": str, "api_key": str, "code": str, "send_code": openapi3.NewBoolSchema(),
+	}).WithRequired([]string{"method"})
+	add("POST", apiPrefix+"/reauth", "reauthenticateLoginCollection", "Verify the session owner's credential", reauth, nil, bearer, http.StatusNoContent)
+	reauthOp := doc.Paths.Value(apiPrefix + "/reauth").Post
+	reauthOp.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Identity confirmed for one credential change in this session"))
+	reauthOp.AddResponse(http.StatusAccepted, openapi3.NewResponse().WithDescription("Email confirmation requested"))
+	browserPrefix := "/auth/user-tables/{collection}"
+	add("POST", browserPrefix+"/reauth", "reauthenticateLoginCollectionBrowser", "Verify the session owner's credential from the account page", reauth, nil, public, http.StatusNoContent)
+	browserReauth := doc.Paths.Value(browserPrefix + "/reauth").Post
+	browserReauth.Description = "Uses the table session cookie and same-origin X-CSRF-Token."
+	browserReauth.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Identity confirmed for one credential change in this session"))
+	browserReauth.AddResponse(http.StatusAccepted, openapi3.NewResponse().WithDescription("Email confirmation requested"))
+	add("POST", browserPrefix+"/email/verify/request", "requestLoginCollectionBrowserEmailVerification", "Request a code to verify the account email from the account page", openapi3.NewObjectSchema().WithoutAdditionalProperties(), nil, public, http.StatusNoContent)
+	browserEmailRequest := doc.Paths.Value(browserPrefix + "/email/verify/request").Post
+	browserEmailRequest.Description = "Uses the table session cookie and same-origin X-CSRF-Token."
+	browserEmailRequest.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Verification code requested"))
+	add("POST", browserPrefix+"/email/verify", "verifyLoginCollectionBrowserEmail", "Verify the account email from the account page", verifyEmail, user, public, http.StatusOK)
+	doc.Paths.Value(browserPrefix + "/email/verify").Post.Description = "Uses the table session cookie and same-origin X-CSRF-Token."
+
+	assertion := openapi3.NewObjectSchema()
+	start := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"public_key": openapi3.NewObjectSchema(), "ceremony": str, "expires_at": openapi3.NewDateTimeSchema(),
+	}).WithRequired([]string{"public_key", "ceremony", "expires_at"})
+	credential := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"name": str, "registered_at": openapi3.NewDateTimeSchema(), "last_used_at": openapi3.NewDateTimeSchema(), "user_verified": openapi3.NewBoolSchema(),
+	}).WithRequired([]string{"name", "registered_at", "last_used_at", "user_verified"})
+	passkeyName := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperty("name", str).WithRequired([]string{"name"})
+	for _, route := range []struct {
+		prefix, label string
+		security      *openapi3.SecurityRequirements
+		api           bool
+	}{
+		{"/auth/v1/user-tables/{collection}/webauthn", "API", public, true},
+		{"/auth/user-tables/{collection}/webauthn", "Browser", public, false},
+	} {
+		loginStart := route.prefix + "/login/start"
+		loginFinish := route.prefix + "/login/finish"
+		registerStart := route.prefix + "/register/start"
+		registerFinish := route.prefix + "/register/finish"
+		credentials := route.prefix + "/credentials"
+		add("POST", loginStart, "startLoginCollection"+route.label+"WebAuthnLogin", "Start discoverable passkey login", nil, start, route.security, http.StatusOK)
+		loginStartOp := doc.Paths.Value(loginStart).Post
+		loginStartOp.Description = "No request body. Starts a discoverable passkey ceremony and issues an HttpOnly flow cookie scoped to this login prefix."
+		add("POST", loginFinish, "finishLoginCollection"+route.label+"WebAuthnLogin", "Finish passkey login", assertion, session, route.security, http.StatusOK)
+		finishLoginOp := doc.Paths.Value(loginFinish).Post
+		finishLoginOp.AddParameter(openapi3.NewHeaderParameter("GoAuthy-WebAuthn-Ceremony").WithRequired(true).WithSchema(str))
+		finishLoginOp.Description = "Send the assertion in the JSON body and the ceremony code in GoAuthy-WebAuthn-Ceremony. The flow cookie from login start is required."
+		add("POST", registerStart, "startLoginCollection"+route.label+"WebAuthnRegistration", "Start passkey registration", passkeyName, start, route.security, http.StatusOK)
+		registerStartOp := doc.Paths.Value(registerStart).Post
+		if route.api {
+			registerStartOp.Security = bearer
+		}
+		registerStartOp.Description = "Requires a recently reauthenticated user table session. The API route uses a bearer token. The browser route uses the table session cookie and X-CSRF-Token."
+		add("POST", registerFinish, "finishLoginCollection"+route.label+"WebAuthnRegistration", "Finish passkey registration", assertion, nil, route.security, http.StatusNoContent)
+		finishRegisterOp := doc.Paths.Value(registerFinish).Post
+		if route.api {
+			finishRegisterOp.Security = bearer
+		}
+		finishRegisterOp.AddParameter(openapi3.NewHeaderParameter("GoAuthy-WebAuthn-Ceremony").WithRequired(true).WithSchema(str))
+		finishRegisterOp.Description = "Consumes the current session’s confirmation for one credential change. Send the assertion in the JSON body and the ceremony code in GoAuthy-WebAuthn-Ceremony. The passkey name is bound to the ceremony."
+		credentialSecurity := route.security
+		if route.api {
+			credentialSecurity = bearer
+		}
+		reauthStart := route.prefix + "/reauth/start"
+		reauthFinish := route.prefix + "/reauth/finish"
+		add("POST", reauthStart, "startLoginCollection"+route.label+"WebAuthnReauth", "Start passkey confirmation", nil, start, credentialSecurity, http.StatusOK)
+		add("POST", reauthFinish, "finishLoginCollection"+route.label+"WebAuthnReauth", "Confirm the session owner with a passkey", assertion, nil, credentialSecurity, http.StatusNoContent)
+		reauthFinishOp := doc.Paths.Value(reauthFinish).Post
+		reauthFinishOp.AddParameter(openapi3.NewHeaderParameter("GoAuthy-WebAuthn-Ceremony").WithRequired(true).WithSchema(str))
+		reauthFinishOp.AddResponse(http.StatusNoContent, openapi3.NewResponse().WithDescription("Identity confirmed for one credential change in this session"))
+		add("GET", credentials, "listLoginCollection"+route.label+"WebAuthnCredentials", "List user table passkeys", nil, openapi3.NewArraySchema().WithItems(credential), credentialSecurity, http.StatusOK)
+		add("DELETE", credentials, "deleteLoginCollection"+route.label+"WebAuthnCredential", "Delete a user table passkey", nil, nil, credentialSecurity, http.StatusNoContent)
+		deleteOp := doc.Paths.Value(credentials).Delete
+		deleteOp.AddParameter(openapi3.NewQueryParameter("name").WithRequired(true).WithSchema(str))
+		deleteOp.Description = "Consumes the current session’s confirmation for one credential change. The API route requires a bearer token. The browser route accepts the table session cookie with same-origin X-CSRF-Token."
+	}
 	add("GET", "/auth/v1/user-tables/{collection}/me", "getLoginCollectionUser", "Read the account owning a user table session", nil, user, bearer, 200)
 	add("POST", "/auth/v1/user-tables/{collection}/logout", "logoutLoginCollectionUser", "Revoke a user table session", nil, nil, bearer, 204)
 	add("GET", "/auth/user-tables/{collection}/oidc/{provider}/start", "startUserTableProviderLogin", "Start provider sign-in or explicit provider linking for an account", nil, nil, public, http.StatusFound)

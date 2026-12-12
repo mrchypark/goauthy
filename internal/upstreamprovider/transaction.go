@@ -44,6 +44,9 @@ type Transaction struct {
 	UserTableID                string
 	UserTableLinkUserID        string
 	UserTableLinkSessionDigest string
+	// UserTableReauth marks a user-table OIDC flow that must produce a fresh
+	// signed authentication assertion before it can grant reauthentication.
+	UserTableReauth bool
 
 	// ProviderID identifies the upstream provider (e.g., "google").
 	ProviderID string
@@ -135,15 +138,15 @@ func validPurposeBinding(purpose, browserBindingDigest, sessionDigest, interacti
 	}
 }
 
-func validUserTableBinding(tableID, linkUserID, linkSessionDigest string) bool {
+func validUserTableBinding(tableID, linkUserID, linkSessionDigest string, reauth bool) bool {
 	if tableID == "" {
-		return linkUserID == "" && linkSessionDigest == ""
+		return linkUserID == "" && linkSessionDigest == "" && !reauth
 	}
 	if len(tableID) > 64 || strings.TrimSpace(tableID) != tableID {
 		return false
 	}
 	if linkUserID == "" {
-		return linkSessionDigest == ""
+		return linkSessionDigest == "" && !reauth
 	}
 	return len(linkUserID) <= 512 && strings.TrimSpace(linkUserID) == linkUserID && validDigest(linkSessionDigest)
 }

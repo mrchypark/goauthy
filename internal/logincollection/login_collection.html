@@ -4,10 +4,50 @@
 <main class="auth-panel">
 {{if .Collection.ID}}<p class="auth-eyebrow">{{.Collection.Name}}</p>{{end}}
 {{if .Error}}<p class="auth-error" role="alert">{{.Error}}</p>{{end}}
+{{if .Notice}}<p role="status">{{.Notice}}</p>{{end}}
 {{if eq .Mode "account"}}
 <h1 class="auth-account-identifier">{{.User.Identifier}}</h1>
 <dl>{{range $field := .Collection.Fields}}<dt>{{if $field.Label}}{{$field.Label}}{{else}}{{$field.Name}}{{end}}</dt><dd>{{loginCollectionValue $.User.Fields $field.Name}}</dd>{{end}}</dl>
 {{if .Providers}}<section class="provider-options" aria-label="Identity providers"><div class="auth-divider"><span>Identity providers</span></div><div class="provider-list">{{range .Providers}}{{$display := providerPresentation .Name .LogoURL $.IssuerPath}}{{if .Linked}}<span class="provider-button provider-button--connected" aria-disabled="true"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">{{$display.Name}} connected</span></span>{{else}}<a class="provider-button" data-provider-brand="{{$display.Brand}}" href="{{.URL}}"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">Connect {{$display.Name}}</span></a>{{end}}{{end}}</div></section>{{end}}
+{{if .EmailVerification}}
+<section aria-labelledby="table-email-title">
+<h2 id="table-email-title">Verify your email</h2>
+<form id="table-email-verify" method="post" action="{{.IssuerPath}}/auth/user-tables/{{.Collection.ID}}/email/verify">
+<button type="button" data-send-verification-code>Send verification code</button>
+<label>Verification code<input name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
+<button type="submit">Verify email</button>
+</form>
+<p role="status" id="table-email-status"></p>
+</section>
+{{end}}
+{{if or .AccountPasskeys .Providers}}
+<section aria-labelledby="table-reauth-title">
+<h2 id="table-reauth-title">Confirm your identity</h2>
+<p>Sign in again to change a sign-in method.</p>
+{{range .Methods}}{{if eq . "password"}}
+<form method="post" action="{{$.IssuerPath}}/auth/user-tables/{{$.Collection.ID}}/reauth" data-reauth-method="password"><label>Current password<input type="password" name="password" autocomplete="current-password" required></label><button type="submit">Confirm with password</button></form>
+{{else if eq . "api_key"}}
+<form method="post" action="{{$.IssuerPath}}/auth/user-tables/{{$.Collection.ID}}/reauth" data-reauth-method="api_key"><label>Current API key<input type="password" name="api_key" autocomplete="off" required></label><button type="submit">Confirm with API key</button></form>
+{{end}}{{end}}
+{{if .EmailOTP}}
+<form method="post" action="{{.IssuerPath}}/auth/user-tables/{{.Collection.ID}}/reauth" data-reauth-method="email_otp"><button type="button" data-send-reauth-code>Send confirmation code</button><label>Email code<input name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label><button type="submit">Confirm with email code</button></form>
+{{end}}
+{{if and .AccountPasskeys .Passkeys}}<button type="button" id="table-passkey-reauth">Confirm with a passkey</button>{{end}}
+{{range .Providers}}{{if .ReauthURL}}<a href="{{.ReauthURL}}">Confirm with {{.Name}}</a>{{end}}{{end}}
+<p role="status" id="table-reauth-status"></p>
+</section>
+{{end}}
+{{if .AccountPasskeys}}
+<section aria-labelledby="table-passkeys-title">
+<h2 id="table-passkeys-title">Passkeys</h2>
+{{if .Passkeys}}<ul>{{range .Passkeys}}<li>{{.Name}} <button type="button" data-passkey-remove="{{.Name}}" aria-label="Remove passkey {{.Name}}">Remove</button></li>{{end}}</ul>{{end}}
+<form id="table-passkey-register">
+<label>Passkey name<input name="name" required maxlength="64"></label>
+<button type="submit">Add passkey</button>
+</form>
+<p role="status" id="table-passkey-status"></p>
+</section>
+{{end}}
 <form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
 {{else if eq .Mode "created"}}
 <h1>Account created</h1>
@@ -18,8 +58,21 @@
 <h1>{{if eq .Mode "signup"}}Create account{{else}}Sign in{{end}}</h1>
 {{if eq .Mode "signup"}}
 {{if .LocalSignup}}
+{{if .SignupEmailOTP}}
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label>Email<input name="identifier" type="email" autocomplete="email" required maxlength="254" value="{{index .Values "identifier"}}"></label>
+<button type="submit" name="send_code" value="1">{{if index .Values "identifier"}}Send another code{{else}}Send verification code{{end}}</button>
+</form>
+{{end}}
+{{if or (not .SignupEmailOTP) (index .Values "identifier")}}
 <form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}">
+{{if .SignupEmailOTP}}
+<input type="hidden" name="identifier" value="{{index .Values "identifier"}}">
+<label>Verification code<input name="email_code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
+{{else}}
 <label>{{.IdentifierLabel}}<input name="identifier" type="{{if eq .Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254" value="{{index .Values "identifier"}}"></label>
+{{end}}
 {{if .PasswordSignup}}
 <label>Password<input name="password" type="password" autocomplete="new-password" required></label>
 <label>Confirm password<input name="password_confirmation" type="password" autocomplete="new-password" required></label>
@@ -27,15 +80,156 @@
 {{if and .APIKeySignup (not .PasswordSignup)}}<p>An API key will be issued after account creation.</p>{{end}}
 {{range .Collection.Fields}}<label>{{if .Label}}{{.Label}}{{else}}{{.Name}}{{end}}{{if eq .Type "boolean"}}<select name="{{.Name}}"{{if .Required}} required{{end}}><option value="">Select</option><option value="true">Yes</option><option value="false">No</option></select>{{else if eq .Type "select"}}<select name="{{.Name}}"{{if .Required}} required{{end}}><option value="">Select</option>{{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input name="{{.Name}}" type="{{if eq .Type "date"}}date{{else if eq .Type "number"}}number{{else if eq .Type "email"}}email{{else if eq .Type "url"}}url{{else}}text{{end}}"{{if .Required}} required{{end}}{{if .MaxLength}} maxlength="{{.MaxLength}}"{{end}}>{{end}}</label>{{end}}
 <button type="submit">{{.Submit}}</button></form>
+{{end}}
 <a href="{{.LoginURL}}">Sign in</a>
 {{end}}
 {{else}}
-{{range .Methods}}<form method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="method" value="{{.}}">
+{{range .Methods}}{{if or (eq . "password") (eq . "api_key")}}
+<form method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><input type="hidden" name="method" value="{{.}}">
 <label>{{$.IdentifierLabel}}<input name="identifier" type="{{if eq $.Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254"></label>
 {{if eq . "password"}}<label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in with password</button>
-{{else}}<label>API key<input name="api_key" type="password" autocomplete="off" required></label><button type="submit">Sign in with API key</button>{{end}}</form>{{end}}
+{{else}}<label>API key<input name="api_key" type="password" autocomplete="off" required></label><button type="submit">Sign in with API key</button>{{end}}</form>{{end}}{{end}}
+{{if .EmailOTP}}
+<form method="post" action="{{.Action}}">
+<input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="method" value="email_otp">
+<label>Email<input name="identifier" type="email" autocomplete="username" required maxlength="254" value="{{index .Values "identifier"}}"></label>
+{{if index .Values "identifier"}}
+<label>Email code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></label>
+<button type="submit">Sign in with email code</button>
+<button type="submit" name="send_code" value="1" formnovalidate>Send another code</button>
+{{else}}
+<button type="submit" name="send_code" value="1">Send email code</button>
+{{end}}
+</form>
+{{end}}
+{{if .Nonce}}
+<button type="button" id="table-passkey-login">Sign in with a passkey</button>
+<p role="status" id="table-passkey-status"></p>
+<noscript>Enable JavaScript to use a passkey.</noscript>
+{{end}}
 {{if .Collection.RegistrationEnabled}}<a href="{{.SignupURL}}">Create account</a>{{end}}
 {{end}}
 {{if .Providers}}<section class="provider-options" aria-label="Other sign-in options"><div class="auth-divider"><span>or continue with</span></div><div class="provider-list">{{range .Providers}}{{$display := providerPresentation .Name .LogoURL $.IssuerPath}}<a class="provider-button" data-provider-brand="{{$display.Brand}}" href="{{.URL}}"><span class="provider-button__icon" aria-hidden="true">{{if $display.LogoURL}}<img src="{{$display.LogoURL}}" alt="" width="18" height="18">{{else}}<span class="provider-button__monogram">{{providerInitial $display.Name}}</span>{{end}}</span><span class="provider-button__label">Continue with {{$display.Name}}</span></a>{{end}}</div></section>{{end}}
 {{end}}
-</main></body></html>{{end}}
+</main>
+{{if .Nonce}}<script nonce="{{.Nonce}}">
+(() => {
+  const base = {{.IssuerPath}} + "/auth/user-tables/" + {{.Collection.ID}};
+  const csrf = {{.CSRF}};
+  const status = document.getElementById("table-passkey-status");
+  const registration = document.getElementById("table-passkey-register");
+  const login = document.getElementById("table-passkey-login");
+  const reauth = document.getElementById("table-passkey-reauth");
+  const proofStatus = document.getElementById("table-reauth-status");
+  const removals = [...document.querySelectorAll("[data-passkey-remove]")];
+  const controls = [login, reauth, registration?.querySelector("button"), ...removals].filter(Boolean);
+
+  async function request(path, method, body, ceremony) {
+    const headers = {"X-CSRF-Token": csrf};
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (ceremony) headers["GoAuthy-WebAuthn-Ceremony"] = ceremony;
+    const response = await fetch(base + "/" + path, {method, headers, body: JSON.stringify(body)});
+    if (!response.ok) {
+      const error = new Error("Request failed");
+      error.status = response.status;
+      throw error;
+    }
+    if (response.status === 200) return response.json();
+  }
+
+  async function run(action, failureMessage) {
+    controls.forEach(button => { button.disabled = true; });
+    status.textContent = "";
+    try {
+      await action();
+    } catch (error) {
+      status.textContent = error.status === 401 && registration ? "Confirm your identity before changing a passkey." : failureMessage;
+      controls.forEach(button => { button.disabled = false; });
+    }
+  }
+
+  async function usePasskey(mode, action, parser, body) {
+    const parse = window.PublicKeyCredential?.[parser];
+    if (!navigator.credentials?.[action] || !parse || !window.PublicKeyCredential.prototype.toJSON) {
+      (mode === "reauth" ? proofStatus : status).textContent = "This browser does not support passkeys.";
+      return;
+    }
+    const ceremony = async () => {
+      const start = await request("webauthn/" + mode + "/start", "POST", body);
+      const publicKey = parse.call(window.PublicKeyCredential, start.public_key);
+      const credential = await navigator.credentials[action]({publicKey});
+      await request("webauthn/" + mode + "/finish", "POST", credential.toJSON(), start.ceremony);
+    };
+    if (mode === "reauth") {
+      await confirmIdentity(reauth, ceremony, "Identity confirmed. You can change one sign-in method.");
+      return;
+    }
+    await run(async () => {
+      await ceremony();
+      window.location.assign(base + "/account");
+    }, mode === "login" ? "Could not sign in with this passkey." : "Could not add the passkey.");
+  }
+
+  login?.addEventListener("click", () => {
+    usePasskey("login", "get", "parseRequestOptionsFromJSON");
+  });
+  reauth?.addEventListener("click", () => {
+    usePasskey("reauth", "get", "parseRequestOptionsFromJSON");
+  });
+
+  async function confirmIdentity(button, action, success, target = proofStatus, failure = "Could not confirm your identity.") {
+    button.disabled = true;
+    target.textContent = "";
+    try {
+      await action();
+      target.textContent = success;
+    } catch {
+      target.textContent = failure;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  document.querySelectorAll("[data-reauth-method]").forEach(form => {
+    const method = form.dataset.reauthMethod;
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const body = {method, ...Object.fromEntries(new FormData(form))};
+      form.reset();
+      confirmIdentity(form.querySelector('[type="submit"]'), () => request("reauth", "POST", body), "Identity confirmed. You can change one sign-in method.");
+    });
+    const sendCode = form.querySelector("[data-send-reauth-code]");
+    sendCode?.addEventListener("click", () => {
+      confirmIdentity(sendCode, () => request("reauth", "POST", {method, send_code: true}), "Check your email for the confirmation code.");
+    });
+  });
+
+  const verification = document.getElementById("table-email-verify");
+  if (verification) {
+    const emailStatus = document.getElementById("table-email-status");
+    const send = verification.querySelector("[data-send-verification-code]");
+    send.addEventListener("click", () => confirmIdentity(send, () => request("email/verify/request", "POST", {}), "Check your email for the verification code.", emailStatus, "Could not send a verification code."));
+    verification.addEventListener("submit", event => {
+      event.preventDefault();
+      const body = Object.fromEntries(new FormData(verification));
+      verification.reset();
+      confirmIdentity(verification.querySelector('[type="submit"]'), async () => {
+        await request("email/verify", "POST", body);
+        window.location.reload();
+      }, "Email verified.", emailStatus, "Could not verify the email code.");
+    });
+  }
+
+  registration?.addEventListener("submit", event => {
+    event.preventDefault();
+    usePasskey("register", "create", "parseCreationOptionsFromJSON", {name: registration.elements.name.value});
+  });
+  removals.forEach(button => {
+    button.addEventListener("click", () => run(async () => {
+      await request("webauthn/credentials?" + new URLSearchParams({name: button.dataset.passkeyRemove}), "DELETE");
+      window.location.reload();
+    }, "Could not remove the passkey."));
+  });
+})();
+</script>{{end}}
+</body></html>{{end}}

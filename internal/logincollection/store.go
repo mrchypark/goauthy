@@ -43,8 +43,10 @@ var reservedFieldNames = map[string]struct{}{
 }
 
 var supportedAuthMethods = map[string]struct{}{
-	"password": {},
-	"api_key":  {},
+	"password":  {},
+	"api_key":   {},
+	"passkey":   {},
+	"email_otp": {},
 }
 
 type Field struct {
@@ -83,6 +85,7 @@ type RegistrationInput struct {
 	Identifier           string         `json:"identifier"`
 	Password             string         `json:"password"`
 	PasswordConfirmation string         `json:"password_confirmation"`
+	EmailCode            string         `json:"email_code"`
 	Fields               map[string]any `json:"fields"`
 }
 
@@ -115,8 +118,10 @@ type database interface {
 }
 
 type Store struct {
-	db  database
-	now func() time.Time
+	db       database
+	now      func() time.Time
+	webauthn *tableWebAuthn
+	emailOTP emailOTPSender
 }
 
 func NewStore(db database) *Store { return &Store{db: db, now: time.Now} }
@@ -217,6 +222,9 @@ func (s *Store) CreateDefinition(ctx context.Context, in DefinitionInput, guard 
 	if err != nil {
 		return Definition{}, err
 	}
+	if err := s.validateAuthMethodCapabilities(in); err != nil {
+		return Definition{}, err
+	}
 	fields, _ := json.Marshal(in.Fields)
 	methods, _ := json.Marshal(in.AuthMethods)
 	providerIDs, _ := json.Marshal(in.ProviderIDs)
@@ -252,6 +260,9 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	}
 	in, err := validateDefinition(in, false)
 	if err != nil {
+		return Definition{}, err
+	}
+	if err := s.validateAuthMethodCapabilities(in); err != nil {
 		return Definition{}, err
 	}
 	old, err := s.GetDefinition(ctx, id, guard)
@@ -428,54 +439,27 @@ func (s *Store) FindExternalUser(ctx context.Context, collectionID, providerID, 
 	return user, true, nil
 }
 
-func (s *Store) LinkExternal(ctx context.Context, collectionID, userID, providerID, externalKey string) error {
-	if externalKey == "" || userID == "" {
+func (s *Store) LinkExternal(ctx context.Context, collectionID, userID, sessionDigest, providerID, externalKey string) error {
+	if externalKey == "" || userID == "" || len(sessionDigest) != 43 {
 		return ErrInvalid
 	}
 	now := s.now().UTC().UnixMilli()
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT user_id FROM login_collection_external_links WHERE collection_id=? AND provider_id=? AND external_key=?`,
-		Args: []any{collectionID, providerID, externalKey}, Consistency: rhiza.ConsistencyLinearizable,
-	})
-	if err != nil {
-		return err
-	}
-	var existingUser string
-	if len(result.Rows) > 0 {
-		if len(result.Rows) != 1 || len(result.Rows[0]) != 1 {
-			return ErrInvalid
-		}
-		var ok bool
-		existingUser, ok = result.Rows[0][0].(string)
-		if !ok {
-			return ErrInvalid
-		}
-	}
-	if existingUser == userID {
-		return nil
-	}
-	if existingUser != "" {
-		return ErrConflict
-	}
 	one := int64(1)
-	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-external-link-" + randomID(), Statements: []rhiza.SQLStatement{{SQL: `INSERT INTO login_collection_external_links(collection_id,provider_id,external_key,user_id,linked_at_unix_ms)
+	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-external-link-" + randomID(), Statements: []rhiza.SQLStatement{
+		consumeReauth(collectionID, userID, sessionDigest, time.UnixMilli(now).UTC()),
+		{SQL: `INSERT INTO login_collection_external_links(collection_id,provider_id,external_key,user_id,linked_at_unix_ms)
 		SELECT ?,?,?,?,? WHERE EXISTS(
 			SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id
 			WHERE u.id=? AND u.collection_id=? AND u.disabled=0 AND d.enabled=1
 			AND EXISTS(SELECT 1 FROM json_each(d.provider_ids_json) j WHERE j.value=?))
 		AND NOT EXISTS(SELECT 1 FROM login_collection_external_links l WHERE l.collection_id=? AND l.user_id=? AND l.provider_id=?)`,
-		Args: []any{collectionID, providerID, externalKey, userID, now, userID, collectionID, providerID, collectionID, userID, providerID}, ExpectedRowsAffected: &one}}})
+			Args: []any{collectionID, providerID, externalKey, userID, now, userID, collectionID, providerID, collectionID, userID, providerID}, ExpectedRowsAffected: &one},
+	}})
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
 			return ErrConflict
 		}
-		return err
-	}
-	if existingUser == "" {
-		linked, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT user_id FROM login_collection_external_links WHERE collection_id=? AND user_id=? AND provider_id=?`, Args: []any{collectionID, userID, providerID}, Consistency: rhiza.ConsistencyLinearizable})
-		if err != nil || len(linked.Rows) != 1 || len(linked.Rows[0]) != 1 || linked.Rows[0][0] != userID {
-			return ErrConflict
-		}
+		return ErrUnauthorized
 	}
 	return nil
 }
@@ -492,6 +476,7 @@ func (s *Store) RegisterExternal(ctx context.Context, collectionID, providerID, 
 	if err != nil {
 		return User{}, err
 	}
+	emailVerified := boolInt(d.Identifier == "email")
 	values, err := validateFieldValues(d.Fields, in.Fields)
 	if err != nil {
 		return User{}, err
@@ -501,10 +486,10 @@ func (s *Store) RegisterExternal(ctx context.Context, collectionID, providerID, 
 	now := s.now().UTC().UnixMilli()
 	one := int64(1)
 	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-external-user-create-" + id, Statements: []rhiza.SQLStatement{
-		{SQL: `INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,disabled,created_at_unix_ms,updated_at_unix_ms)
-			SELECT ?,?,?,?,NULL,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1)
+		{SQL: `INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,email_verified,disabled,created_at_unix_ms,updated_at_unix_ms)
+			SELECT ?,?,?,?,NULL,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1)
 			AND NOT EXISTS(SELECT 1 FROM login_collection_users u WHERE u.collection_id=? AND u.identifier=?)`,
-			Args: []any{id, collectionID, identifier, "!provider-only", string(rawFields), now, now, collectionID, collectionID, identifier}, ExpectedRowsAffected: &one},
+			Args: []any{id, collectionID, identifier, "!provider-only", string(rawFields), emailVerified, now, now, collectionID, collectionID, identifier}, ExpectedRowsAffected: &one},
 		{SQL: `INSERT INTO login_collection_external_links(collection_id,provider_id,external_key,user_id,linked_at_unix_ms)
 			SELECT ?,?,?,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1
 			AND EXISTS(SELECT 1 FROM json_each(d.provider_ids_json) j WHERE j.value=?))
@@ -549,13 +534,15 @@ func (s *Store) Register(ctx context.Context, collectionID string, in Registrati
 	if err != nil || !d.RegistrationEnabled {
 		return User{}, ErrNotFound
 	}
-	if len(d.AuthMethods) == 0 {
+	if !slices.Contains(d.AuthMethods, "password") && !slices.Contains(d.AuthMethods, "api_key") &&
+		!(s.EmailOTPEnabled() && slices.Contains(d.AuthMethods, "email_otp")) {
 		return User{}, ErrUnauthorized
 	}
 	identifier, err := normalizeIdentifier(d.Identifier, in.Identifier)
 	if err != nil {
 		return User{}, err
 	}
+	needsEmailVerification := d.Identifier == "email" && slices.Contains(d.AuthMethods, "email_otp")
 	values, err := validateFieldValues(d.Fields, in.Fields)
 	if err != nil {
 		return User{}, err
@@ -573,6 +560,18 @@ func (s *Store) Register(ctx context.Context, collectionID string, in Registrati
 			return User{}, err
 		}
 	}
+	if needsEmailVerification {
+		if !s.EmailOTPEnabled() {
+			return User{}, ErrUnauthorized
+		}
+		if strings.TrimSpace(in.EmailCode) == "" {
+			return User{}, ErrInvalid
+		}
+		ok, err := s.emailOTP.VerifyOTPCode(ctx, signupEmailOTPSubject(collectionID, identifier), strings.TrimSpace(in.EmailCode))
+		if err != nil || !ok {
+			return User{}, ErrUnauthorized
+		}
+	}
 	rawFields, _ := json.Marshal(values)
 	var apiKey, apiKeyDigest any
 	if slices.Contains(d.AuthMethods, "api_key") {
@@ -586,10 +585,10 @@ func (s *Store) Register(ctx context.Context, collectionID string, in Registrati
 	now := s.now().UTC().UnixMilli()
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-user-create-" + id,
-		SQL: `INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,disabled,created_at_unix_ms,updated_at_unix_ms)
-			SELECT ?,?,?,?,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1)
+		SQL: `INSERT INTO login_collection_users(id,collection_id,identifier,password_phc,api_key_digest,fields_json,email_verified,disabled,created_at_unix_ms,updated_at_unix_ms)
+			SELECT ?,?,?,?,?,?,?,0,?,? WHERE EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=? AND d.enabled=1 AND d.registration_enabled=1 AND d.revision=? AND EXISTS(SELECT 1 FROM json_each(d.auth_methods_json) m WHERE m.value='email_otp')=?)
 			AND NOT EXISTS(SELECT 1 FROM login_collection_users u WHERE u.collection_id=? AND u.identifier=?)`,
-		Args: []any{id, collectionID, identifier, phc, apiKeyDigest, string(rawFields), now, now, collectionID, collectionID, identifier},
+		Args: []any{id, collectionID, identifier, phc, apiKeyDigest, string(rawFields), boolInt(needsEmailVerification), now, now, collectionID, d.Revision, boolInt(needsEmailVerification), collectionID, identifier},
 	})
 	if err != nil {
 		return User{}, err
@@ -609,75 +608,91 @@ func (s *Store) Register(ctx context.Context, collectionID string, in Registrati
 }
 
 func (s *Store) Authenticate(ctx context.Context, collectionID, identifier, password string) (LoginSession, error) {
+	user, err := s.verifyPassword(ctx, collectionID, identifier, password)
+	if err != nil {
+		return LoginSession{}, err
+	}
+	return s.newSession(ctx, collectionID, user, "password")
+}
+
+func (s *Store) verifyPassword(ctx context.Context, collectionID, identifier, password string) (User, error) {
 	d, err := s.PublicDefinition(ctx, collectionID)
 	if err != nil {
-		return LoginSession{}, ErrUnauthorized
+		return User{}, ErrUnauthorized
 	}
 	if !slices.Contains(d.AuthMethods, "password") {
-		return LoginSession{}, ErrUnauthorized
+		return User{}, ErrUnauthorized
 	}
 	identifier, err = normalizeIdentifier(d.Identifier, identifier)
 	if err != nil {
-		return LoginSession{}, ErrUnauthorized
+		return User{}, ErrUnauthorized
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL:  `SELECT u.id,u.collection_id,u.identifier,u.password_phc,COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.collection_id=? AND u.identifier=? AND d.enabled=1`,
 		Args: []any{collectionID, identifier}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
-		return LoginSession{}, err
+		return User{}, err
 	}
 	var user User
 	var phc string
 	if len(result.Rows) == 1 {
 		user, phc, err = decodeUser(result.Rows[0])
 		if err != nil {
-			return LoginSession{}, err
+			return User{}, err
 		}
 	}
 	valid, upgrade, err := credential.VerifyOrDummyContext(ctx, []byte(password), phc)
 	if err != nil {
-		return LoginSession{}, err
+		return User{}, err
 	}
 	if len(result.Rows) != 1 || user.Disabled || !valid {
-		return LoginSession{}, ErrUnauthorized
+		return User{}, ErrUnauthorized
 	}
 	if upgrade {
 		if updated, hashErr := credential.Hash([]byte(password)); hashErr == nil {
 			_, _ = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-password-upgrade-" + user.ID + "-" + randomID(), SQL: `UPDATE login_collection_users SET password_phc=?,updated_at_unix_ms=? WHERE id=? AND collection_id=?`, Args: []any{updated, s.now().UTC().UnixMilli(), user.ID, collectionID}})
 		}
 	}
-	return s.newSession(ctx, collectionID, user, "password")
+	return user, nil
 }
 
 func (s *Store) AuthenticateAPIKey(ctx context.Context, collectionID, identifier, apiKey string) (LoginSession, error) {
+	user, err := s.verifyAPIKey(ctx, collectionID, identifier, apiKey)
+	if err != nil {
+		return LoginSession{}, err
+	}
+	return s.newSession(ctx, collectionID, user, "api_key")
+}
+
+func (s *Store) verifyAPIKey(ctx context.Context, collectionID, identifier, apiKey string) (User, error) {
 	d, err := s.PublicDefinition(ctx, collectionID)
 	if err != nil || !slices.Contains(d.AuthMethods, "api_key") {
-		return LoginSession{}, ErrUnauthorized
+		return User{}, ErrUnauthorized
 	}
 	identifier, err = normalizeIdentifier(d.Identifier, identifier)
 	if err != nil || apiKey == "" {
-		return LoginSession{}, ErrUnauthorized
+		return User{}, ErrUnauthorized
 	}
 	digest, err := tokenDigest(apiKey)
 	if err != nil {
-		return LoginSession{}, ErrUnauthorized
+		return User{}, ErrUnauthorized
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL:  `SELECT u.id,u.collection_id,u.identifier,u.api_key_digest,COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.collection_id=? AND u.identifier=? AND d.enabled=1`,
 		Args: []any{collectionID, identifier}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
-		return LoginSession{}, err
+		return User{}, err
 	}
 	if len(result.Rows) != 1 {
-		return LoginSession{}, ErrUnauthorized
+		return User{}, ErrUnauthorized
 	}
 	user, storedDigest, err := decodeAPIKeyUser(result.Rows[0])
 	if err != nil || user.Disabled || storedDigest == "" || subtle.ConstantTimeCompare([]byte(storedDigest), []byte(digest)) != 1 {
-		return LoginSession{}, ErrUnauthorized
+		return User{}, ErrUnauthorized
 	}
-	return s.newSession(ctx, collectionID, user, "api_key")
+	return user, nil
 }
 
 func (s *Store) newSession(ctx context.Context, collectionID string, user User, method string) (LoginSession, error) {
