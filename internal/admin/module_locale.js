@@ -166,4 +166,7 @@ Object.assign(globalThis.GoAuthyI18n.messages, {
   ,'Reload the theme before saving.':'저장하기 전에 테마를 다시 불러오세요.'
   ,'Reload the theme before resetting.':'복원하기 전에 테마를 다시 불러오세요.'
   ,'Sign in again':'다시 로그인'
+  ,'Dedicated service account':'전용 서비스 계정'
+  ,'Dedicated service accounts use client credentials only.':'전용 서비스 계정은 client_credentials만 사용합니다.'
+  ,'Dedicated service accounts require one HTTPS audience.':'전용 서비스 계정의 대상 API는 HTTPS 주소 하나만 입력하세요.'
 });

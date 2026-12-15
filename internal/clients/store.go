@@ -38,6 +38,7 @@ var (
 )
 
 type NewRequest struct {
+	ServiceAccount       bool     `json:"service_account,omitempty"`
 	BackchannelLogoutURI *string  `json:"backchannel_logout_uri"`
 	RestrictGroupPrefix  *string  `json:"restrict_group_prefix"`
 	ClientURI            *string  `json:"client_uri"`
@@ -73,6 +74,7 @@ type UpdateRequest struct {
 	UserTableIDPresent   bool     `json:"-"`
 }
 type Client struct {
+	ServiceAccount       bool     `json:"service_account,omitempty"`
 	BackchannelLogoutURI *string  `json:"backchannel_logout_uri"`
 	RestrictGroupPrefix  *string  `json:"restrict_group_prefix"`
 	ClientURI            *string  `json:"client_uri"`
@@ -184,7 +186,10 @@ func (s *Store) CreateWithGuard(ctx context.Context, in NewRequest, authority fu
 	if err := validateUserTableBinding(userTableID, grants, in.ForceMFA, in.RestrictGroupPrefix); err != nil {
 		return Client{}, err
 	}
-	c := Client{BackchannelLogoutURI: in.BackchannelLogoutURI, RestrictGroupPrefix: in.RestrictGroupPrefix, ClientURI: in.ClientURI, ID: in.ID, Name: in.Name, Confidential: in.Confidential, RedirectURIs: append([]string{}, in.RedirectURIs...), Enabled: true, Scopes: scopes, DefaultScopes: defaults, GrantTypes: grants, Audiences: append([]string{}, in.Audiences...), DefaultAudiences: append([]string{}, in.DefaultAudiences...), Revision: 1, Generation: randomGeneration(), ForceMFA: in.ForceMFA, UserTableID: userTableID}
+	c := Client{ServiceAccount: in.ServiceAccount, BackchannelLogoutURI: in.BackchannelLogoutURI, RestrictGroupPrefix: in.RestrictGroupPrefix, ClientURI: in.ClientURI, ID: in.ID, Name: in.Name, Confidential: in.Confidential, RedirectURIs: append([]string{}, in.RedirectURIs...), Enabled: true, Scopes: scopes, DefaultScopes: defaults, GrantTypes: grants, Audiences: append([]string{}, in.Audiences...), DefaultAudiences: append([]string{}, in.DefaultAudiences...), Revision: 1, Generation: randomGeneration(), ForceMFA: in.ForceMFA, UserTableID: userTableID}
+	if err := c.validateServiceAccount(); err != nil {
+		return Client{}, err
+	}
 	if in.Confidential {
 		if err := sealSecret(s, &c); err != nil {
 			return Client{}, err
@@ -250,6 +255,9 @@ func (s *Store) updateWithGuard(ctx context.Context, id string, rev int64, in Up
 		c.UserTableID = "_admin"
 	}
 	if err := validateUserTableBinding(c.UserTableID, c.GrantTypes, c.ForceMFA, c.RestrictGroupPrefix); err != nil {
+		return Client{}, err
+	}
+	if err := c.validateServiceAccount(); err != nil {
 		return Client{}, err
 	}
 	c.Revision = rev + 1
@@ -500,7 +508,7 @@ func guardArgs(fn func() (string, []any)) (string, []any) {
 	return g, a
 }
 func (c Client) metadata() map[string]any {
-	return map[string]any{"backchannel_logout_uri": c.BackchannelLogoutURI, "restrict_group_prefix": c.RestrictGroupPrefix, "client_uri": c.ClientURI, "name": c.Name, "confidential": c.Confidential, "redirect_uris": c.RedirectURIs, "scopes": c.Scopes, "default_scopes": c.DefaultScopes, "enabled_flows": c.GrantTypes, "audience": c.Audiences, "default_aud": c.DefaultAudiences, "user_table_id": c.UserTableID}
+	return map[string]any{"service_account": c.ServiceAccount, "backchannel_logout_uri": c.BackchannelLogoutURI, "restrict_group_prefix": c.RestrictGroupPrefix, "client_uri": c.ClientURI, "name": c.Name, "confidential": c.Confidential, "redirect_uris": c.RedirectURIs, "scopes": c.Scopes, "default_scopes": c.DefaultScopes, "enabled_flows": c.GrantTypes, "audience": c.Audiences, "default_aud": c.DefaultAudiences, "user_table_id": c.UserTableID}
 }
 func decode(row []any) (Client, error) {
 	if len(row) != 8 {
@@ -545,7 +553,7 @@ func decode(row []any) (Client, error) {
 	if okForceMFA {
 		c.ForceMFA = forceMFA == 1
 	}
-	return c, nil
+	return c, c.validateServiceAccount()
 }
 func sealSecret(s *Store, c *Client) error {
 	plain := randomID()
@@ -677,6 +685,20 @@ func managedDefaults(in NewRequest) (scopes, defaults, grants []string) {
 		grants = []string{"authorization_code"}
 	}
 	return
+}
+
+// ServiceAccount is set only at creation. An ordinary client may already
+// have outstanding user, exchange or refresh tokens under the same ID.
+func (c Client) validateServiceAccount() error {
+	if !c.ServiceAccount {
+		return nil
+	}
+	if !c.Confidential || !machineOnly(c.GrantTypes) || c.UserTableID != "" ||
+		c.ForceMFA || c.RestrictGroupPrefix != nil || c.BackchannelLogoutURI != nil ||
+		len(c.RedirectURIs) != 0 || len(c.Audiences) != 1 || !slices.Equal(c.Audiences, c.DefaultAudiences) {
+		return ErrInvalid
+	}
+	return nil
 }
 
 func machineOnly(grants []string) bool {

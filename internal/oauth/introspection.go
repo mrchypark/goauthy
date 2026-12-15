@@ -5,6 +5,7 @@ import (
 	"mime"
 	"net/http"
 
+	"github.com/mrchypark/goauthy/internal/clients"
 	"github.com/ory/fosite"
 )
 
@@ -76,8 +77,13 @@ func (s *Server) introspectionHandler(reuseVerification bool) http.Handler {
 		if request := response.GetAccessRequester(); request != nil {
 			if session, ok := request.GetSession().(*fosite.DefaultSession); ok {
 				audiences, audienceErr := accessResourceAudiences(request)
-				subject, _, err := machineTokenSubject(request)
-				if err != nil || audienceErr != nil {
+				subject, machine, err := machineTokenSubject(request)
+				// Check the stored issuance evidence, never the caller's token_type_hint.
+				client, managed := request.GetClient().(*clients.Client)
+				invalidServiceToken := managed && client.ServiceAccount && (!machine ||
+					response.GetTokenUse() != fosite.AccessToken ||
+					request.GetRequestForm().Get("grant_type") != "client_credentials")
+				if err != nil || audienceErr != nil || invalidServiceToken {
 					response = &fosite.IntrospectionResponse{}
 				} else {
 					session.Subject = subject
