@@ -37,12 +37,15 @@ func addManagedClientOperations(doc *openapi3.T) {
 	updateFields := fields()
 	updateFields["client_uri"] = updateClientURI
 	update := object(updateFields, "confidential", "redirect_uris", "enabled", "scopes", "default_scopes", "enabled_flows")
+	serviceAccount := openapi3.NewBoolSchema()
+	serviceAccount.Description = "Set only at creation. Requires a confidential client with only client_credentials, no user table, MFA or redirects, and a single HTTPS audience equal to default_aud."
 	responseFields := fields()
+	responseFields["service_account"] = serviceAccount
 	responseFields["client_uri"] = responseClientURI
 	responseFields["id"], responseFields["revision"] = str, openapi3.NewInt64Schema().WithMin(1)
 	client := object(responseFields, "id", "revision", "name", "confidential", "redirect_uris", "enabled", "force_mfa", "scopes", "default_scopes", "enabled_flows", "audience", "default_aud")
 	create := object(map[string]*openapi3.Schema{"id": str, "backchannel_logout_uri": backchannel, "restrict_group_prefix": prefix, "client_uri": clientURI, "name": openapi3.NewStringSchema().WithNullable(), "confidential": openapi3.NewBoolSchema(), "redirect_uris": list, "force_mfa": openapi3.NewBoolSchema(), "audience": openapi3.NewArraySchema().WithItems(str), "default_aud": openapi3.NewArraySchema().WithItems(str), "user_table_id": str}, "id", "confidential", "redirect_uris")
-	create.WithProperty("scopes", list).WithProperty("default_scopes", list).WithProperty("enabled_flows", list)
+	create.WithProperty("service_account", serviceAccount).WithProperty("scopes", list).WithProperty("default_scopes", list).WithProperty("enabled_flows", list)
 	create.Description = "user_table_id selects the OIDC user table. Omit it for authorization-code clients to use _admin. An explicit empty value is invalid for an interactive client. Machine-only clients require an empty value. A non-_admin table requires authorization_code and rejects password, device, token-exchange, force_mfa, and group restrictions. The selected table must be enabled for OIDC when the change commits. default_aud configures independent default access-token audiences across grants, included alongside any explicitly granted resource. Defaults do not expand the resource request allow-list. Token exchange is admitted only for confidential clients with the explicit token-exchange enabled_flow. Optional initial scopes, default_scopes, enabled_flows and audience configure the client atomically. Omitted or empty audience allows no explicitly requested resource audience. Entries must be unique absolute HTTPS URLs without userinfo, query or fragment, at most 32 entries of 2048 bytes each. Token requests also require the resource in the server allow-list. Empty redirect_uris are valid only when authorization_code is not enabled. Device-only public clients require no client secret or synthetic callback URL."
 	update.Description = "Omit audience or default_aud to preserve that policy; send [] to clear it. Omit client_uri to preserve it; send null to clear it. Omit user_table_id to preserve the current selection. A changed audience policy invalidates the previous client generation and its tokens. A user_table_id-only change preserves the client generation and existing token validity."
 	secret := object(map[string]*openapi3.Schema{"secret": str}, "secret")

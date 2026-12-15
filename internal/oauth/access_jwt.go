@@ -193,15 +193,9 @@ func (s *signedAccessTokenStrategy) matchesRequest(request fosite.Requester, cla
 	if err != nil || !reflect.DeepEqual(claims.Actor, actor) {
 		return false
 	}
-	resources, err := accessResourceAudiences(request)
+	wantAudience, err := accessTokenAudiences(request)
 	if err != nil {
 		return false
-	}
-	wantAudience := []string{request.GetClient().GetID()}
-	for _, audience := range resources {
-		if !containsAccessAudience(wantAudience, audience) {
-			wantAudience = append(wantAudience, audience)
-		}
 	}
 	return sameAccessStrings(claims.Audience, wantAudience)
 }
@@ -231,15 +225,9 @@ func (s *signedAccessTokenStrategy) claims(request fosite.Requester, jti string)
 	if expires.IsZero() || !expires.After(now) {
 		return oidc.AccessTokenClaims{}, errors.New("access token expiry is invalid")
 	}
-	audience := []string{request.GetClient().GetID()}
-	resources, err := accessResourceAudiences(request)
+	audience, err := accessTokenAudiences(request)
 	if err != nil {
 		return oidc.AccessTokenClaims{}, err
-	}
-	for _, value := range resources {
-		if !containsAccessAudience(audience, value) {
-			audience = append(audience, value)
-		}
 	}
 	roles, err := accessSessionStrings(session.Extra, "roles")
 	if err != nil {
@@ -282,6 +270,24 @@ func (s *signedAccessTokenStrategy) claims(request fosite.Requester, jti string)
 
 // Keep always-on defaults separate from Fosite's explicit resource grants:
 // its refresh handler rechecks those grants against the resource allowlist.
+func accessTokenAudiences(request fosite.Requester) ([]string, error) {
+	resources, err := accessResourceAudiences(request)
+	if err != nil {
+		return nil, err
+	}
+	// A dedicated service is the caller (azp), never a second resource server.
+	if client, ok := request.GetClient().(*clients.Client); ok && client.ServiceAccount {
+		return resources, nil
+	}
+	audience := []string{request.GetClient().GetID()}
+	for _, value := range resources {
+		if !containsAccessAudience(audience, value) {
+			audience = append(audience, value)
+		}
+	}
+	return audience, nil
+}
+
 func accessResourceAudiences(request fosite.Requester) ([]string, error) {
 	session, ok := request.GetSession().(*fosite.DefaultSession)
 	if !ok || containsAccessAudience(customRootNames(session.Extra), accessDefaultAudiencesExtra) {
@@ -306,6 +312,10 @@ func accessResourceAudiences(request fosite.Requester) ([]string, error) {
 		if !containsAccessAudience(values, value) {
 			values = append(values, value)
 		}
+	}
+	if client, ok := request.GetClient().(*clients.Client); ok && client.ServiceAccount &&
+		(len(values) != 1 || !sameAccessStrings(values, client.Audiences)) {
+		return nil, errors.New("invalid service account audience")
 	}
 	return values, nil
 }

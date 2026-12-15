@@ -27,6 +27,7 @@ GoAuthy runs as a single binary (`cmd/goauthy`) with no external database server
 - `examples`: [GOID and ORBIT](./examples/goid-orbit/README.md) — Branded identity-provider and product examples, separate from the production server.
 - User tables: [docs/user-tables.md](./docs/user-tables.md).
 - `internal`: [./internal/README.md](./internal/README.md) — Core GoAuthy domain, OAuth/OIDC protocol, Rhiza persistence, cryptography, security middleware, and UI packages.
+- [Dedicated service accounts](docs/service-accounts.md) — confidential workers with a single resource audience.
 - `deploy`: [./deploy/README.md](./deploy/README.md) — Kubernetes/Kustomize deployment profiles, Kind cluster configs, E2E fixture overlays, and Dockerfiles.
 - `scripts`: [./scripts/README.md](./scripts/README.md) — Operational, standalone/Kind E2E orchestration, backup/restore, chaos, and qualification scripts.
 - `test`: [./test/README.md](./test/README.md) — Integration, E2E, browser, chaos, and compatibility test suites (including Rauthy `cron` and `go-quartz` scheduling oracles).

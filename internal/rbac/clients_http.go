@@ -198,7 +198,7 @@ func decodeManagedClient(r *http.Request) (clients.NewRequest, error) {
 		return v, err
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
-	err = decodeJSON(r, &v, map[string]bool{"backchannel_logout_uri": true, "restrict_group_prefix": true, "client_uri": true, "id": true, "name": true, "confidential": true, "redirect_uris": true, "scopes": true, "default_scopes": true, "enabled_flows": true, "audience": true, "default_aud": true, "force_mfa": true, "user_table_id": true}, []string{"id", "confidential", "redirect_uris"}, map[string]bool{"name": true, "backchannel_logout_uri": true, "restrict_group_prefix": true})
+	err = decodeJSON(r, &v, map[string]bool{"service_account": true, "backchannel_logout_uri": true, "restrict_group_prefix": true, "client_uri": true, "id": true, "name": true, "confidential": true, "redirect_uris": true, "scopes": true, "default_scopes": true, "enabled_flows": true, "audience": true, "default_aud": true, "force_mfa": true, "user_table_id": true}, []string{"id", "confidential", "redirect_uris"}, map[string]bool{"name": true, "backchannel_logout_uri": true, "restrict_group_prefix": true})
 	if err == nil {
 		var fields map[string]json.RawMessage
 		_ = json.Unmarshal(body, &fields)
