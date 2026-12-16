@@ -75,9 +75,13 @@ printf '%s\n' 'fixture source SHA256 (working tree, not a release artifact):'
 shasum -a 256 scripts/test-rhiza-local-upgrade.sh cmd/goauthy-rhiza-init/compatibility_test.go go.mod go.sum
 cp go.mod "$work/producer.mod"
 cp go.sum "$work/producer.sum"
+# Keep the v0.4.0 SQLite driver for the legacy producer. The newer driver
+# binds its empty receipt BLOB as NULL, so the seed fails before upgrade.
 go mod edit -modfile="$work/producer.mod" \
   -require=github.com/mrchypark/rhiza@v0.27.6 \
-  -require=github.com/mrchypark/latticedb-go@v0.13.0
+  -require=github.com/mrchypark/latticedb-go@v0.13.0 \
+  -require=github.com/ncruces/go-sqlite3@v0.35.3 \
+  -droprequire=github.com/ncruces/go-sqlite3-wasm/v6
 # Build only GoAuthy's own existing init tests against each published SDK.
 run go test ${race:+"$race"} -mod=mod -modfile="$work/producer.mod" -p 1 -c -o "$work/producer" ./cmd/goauthy-rhiza-init
 run go test ${race:+"$race"} -mod=readonly -p 1 -c -o "$work/consumer" ./cmd/goauthy-rhiza-init
