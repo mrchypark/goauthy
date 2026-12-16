@@ -50,7 +50,7 @@ Keep the bundle and keys outside all data and archive directories.
 ```
 
 Transfer the printed SHA-256 through a trusted channel. Set DIGEST to the
-64 hex characters. Load the target environment. Reserve exclusive access to a
+64 hex characters. Load the target environment. Preserve GOAUTHY_NODE_ID and the DCR trust configuration. The encrypted header checks the node ID before creating the target. Reserve exclusive access to a
 new object prefix and a new data path. Their parents must already exist.
 For filesystem fixtures the archive directory must also be absent.
 

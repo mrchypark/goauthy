@@ -96,6 +96,9 @@ func seedFixture(t *testing.T, ctx context.Context, cfg rhiza.Config) {
 	if _, err := oidc.EnsureSigningKey(ctx, db, ring, os.Getenv("GOAUTHY_ISSUER"), time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	if err := storage.EnsureDCRSoftwareStatementTrust(ctx, db, strings.Repeat("A", 43), []string{string(cfg.NodeID)}); err != nil {
+		t.Fatal(err)
+	}
 	store, err := identity.NewStore(db)
 	if err != nil {
 		t.Fatal(err)
@@ -117,6 +120,9 @@ func verifyFixture(t *testing.T, ctx context.Context, cfg rhiza.Config) {
 	t.Helper()
 	db := openFixtureStore(t, ctx, cfg)
 	defer closeFixtureStore(t, db)
+	if err := storage.EnsureDCRSoftwareStatementTrust(ctx, db, strings.Repeat("A", 43), []string{string(cfg.NodeID)}); err != nil {
+		t.Fatal(err)
+	}
 	store, err := identity.NewStore(db)
 	if err != nil {
 		t.Fatal(err)

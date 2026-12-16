@@ -55,7 +55,7 @@ target_env() {
 	common_env \
 		GOAUTHY_RHIZA_OBJECT_STORE_DIR="$work/target-parent/objects" \
 		GOAUTHY_RHIZA_OBJECT_STORE_PREFIX=target \
-		GOAUTHY_NODE_ID=logical-target \
+		GOAUTHY_NODE_ID=logical-source \
 		GOAUTHY_CLUSTER_ID=logical-target \
 		GOAUTHY_DATA_DIR="$work/target-parent/data" \
 		"$@"
@@ -73,7 +73,7 @@ occupied_env() {
 	common_env \
 		GOAUTHY_RHIZA_OBJECT_STORE_DIR="$work/occupied-parent/objects" \
 		GOAUTHY_RHIZA_OBJECT_STORE_PREFIX=occupied \
-		GOAUTHY_NODE_ID=logical-occupied \
+		GOAUTHY_NODE_ID=logical-source \
 		GOAUTHY_CLUSTER_ID=logical-occupied \
 		GOAUTHY_DATA_DIR="$work/occupied-parent/data" \
 		"$@"
@@ -106,6 +106,12 @@ esac
 if rejected_env "$work/bin/goauthy-migrate" import --input "$bundle" --key-file "$work/keys/identities.txt" --sha256 "$bad_digest"; then
 	echo 'import accepted an incorrect SHA-256' >&2
 	exit 1
+fi
+[ ! -e "$work/rejected-parent/data" ] && [ ! -e "$work/rejected-parent/objects" ]
+
+if rejected_env "$work/bin/goauthy-migrate" import --input "$bundle" --key-file "$work/keys/identities.txt" --sha256 "$digest"; then
+ echo "import accepted a different node ID" >&2
+ exit 1
 fi
 [ ! -e "$work/rejected-parent/data" ] && [ ! -e "$work/rejected-parent/objects" ]
 

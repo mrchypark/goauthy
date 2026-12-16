@@ -112,6 +112,7 @@ func importSQL(ctx context.Context, db *rhiza.DB, r io.Reader) error {
 			return fmt.Errorf("clear migration seed %s: %w", name, err)
 		}
 	}
+	var generation int64
 	last := -1
 	for {
 		row, ok, err := decodeRow(decoder)
@@ -144,11 +145,24 @@ func importSQL(ctx context.Context, db *rhiza.DB, r io.Reader) error {
 		}
 		digest := sha256.Sum256(payload)
 		requestID := hex.EncodeToString(digest[:])
-		if _, err := storage.Execute(ctx, db, rhiza.ExecuteRequest{
-			RequestID: requestID,
-			SQL:       "INSERT INTO " + quoteIdentifier(table.Name) + " (" + quotedColumns(table.Columns) + ") VALUES (" + placeholders(len(args)) + ")",
-			Args:      args,
-		}); err != nil {
+		insert := rhiza.SQLStatement{SQL: "INSERT INTO " + quoteIdentifier(table.Name) + " (" + quotedColumns(table.Columns) + ") VALUES (" + placeholders(len(args)) + ")", Args: args}
+		statements := []rhiza.SQLStatement{insert}
+		switch table.Name {
+		case "event_notification_config_generation":
+			generation, _ = args[1].(int64)
+		case "event_notification_targets":
+			// Retired destinations can retain a prior generation. Replay that
+			// generation and restore the current fence within the same transaction.
+			previous, _ := args[3].(int64)
+			if previous != generation {
+				if args[2] != int64(0) || previous < 1 || previous > generation {
+					return errors.New("invalid notification generation")
+				}
+				const update = "UPDATE event_notification_config_generation SET generation=? WHERE config_id=1"
+				statements = []rhiza.SQLStatement{{SQL: update, Args: []any{previous}}, insert, {SQL: update, Args: []any{generation}}}
+			}
+		}
+		if _, err := storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: requestID, Statements: statements}); err != nil {
 			return fmt.Errorf("import %s: %w", table.Name, err)
 		}
 	}
@@ -225,6 +239,8 @@ func orderSQLTables(ctx context.Context, db *rhiza.DB, tables map[string]sqlTabl
 		}
 	}
 	dependencies["event_log_order"]["event_log"] = true
+	dependencies["event_notification_targets"]["event_notification_config_generation"] = true
+	dependencies["event_notification_targets"]["event_log"] = true
 	ordered := make([]sqlTable, 0, len(tables))
 	for len(dependencies) != 0 {
 		ready := make([]string, 0)

@@ -123,6 +123,7 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	binding += fmt.Sprintf("node=%q\n", cfg.NodeID)
 	if op == "inspect" {
 		if err = withStore(ctx, cfg, false, func(db *rhiza.DB) error { return exportSQL(ctx, db, io.Discard) }); err != nil {
 			return err

@@ -65,6 +65,9 @@ func TestSessionAndLockPolicy(t *testing.T) {
 	ctx := t.Context()
 	src := migratedSQLStore(t, "policy-source")
 	for id, stmt := range []string{
+		"INSERT INTO event_notification_targets(target,level,enabled,generation) VALUES('retired',1,0,1)",
+		"UPDATE event_notification_config_generation SET generation=3",
+		"INSERT INTO event_notification_targets(target,level,enabled,generation) VALUES('active',1,1,3)",
 		"UPDATE claims_catalog SET revision=4 WHERE id=1",
 		"INSERT INTO event_log(id,timestamp,level,typ) VALUES('aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',1,1,'Test')",
 		"UPDATE event_log_order SET sequence=42",
