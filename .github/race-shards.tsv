@@ -10,6 +10,7 @@
 ./cmd/goauthy-cimd-fixture	3	1.030
 ./cmd/goauthy-demo	1	1.599
 ./cmd/goauthy-managed-bootstrap	1	1.161
+./cmd/goauthy-migrate	2	0
 ./cmd/goauthy-password	2	1.446
 ./cmd/goauthy-password-calibrate	1	1.021
 ./cmd/goauthy-rhiza-init	2	28.629
