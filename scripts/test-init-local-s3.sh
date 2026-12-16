@@ -47,12 +47,12 @@ inspect=$(docker inspect --format '{{index .Config.Labels "goauthy.init.fixture"
 cd "$root"
 go mod download
 mode=${1:-}
-# Go 1.27.4 runner shares the fixture's isolated loopback; no host port is published.
+# Go 1.27.5 runner shares the fixture's isolated loopback; no host port is published.
 runner_id=$(docker create --network "container:$container_id" \
   -v "$root:/src:ro" -v "$(go env GOMODCACHE):/go/pkg/mod:ro" -v "$work:/control" -w /src \
   -e GOAUTHY_INIT_TEST_S3_CONTAINER="$container_id" -e GOAUTHY_INIT_TEST_S3_NONCE="$nonce" \
   -e GOAUTHY_INIT_TEST_S3_SECRET="$secret" -e TEST_MODE="$mode" -e TEST_PATTERN="$test_pattern" \
-  golang@sha256:205c7636d74e0ffbe3d007162df7d74f859f5a8c8322dfb9f907977686c126cf sh -c '
+  golang@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c sh -c '
     set -eu
     export GOAUTHY_INIT_TEST_S3_ENDPOINT=127.0.0.1:9000 GOPROXY=off
     curl --fail --silent --show-error --retry 30 --retry-all-errors --retry-delay 1 http://127.0.0.1:9000/_/health >/dev/null
