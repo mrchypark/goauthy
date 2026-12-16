@@ -7,10 +7,134 @@ spec:
   logicalID: goauthy-managed
   applicationProtocol: rhiza-managed-request-append-only/v1
   genesisIntent: Create
-  voterCount: 3
+  runtimeProfileRef:
+    name: runtime
+    key: runtime.json
+  replicas: 3
+  automaticRecovery: "OFF"
+  deletionPolicy: Orphan
   workload:
     podTemplate:
+      metadata:
+        labels:
+          app.kubernetes.io/name: goauthy
       spec:
+        volumes:
+          - name: goauthy-secrets
+            secret:
+              secretName: goauthy-secrets
+              defaultMode: 288
+              items:
+                - key: dev-1
+                  path: master-keys/dev-1
+                - key: dev-2
+                  path: master-keys/dev-2
+                - key: oauth-hmac
+                  path: oauth-hmac
+                - key: bootstrap-client
+                  path: bootstrap-client
+                - key: dcr-registration-token
+                  path: dcr-registration-token
+                - key: api-key-bootstrap
+                  path: api-key-bootstrap
+                - key: bootstrap-user-password-phc
+                  path: bootstrap-user-password-phc
+          - name: software-statement-trust
+            secret:
+              secretName: goauthy-software-statement-trust
+              defaultMode: 288
+              items:
+                - key: trust.json
+                  path: trust.json
         containers:
           - name: goauthy
             image: goauthy:e2e
+            ports:
+              - name: http
+                containerPort: 8080
+                protocol: TCP
+              - name: peer-quic
+                containerPort: 8444
+                protocol: UDP
+            env:
+              - name: GOAUTHY_MANAGED_HA
+                value: "true"
+              - name: GOAUTHY_LISTEN_ADDR
+                value: ":8080"
+              - name: GOAUTHY_ISSUER
+                value: http://127.0.0.1:18080
+              - name: SQLITE_TMPDIR
+                value: /tmp
+              - name: GOAUTHY_SIGNING_KEY_ROTATION_PERIOD
+                value: 720h
+              - name: GOAUTHY_BROWSER_SESSION_IDLE_TIMEOUT
+                value: 90m
+              - name: GOAUTHY_MASTER_KEY_DIR
+                value: /run/secrets/master-keys
+              - name: GOAUTHY_ACTIVE_MASTER_KEY_ID
+                value: dev-1
+              - name: GOAUTHY_OAUTH_HMAC_SECRET_FILE
+                value: /run/secrets/oauth-hmac
+              - name: GOAUTHY_BOOTSTRAP_CLIENT_ID
+                value: goauthy-dev
+              - name: GOAUTHY_BOOTSTRAP_CLIENT_SECRET_FILE
+                value: /run/secrets/bootstrap-client
+              - name: GOAUTHY_DCR_ALLOWED_SCOPES
+                value: openid goauthy.read
+              - name: GOAUTHY_DCR_DEFAULT_SCOPES
+                value: openid
+              - name: GOAUTHY_RFC8252_LOOPBACK_REDIRECTS
+                value: "false"
+              - name: GOAUTHY_BOOTSTRAP_CLIENT_CREDENTIALS_TOKEN_LIFETIME
+                value: 1h
+              - name: GOAUTHY_BOOTSTRAP_POST_LOGOUT_REDIRECT_URIS
+                value: '["http://localhost:5555/logout?from=goauthy"]'
+              - name: GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES
+                value: '["https://api.example.test/v1"]'
+              - name: GOAUTHY_BOOTSTRAP_USER
+                value: admin
+              - name: GOAUTHY_BOOTSTRAP_USER_SUBJECT
+                value: bootstrap-admin
+              - name: GOAUTHY_DCR_REGISTRATION_TOKEN_FILE
+                value: /run/secrets/dcr-registration-token
+              - name: GOAUTHY_API_KEY_BOOTSTRAP_FILE
+                value: /run/secrets/api-key-bootstrap
+              - name: GOAUTHY_BOOTSTRAP_USER_PASSWORD_PHC_FILE
+                value: /run/secrets/bootstrap-user-password-phc
+              - name: GOAUTHY_DCR_SOFTWARE_STATEMENT_TRUST_FILE
+                value: /run/secrets/software-statement-trust/trust.json
+            readinessProbe:
+              httpGet:
+                path: /readyz
+                port: 8080
+              periodSeconds: 2
+              failureThreshold: 3
+            volumeMounts:
+              - name: goauthy-secrets
+                mountPath: /run/secrets/master-keys
+                subPath: master-keys
+                readOnly: true
+              - name: goauthy-secrets
+                mountPath: /run/secrets/oauth-hmac
+                subPath: oauth-hmac
+                readOnly: true
+              - name: goauthy-secrets
+                mountPath: /run/secrets/bootstrap-client
+                subPath: bootstrap-client
+                readOnly: true
+              - name: goauthy-secrets
+                mountPath: /run/secrets/dcr-registration-token
+                subPath: dcr-registration-token
+                readOnly: true
+              - name: goauthy-secrets
+                mountPath: /run/secrets/api-key-bootstrap
+                subPath: api-key-bootstrap
+                readOnly: true
+              - name: goauthy-secrets
+                mountPath: /run/secrets/bootstrap-user-password-phc
+                subPath: bootstrap-user-password-phc
+                readOnly: true
+              - name: software-statement-trust
+                mountPath: /run/secrets/software-statement-trust/trust.json
+                subPath: trust.json
+                readOnly: true

@@ -728,9 +728,12 @@ func (h *Handler) loginPassword(w http.ResponseWriter, r *http.Request, form log
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
 	}
-	h.completeAuthenticationWithInteraction(w, r, sessionToken, form.interaction, interaction, auth.Subject, "pwd", auth.PasswordGeneration, auth.AuthenticationGeneration, func() error {
-		return h.recordSuccessfulAuthentication(r.Context(), peerIP, h.now().Sub(started), nil)
-	})
+	// A due timing sample must still run after consumption and before rotation.
+	var onConsumed func() error
+	if h.policy != nil && policySuccessDue(h.lastPolicySuccessMs.Load(), h.now().UTC().UnixMilli()) {
+		onConsumed = func() error { return h.recordSuccessfulAuthentication(r.Context(), peerIP, h.now().Sub(started), nil) }
+	}
+	h.completeAuthenticationWithInteraction(w, r, sessionToken, form.interaction, interaction, auth.Subject, "pwd", auth.PasswordGeneration, auth.AuthenticationGeneration, onConsumed)
 }
 
 // renderOTPStepUp answers a successful password step of a forced-MFA client
@@ -1356,7 +1359,7 @@ func (h *Handler) completeExternalAuthentication(w http.ResponseWriter, r *http.
 		http.Error(w, "Invalid login request", http.StatusForbidden)
 		return
 	}
-	h.completeConsumedAuthentication(w, r, sessionToken, subject, authMethod, 0, 0, target, peerIP, nil, binding)
+	h.completeLoginSession(w, r, sessionToken, subject, authMethod, 0, 0, target, peerIP, nil, binding, nil)
 }
 
 // CurrentExternalInitSession returns the cookie bearer token and its canonical
@@ -1483,6 +1486,13 @@ func (h *Handler) finishAuthentication(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "Invalid login request", http.StatusForbidden)
 		return
 	}
+	// Only ordinary password proofs without an intervening callback can
+	// atomically consume the interaction while rotating the init session.
+	if authMethod == "pwd" && passwordGeneration > 0 && authenticationGeneration > 0 && onConsumed == nil && target.acceptsSubject(subject) && (target.approval == nil || target.approval.ParentSessionDigest == "") {
+		pending := &browser.PasswordInteraction{Digest: interactionDigest, RequestID: interaction.RequestID, Payload: interaction.Payload}
+		h.completeLoginSession(w, r, sessionToken, subject, authMethod, passwordGeneration, authenticationGeneration, target, peerIP, nil, nil, pending)
+		return
+	}
 	consumeStart := time.Now()
 	consumed, err := h.consumeAuthenticationRequest(r, target, sessionToken, interactionDigest, subject, peerIP, consume)
 	h.recordAuthStage(r.Context(), metrics.AuthStageInteractionConsume, consumeStart)
@@ -1490,13 +1500,12 @@ func (h *Handler) finishAuthentication(w http.ResponseWriter, r *http.Request, s
 		http.Error(w, "Invalid login request", http.StatusForbidden)
 		return
 	}
-	h.completeConsumedAuthentication(w, r, sessionToken, subject, authMethod, passwordGeneration, authenticationGeneration, target, peerIP, onConsumed, nil)
+	h.completeLoginSession(w, r, sessionToken, subject, authMethod, passwordGeneration, authenticationGeneration, target, peerIP, onConsumed, nil, nil)
 }
 
 // completeBrowserAuthentication performs the shared post-proof transition.
-// The caller must consume its one-use interaction first and dispatch to its
-// own destination afterward; this function never issues OAuth credentials.
-func (h *Handler) completeBrowserAuthentication(w http.ResponseWriter, r *http.Request, sessionToken, subject, authMethod, peerIP string, passwordGeneration, authenticationGeneration int64, parentDigest string, onConsumed func() error, binding *browser.UpstreamSessionBinding) (browser.IssuedSession, bool) {
+// The interaction is already consumed unless pending is supplied for atomic rotation.
+func (h *Handler) completeBrowserAuthentication(w http.ResponseWriter, r *http.Request, sessionToken, subject, authMethod, peerIP string, passwordGeneration, authenticationGeneration int64, parentDigest string, onConsumed func() error, binding *browser.UpstreamSessionBinding, pending *browser.PasswordInteraction) (browser.IssuedSession, bool) {
 	if h.lockdown != nil {
 		locked, _, _, lockdownErr := h.lockdown.IsLockedDown(r.Context())
 		if lockdownErr != nil {
@@ -1517,8 +1526,12 @@ func (h *Handler) completeBrowserAuthentication(w http.ResponseWriter, r *http.R
 			return browser.IssuedSession{}, false
 		}
 	}
-	newSession, err := h.rotateBrowserSessionWithParent(w, r, sessionToken, subject, authMethod, peerIP, passwordGeneration, authenticationGeneration, parentDigest, binding)
+	newSession, err := h.rotateBrowserSessionWithParent(w, r, sessionToken, subject, authMethod, peerIP, passwordGeneration, authenticationGeneration, parentDigest, binding, pending)
 	if err != nil {
+		if pending != nil && errors.Is(err, browser.ErrNotFound) {
+			http.Error(w, "Invalid login request", http.StatusForbidden)
+			return browser.IssuedSession{}, false
+		}
 		if errors.Is(err, errLoginLocation) {
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return browser.IssuedSession{}, false
@@ -1534,19 +1547,23 @@ func (h *Handler) completeBrowserAuthentication(w http.ResponseWriter, r *http.R
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return browser.IssuedSession{}, false
 	}
+	if pending != nil && h.policy != nil {
+		// As in recordSuccessfulAuthentication, count the debounced skip.
+		h.recordAuthStage(r.Context(), metrics.AuthStagePolicySuccess, time.Now())
+	}
 	if h.metrics != nil {
 		h.metrics.AuthSuccess()
 	}
 	return newSession, true
 }
 
-func (h *Handler) completeConsumedAuthentication(w http.ResponseWriter, r *http.Request, sessionToken, subject, authMethod string, passwordGeneration, authenticationGeneration int64, target authenticationRequest, peerIP string, onConsumed func() error, binding *browser.UpstreamSessionBinding) {
+func (h *Handler) completeLoginSession(w http.ResponseWriter, r *http.Request, sessionToken, subject, authMethod string, passwordGeneration, authenticationGeneration int64, target authenticationRequest, peerIP string, onConsumed func() error, binding *browser.UpstreamSessionBinding, pending *browser.PasswordInteraction) {
 	parentDigest := ""
 	if target.approval != nil {
 		parentDigest = target.approval.ParentSessionDigest
 	}
 	// ponytail: a failed code issuance consumes this interaction; restart authorize rather than risking duplicate codes.
-	newSession, ok := h.completeBrowserAuthentication(w, r, sessionToken, subject, authMethod, peerIP, passwordGeneration, authenticationGeneration, parentDigest, onConsumed, binding)
+	newSession, ok := h.completeBrowserAuthentication(w, r, sessionToken, subject, authMethod, peerIP, passwordGeneration, authenticationGeneration, parentDigest, onConsumed, binding, pending)
 	if !ok {
 		return
 	}
@@ -1602,10 +1619,10 @@ func (h *Handler) rotateBrowserSession(w http.ResponseWriter, r *http.Request, s
 }
 
 func (h *Handler) rotateBrowserSessionWithBinding(w http.ResponseWriter, r *http.Request, sessionToken, subject, authMethod, peerIP string, passwordGeneration, authenticationGeneration int64, binding *browser.UpstreamSessionBinding) (browser.IssuedSession, error) {
-	return h.rotateBrowserSessionWithParent(w, r, sessionToken, subject, authMethod, peerIP, passwordGeneration, authenticationGeneration, "", binding)
+	return h.rotateBrowserSessionWithParent(w, r, sessionToken, subject, authMethod, peerIP, passwordGeneration, authenticationGeneration, "", binding, nil)
 }
 
-func (h *Handler) rotateBrowserSessionWithParent(w http.ResponseWriter, r *http.Request, sessionToken, subject, authMethod, peerIP string, passwordGeneration, authenticationGeneration int64, parentDigest string, binding *browser.UpstreamSessionBinding) (browser.IssuedSession, error) {
+func (h *Handler) rotateBrowserSessionWithParent(w http.ResponseWriter, r *http.Request, sessionToken, subject, authMethod, peerIP string, passwordGeneration, authenticationGeneration int64, parentDigest string, binding *browser.UpstreamSessionBinding, pending *browser.PasswordInteraction) (browser.IssuedSession, error) {
 	rotateStart := time.Now()
 	defer h.recordAuthStage(r.Context(), metrics.AuthStageSessionRotate, rotateStart)
 	hasPasswordProof := passwordGeneration != 0 || authenticationGeneration != 0
@@ -1651,6 +1668,9 @@ func (h *Handler) rotateBrowserSessionWithParent(w http.ResponseWriter, r *http.
 			return browser.IssuedSession{}, errors.New("upstream binding requires external or mfa authentication")
 		}
 		newSession, err = h.browser.CreateUpstreamSession(r.Context(), subject, *binding, authMethod, h.now().Add(sessionLifetime), peerIP)
+	} else if pending != nil {
+		newSession, err = h.browser.CompletePasswordLogin(r.Context(), subject, passwordGeneration, authenticationGeneration, h.now().Add(sessionLifetime), peerIP, sessionToken, *pending)
+		combined = true
 	} else if authMethod == "pwd" {
 		newSession, err = h.browser.CreatePasswordSession(r.Context(), subject, authMethod, passwordGeneration, authenticationGeneration, h.now().Add(sessionLifetime), peerIP, sessionToken)
 		combined = true
@@ -2202,6 +2222,10 @@ func (h *Handler) recordAuthStage(ctx context.Context, stage metrics.AuthStage, 
 
 const policySuccessFlushInterval = 10 * time.Second
 
+func policySuccessDue(last, nowMs int64) bool {
+	return last == 0 || nowMs < last || nowMs-last >= policySuccessFlushInterval.Milliseconds()
+}
+
 // recordSuccessfulAuthentication is intentionally a no-op for every
 // authentication error: outages and Argon work-limit failures must neither
 // erase brute-force state nor influence the durable timing floor. Durable
@@ -2213,7 +2237,7 @@ func (h *Handler) recordSuccessfulAuthentication(ctx context.Context, peerIP str
 	successStart := time.Now()
 	nowMs := h.now().UTC().UnixMilli()
 	last := h.lastPolicySuccessMs.Load()
-	if last != 0 && nowMs >= last && nowMs-last < policySuccessFlushInterval.Milliseconds() {
+	if !policySuccessDue(last, nowMs) {
 		// Record the stage observation on debounced skips so auth-stage metrics stay complete.
 		h.recordAuthStage(ctx, metrics.AuthStagePolicySuccess, successStart)
 		return nil

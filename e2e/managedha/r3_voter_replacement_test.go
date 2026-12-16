@@ -235,66 +235,18 @@ func TestManagedHAR3LearnerBootstrapAwaitsClosedRepairHandoff(t *testing.T) {
 }
 
 // T1-R3-05
-func TestManagedHAR3LeaveVoterScaleDownFromFourToThree(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+func TestManagedHAR3RejectsUncertifiedScaleDown(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-
-	fx := newManagedClusterFixture(t, managedProtocolAppendOnly, 3, true)
+	fx := newManagedClusterFixture(t, managedProtocolAppendOnly, 4, true)
 	fx.readyAll(t, ctx)
-
-	// Scale 3 -> 4 voters first.
-	fx.kube.SetVoterCount(4)
-	pod4 := fx.prepareReplacementPod(t, "goauthy-3", "pod-uid-3-"+randomHex(t, 4), false)
-	_, portStr, _ := net.SplitHostPort(pod4.PeerAddr)
-	peerPort, _ := strconv.Atoi(portStr)
-	obs, err := operator.ObserveV1Alpha2ManagedPods(ctx, fx.store, fx.ref, peerPort)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var present []quepaxa.NodeID
-	var req operator.V1Alpha2RepairPodRequest
-	for _, o := range obs {
-		present = append(present, o.Member.NodeID)
-		if o.Member.PodUID == pod4.PodUID {
-			req = o.Member
-			req.PeerURL = "quic://" + pod4.PeerAddr
-		}
-	}
-	enrollPlan, err := fx.hosts[0].PlanVoterReplacement(ctx, req, present)
-	if err != nil || enrollPlan == nil || enrollPlan.Sequence != operator.V1Alpha2RepairAdd {
-		t.Fatalf("PlanVoterReplacement(4th) plan=%+v err=%v", enrollPlan, err)
-	}
-	enrollDone := make(chan error, 1)
-	go func() {
-		enrollDone <- fx.hosts[0].ReplaceVoter(ctx, *enrollPlan)
-	}()
-	if err := managedbootstrap.AwaitBootstrapWithRepair(ctx, fx.store.Kube, fx.ref, 0, pod4.PodName, pod4.PodUID, pod4.IdentityPath, pod4.BootstrapOut, pod4.RepairOut); err != nil {
-		t.Fatalf("AwaitBootstrapWithRepair(4th): %v", err)
-	}
-	cfg4 := fx.loadReplacementConfigInTempDir(t, ctx, pod4)
-	h4, err := managedsql.Open(ctx, cfg4)
-	if h4 != nil {
-		t.Cleanup(func() { _ = h4.Close() })
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := <-enrollDone; err != nil {
-		t.Fatalf("ReplaceVoter(enroll 4th): %v", err)
-	}
-	waitHostReady(t, ctx, h4, "host-4")
-
-	// Scale 4 -> 3 via LeaveVoter.
 	fx.kube.SetVoterCount(3)
-	if err := fx.hosts[0].LeaveVoter(ctx, managedsql.LeaveVoterRequest{NodeID: pod4.NodeID}); err != nil {
-		t.Fatalf("LeaveVoter(4th): %v", err)
+	err := fx.hosts[0].LeaveVoter(ctx, managedsql.LeaveVoterRequest{NodeID: fx.configs[3].Runtime.NodeID})
+	if !errors.Is(err, network.ErrInvalidRequest) || !strings.Contains(err.Error(), "fresh Host certification") {
+		t.Fatalf("uncertified leave: %v", err)
 	}
-	rec, ok, err := fx.kube.repairRecord(ctx, fx.store)
-	if err != nil || !ok || rec.State != "Completed" || rec.Plan.Sequence != operator.V1Alpha2RepairLeave {
-		t.Fatalf("leave repair record ok=%t rec=%+v err=%v", ok, rec, err)
-	}
-	if len(rec.Completion.FinalVoterIDs) != 3 || slices.Contains(rec.Completion.FinalVoterIDs, pod4.NodeID) {
-		t.Fatalf("unexpected FinalVoterIDs after LeaveVoter: %v", rec.Completion.FinalVoterIDs)
+	if rec, ok, err := fx.kube.repairRecord(ctx, fx.store); err != nil || ok {
+		t.Fatalf("unexpected repair record: %+v err=%v", rec, err)
 	}
 }
 
@@ -344,7 +296,7 @@ func TestManagedHAR3BoundaryLeaveVoterRejectedAtThreeNodes(t *testing.T) {
 	fx.readyAll(t, ctx)
 
 	err := fx.hosts[0].LeaveVoter(ctx, managedsql.LeaveVoterRequest{NodeID: fx.configs[1].Runtime.NodeID})
-	if err == nil || !strings.Contains(err.Error(), "one-voter desired-count reduction") {
+	if !errors.Is(err, network.ErrInvalidRequest) {
 		t.Fatalf("LeaveVoter at 3 nodes err=%v, want rejection", err)
 	}
 }

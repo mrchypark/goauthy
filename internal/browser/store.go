@@ -398,17 +398,35 @@ func (s *Store) CreatePasswordSession(ctx context.Context, subject, authMethod s
 	if authMethod != "pwd" {
 		return IssuedSession{}, errors.New("password session requires pwd authentication method")
 	}
-	return s.createPasswordAuthenticationSession(ctx, subject, authMethod, passwordGeneration, authenticationGeneration, expiresAt, peerIP, oldInitToken)
+	return s.createPasswordAuthenticationSession(ctx, subject, authMethod, passwordGeneration, authenticationGeneration, expiresAt, peerIP, oldInitToken, nil)
 }
 
 // CreatePasswordMFASession creates a session for password-plus-OTP proof. The
 // session keeps the stronger mfa method while the insert remains fenced by the
 // password and authentication-mode generations proved at the first factor.
 func (s *Store) CreatePasswordMFASession(ctx context.Context, subject string, passwordGeneration, authenticationGeneration int64, expiresAt time.Time, peerIP, oldInitToken string) (IssuedSession, error) {
-	return s.createPasswordAuthenticationSession(ctx, subject, "mfa", passwordGeneration, authenticationGeneration, expiresAt, peerIP, oldInitToken)
+	return s.createPasswordAuthenticationSession(ctx, subject, "mfa", passwordGeneration, authenticationGeneration, expiresAt, peerIP, oldInitToken, nil)
 }
 
-func (s *Store) createPasswordAuthenticationSession(ctx context.Context, subject, authMethod string, passwordGeneration, authenticationGeneration int64, expiresAt time.Time, peerIP, oldInitToken string) (IssuedSession, error) {
+// PasswordInteraction binds the one-time login to the exact request validated
+// by the handler. A digest alone cannot prove the stored payload is unchanged.
+type PasswordInteraction struct {
+	Digest    string
+	RequestID string
+	Payload   []byte
+}
+
+// CompletePasswordLogin consumes the interaction and replaces its initialization
+// session in the same durable transaction. No authenticated cookie may be issued
+// before the transaction and the session readback both succeed.
+func (s *Store) CompletePasswordLogin(ctx context.Context, subject string, passwordGeneration, authenticationGeneration int64, expiresAt time.Time, peerIP, oldInitToken string, interaction PasswordInteraction) (IssuedSession, error) {
+	if !validSessionID(interaction.Digest) || validateInteraction(interaction.RequestID, interaction.Payload) != nil {
+		return IssuedSession{}, ErrNotFound
+	}
+	return s.createPasswordAuthenticationSession(ctx, subject, "pwd", passwordGeneration, authenticationGeneration, expiresAt, peerIP, oldInitToken, &interaction)
+}
+
+func (s *Store) createPasswordAuthenticationSession(ctx context.Context, subject, authMethod string, passwordGeneration, authenticationGeneration int64, expiresAt time.Time, peerIP, oldInitToken string, interaction *PasswordInteraction) (IssuedSession, error) {
 	if strings.TrimSpace(subject) == "" || len(subject) > maxSubjectLength {
 		return IssuedSession{}, errors.New("invalid browser session subject")
 	}
@@ -439,16 +457,33 @@ func (s *Store) createPasswordAuthenticationSession(ctx context.Context, subject
 		Args: []any{digest, authMethod, now.UnixMilli(), expiresAt.UnixMilli(), expiresAt.UnixMilli(), now.UnixMilli(), peerIP, subject, now.UnixMilli(), passwordGeneration, subject, authenticationGeneration}}
 	one := int64(1)
 	insert.ExpectedRowsAffected = &one
-	statements := append(expiredSessionCleanupStatements(now),
+	statements := expiredSessionCleanupStatements(now)
+	if interaction != nil {
+		attempt, err := randomID(16)
+		if err != nil {
+			return IssuedSession{}, err
+		}
+		// The revoke below additionally checks peer, expiry and init-only state.
+		statements = append(statements, rhiza.SQLStatement{SQL: `UPDATE browser_authorization_interactions
+   SET consumed_attempt=?, consumed_at_unix_ms=?
+   WHERE token_digest=? AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>?
+   AND request_id=? AND payload=?
+   AND EXISTS (SELECT 1 FROM browser_sessions WHERE token_digest=? AND last_seen_at_unix_ms>?)`,
+			Args: []any{attempt, now.UnixMilli(), interaction.Digest, oldDigest, now.UnixMilli(), interaction.RequestID, base64.RawURLEncoding.EncodeToString(interaction.Payload), oldDigest, now.Add(-s.idleTimeout).UnixMilli()}, ExpectedRowsAffected: &one})
+	}
+	statements = append(statements,
 		insert,
 		rhiza.SQLStatement{SQL: `UPDATE browser_sessions SET revoked_at_unix_ms = COALESCE(revoked_at_unix_ms, ?) WHERE token_digest = ? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms > ? AND subject = '' AND auth_method = '' AND peer_ip = ?`, Args: []any{now.UnixMilli(), oldDigest, now.UnixMilli(), peerIP}, ExpectedRowsAffected: &one},
 		rhiza.SQLStatement{SQL: LoginRecordSQL, Args: []any{subject, digest, now.UnixMilli(), now.UnixMilli()}, ExpectedRowsAffected: &one},
 	)
-	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID:  mutationID("password-session-create", digest),
 		Statements: statements,
 	})
 	if err != nil {
+		if interaction != nil && response.Status == rhiza.MutationRejected && response.ErrorCode == rhiza.MutationErrorCodePreconditionFailed {
+			return IssuedSession{}, ErrNotFound
+		}
 		return IssuedSession{}, err
 	}
 	session, _, err := s.loadSession(ctx, digest, now)

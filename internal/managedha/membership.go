@@ -27,6 +27,17 @@ func (r *Runtime) LocalNodeID() string {
 // active transitions (Closed repairs, authority transitions, or replica steps)
 // and reconstructing post-completion membership after subsequent Aborted repairs.
 func (r *Runtime) CurrentMembership(ctx context.Context) (storage.MembershipSnapshot, error) {
+	return r.membership(ctx, false)
+}
+
+// ReadinessMembership verifies the current roster while the operator waits
+// for all existing Pods to be Ready before a downscale. Never use this view
+// for mutations or retirement decisions.
+func (r *Runtime) ReadinessMembership(ctx context.Context) (storage.MembershipSnapshot, error) {
+	return r.membership(ctx, true)
+}
+
+func (r *Runtime) membership(ctx context.Context, readiness bool) (storage.MembershipSnapshot, error) {
 	if ctx == nil {
 		return storage.MembershipSnapshot{}, errors.New("membership context is required")
 	}
@@ -52,20 +63,21 @@ func (r *Runtime) CurrentMembership(ctx context.Context) (storage.MembershipSnap
 
 	transitionBytes := bytes.TrimSpace(admit.Transition())
 	hasAuthorityTransition := len(transitionBytes) > 0 && !bytes.Equal(transitionBytes, []byte("null"))
-	_, hasReplicaStep, stepErr := admit.ReplicaStep()
+	step, hasReplicaStep, stepErr := admit.ReplicaStep()
 	if stepErr != nil {
 		return storage.MembershipSnapshot{}, fmt.Errorf("%w: %v", storage.ErrMembershipProviderUnavailable, stepErr)
 	}
 	repair, hasRepair := admit.Repair()
-	transitionActive := admit.SQLReservationsClosed() ||
-		hasAuthorityTransition ||
-		hasReplicaStep ||
-		(hasRepair && repair.State != "Completed" && repair.State != "Aborted")
-
 	memberIDs, configID, err := resolveManagedMemberIDs(admit, status, hasStatus, repair, hasRepair)
 	if err != nil {
 		return storage.MembershipSnapshot{}, err
 	}
+
+	// The prior roster is valid for probes only, until the repair closes.
+	checkingPrior := readiness && step.To == step.From-1 && step.ConfigID == configID && int(step.From) == len(memberIDs)
+	transitionActive := admit.SQLReservationsClosed() || hasAuthorityTransition ||
+		(hasReplicaStep && !checkingPrior && !terminalReplicaStep(step, repair)) ||
+		(hasRepair && repair.State != "Completed" && repair.State != "Aborted")
 
 	rv := admit.ResourceVersion()
 	topologyVersion := fmt.Sprintf("cfg:%d/rv:%s", configID, rv)
@@ -86,6 +98,21 @@ func (r *Runtime) CurrentMembership(ctx context.Context) (storage.MembershipSnap
 		return storage.MembershipSnapshot{}, err
 	}
 	return validated, nil
+}
+
+// Rhiza clears a step only after Kubernetes reports every voter Ready.
+// DCR readiness can use the validated terminal roster for this exact step.
+// A stale completion from a previous change must keep the fence closed.
+func terminalReplicaStep(step operator.V1Alpha2ReplicaStep, repair operator.V1Alpha2RepairRecord) bool {
+	p, c := repair.Plan, repair.Completion
+	if repair.State != "Completed" || c == nil || c.Kind != "Terminal" ||
+		p.Generation != step.Generation || p.DeploymentUID != step.DeploymentUID ||
+		p.ExpectedConfigID != step.ConfigID || c.ConfigID != step.ConfigID+1 ||
+		len(p.FinalVoterIDs) != int(step.To) || !slices.Equal(p.FinalVoterIDs, c.FinalVoterIDs) {
+		return false
+	}
+	return (p.Sequence == operator.V1Alpha2RepairAdd && step.To == step.From+1) ||
+		(p.Sequence == operator.V1Alpha2RepairLeave && step.To == step.From-1)
 }
 
 func (r *Runtime) loadAuthoritativeAdmission(ctx context.Context) (operator.V1Alpha2AdmissionSnapshot, operator.V1Alpha2StatusSnapshot, bool, error) {

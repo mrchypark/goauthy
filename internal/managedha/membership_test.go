@@ -501,3 +501,42 @@ func TestCurrentMembershipAbortedRemoveThenAddSurvivors(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalReplicaStepRequiresMatchingProof(t *testing.T) {
+	for _, direction := range []operator.V1Alpha2RepairSequence{operator.V1Alpha2RepairAdd, operator.V1Alpha2RepairLeave} {
+		t.Run(string(direction), func(t *testing.T) {
+			step := operator.V1Alpha2ReplicaStep{Generation: 2, DeploymentUID: "dep", ConfigID: 5, From: 3, To: 4}
+			ids := []quepaxa.NodeID{"a", "b", "c", "d"}
+			if direction == operator.V1Alpha2RepairLeave {
+				step.From, step.To = 4, 3
+				ids = ids[:3]
+			}
+			repair := operator.V1Alpha2RepairRecord{State: "Completed", Plan: operator.V1Alpha2RepairPlan{
+				Generation: 2, DeploymentUID: "dep", Sequence: direction, ExpectedConfigID: 5, FinalVoterIDs: ids,
+			}, Completion: &operator.V1Alpha2RepairCompletion{Kind: "Terminal", ConfigID: 6, FinalVoterIDs: slices.Clone(ids)}}
+			if !terminalReplicaStep(step, repair) {
+				t.Fatal("certified final roster still blocks DCR readiness")
+			}
+			for _, change := range []func(*operator.V1Alpha2ReplicaStep){
+				func(s *operator.V1Alpha2ReplicaStep) { s.ConfigID++ },
+				func(s *operator.V1Alpha2ReplicaStep) { s.Generation++ },
+				func(s *operator.V1Alpha2ReplicaStep) { s.DeploymentUID = "other" },
+				func(s *operator.V1Alpha2ReplicaStep) { s.From = s.To },
+			} {
+				stale := step
+				change(&stale)
+				if terminalReplicaStep(stale, repair) {
+					t.Fatalf("accepted unrelated step %+v", stale)
+				}
+			}
+			repair.Completion.FinalVoterIDs[0] = "other"
+			if terminalReplicaStep(step, repair) {
+				t.Fatal("accepted different voter IDs")
+			}
+			repair.Completion = nil
+			if terminalReplicaStep(step, repair) {
+				t.Fatal("accepted missing completion")
+			}
+		})
+	}
+}

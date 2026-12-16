@@ -50,7 +50,6 @@ import (
 	"github.com/mrchypark/goauthy/internal/logincollection"
 	"github.com/mrchypark/goauthy/internal/loginpolicy"
 	"github.com/mrchypark/goauthy/internal/logout"
-	"github.com/mrchypark/goauthy/internal/managedha"
 	"github.com/mrchypark/goauthy/internal/masterkeyretirement"
 	"github.com/mrchypark/goauthy/internal/metrics"
 	"github.com/mrchypark/goauthy/internal/oauth"
@@ -213,40 +212,13 @@ func run() (err error) {
 	db := backend.db
 	dbCloseAllowed := true
 	defer func() { err = closeAppStorage(backend, dbCloseAllowed, err) }()
-	var trustLoopArmed atomic.Bool
-	var softwareStatementDigest string
-	if backend.managed != nil {
-		replacementCtx, cancelReplacement := context.WithCancel(ctx)
-		var replacementWG sync.WaitGroup
-		defer func() {
-			if !cancelAndWait(cancelReplacement, &replacementWG, workerShutdownTimeout) {
-				slog.Error("managed voter replacement worker exceeded shutdown budget")
-			}
-		}()
-		replacementWG.Add(1)
-		go func() {
-			defer replacementWG.Done()
-			opts := managedha.ReplacementOptions{
-				OnError: func(err error) {
-					slog.Error("managed voter replacement failed", "error", err)
-				},
-				TrustReady: trustLoopArmed.Load,
-				ReconcileTrust: func(stepCtx context.Context) error {
-					return storage.EnsureDCRSoftwareStatementTrustForMembership(stepCtx, db, softwareStatementDigest, backend.membership)
-				},
-			}
-			if err := backend.managed.RunReplacementLoop(replacementCtx, opts); err != nil && replacementCtx.Err() == nil {
-				slog.Error("managed voter replacement loop stopped", "error", err)
-			}
-		}()
-	}
 	// Probes must reach liveness while schema and application state initialize.
 	// Opening storage retains the existing startup-probe bound. Until activation,
 	// readiness and every application route stay closed.
 	gate := &startupGate{}
 	server := &http.Server{
 		Addr:              env("GOAUTHY_LISTEN_ADDR", ":8080"),
-		Handler:           gate,
+		Handler:           backend.withRecoveryProbe(gate),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      serverWriteTimeout,
@@ -338,7 +310,7 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
-	softwareStatementDigest, err = softwareStatementConfig.CanonicalDigest()
+	softwareStatementDigest, err := softwareStatementConfig.CanonicalDigest()
 	if err != nil {
 		return fmt.Errorf("canonicalize DCR software-statement trust: %w", err)
 	}
@@ -347,7 +319,21 @@ func run() (err error) {
 		if err := storage.EnsureDCRSoftwareStatementTrustForMembership(ctx, db, softwareStatementDigest, backend.membership); err != nil {
 			return fmt.Errorf("fence DCR software-statement trust: %w", err)
 		}
-		trustLoopArmed.Store(true)
+		trustCtx, cancelTrust := context.WithCancel(ctx)
+		var trustWG sync.WaitGroup
+		defer func() {
+			if !cancelAndWait(cancelTrust, &trustWG, workerShutdownTimeout) {
+				slog.Error("managed trust worker exceeded shutdown budget")
+			}
+		}()
+		trustWG.Go(func() {
+			err := backend.managed.RunTrustLoop(trustCtx, func(stepCtx context.Context) error {
+				return storage.EnsureDCRSoftwareStatementTrustForMembership(stepCtx, db, softwareStatementDigest, backend.membership)
+			}, func(err error) { slog.Error("managed trust reconciliation failed", "error", err) })
+			if err != nil {
+				slog.Error("managed trust worker stopped", "error", err)
+			}
+		})
 	} else {
 		retirementMembers = rhizaMemberIDs(rhizaConfig)
 		if err := storage.EnsureDCRSoftwareStatementTrust(ctx, db, softwareStatementDigest, retirementMembers); err != nil {
@@ -1396,7 +1382,7 @@ func run() (err error) {
 		}
 	}, func(ctx context.Context) error {
 		if managedHA {
-			return storage.CheckDCRSoftwareStatementTrustForMembership(ctx, db, softwareStatementDigest, backend.membership)
+			return storage.CheckDCRSoftwareStatementTrustForMembership(ctx, db, softwareStatementDigest, storage.MembershipProviderFunc(backend.managed.ReadinessMembership))
 		}
 		return storage.CheckDCRSoftwareStatementTrust(ctx, db, softwareStatementDigest, retirementMembers)
 	})

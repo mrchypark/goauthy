@@ -322,3 +322,28 @@ func TestAccountLoginUsesIssuerPrefixForFixedDestination(t *testing.T) {
 		t.Fatalf("status=%d location=%q", w.Code, w.Header().Get("Location"))
 	}
 }
+
+func TestAccountLoginPasswordMutationCount(t *testing.T) {
+	h, db, directory := testHandlerWithDBAndManagedDirectory(t, false, false)
+	now := time.Now().UTC()
+	h.now = func() time.Time { return now }
+	// First POST writes the attempt, consume, timing sample and session.
+	// Within the sampling interval only the attempt and combined rotation remain.
+	for _, want := range []int64{4, 2} {
+		cookie, token, csrf := accountLoginPage(t, h)
+		before := committedLoginMutations(t, db, directory)
+		w := httptest.NewRecorder()
+		h.AccountLoginHandler(false).ServeHTTP(w, accountLoginPost(cookie, token, csrf, "correct password"))
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != h.issuer+"/" {
+			t.Fatalf("login status %d", w.Code)
+		}
+		if got := committedLoginMutations(t, db, directory) - before; got != want {
+			t.Fatalf("password POST committed %d mutations, want %d", got, want)
+		}
+		replay := httptest.NewRecorder()
+		h.AccountLoginHandler(false).ServeHTTP(replay, accountLoginPost(cookie, token, csrf, "correct password"))
+		if replay.Code != http.StatusForbidden {
+			t.Fatalf("replay status %d", replay.Code)
+		}
+	}
+}

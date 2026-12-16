@@ -183,18 +183,8 @@ func TestManagedHAR4DockerImageContainsRhizaHAInit(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 
-	buildCmd := exec.CommandContext(ctx, "docker", "build", "--tag", imageTag, root)
-	if out, err := buildCmd.CombinedOutput(); err != nil {
-		_, buildkitSet := os.LookupEnv("DOCKER_BUILDKIT")
-		if !buildkitSet && isBuildKitMetadataError(string(out)) {
-			fallbackCmd := exec.CommandContext(ctx, "docker", "build", "--tag", imageTag, root)
-			fallbackCmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=0")
-			if fallbackOut, fallbackErr := fallbackCmd.CombinedOutput(); fallbackErr != nil {
-				t.Fatalf("docker build %s failed (default: %v\n%s; DOCKER_BUILDKIT=0: %v\n%s)", imageTag, err, out, fallbackErr, fallbackOut)
-			}
-		} else {
-			t.Fatalf("docker build %s failed: %v\n%s", imageTag, err, out)
-		}
+	if err := runKiriK8sDockerBuild(ctx, root, "", imageTag); err != nil {
+		t.Fatal(err)
 	}
 
 	// Verify /goauthy responds to `config check` failure cleanly (binary exists & executable by UID 65532).
@@ -232,7 +222,7 @@ func TestManagedHAR4DeploymentManifestsValidateManagedHAContract(t *testing.T) {
 		managedProtocolAppendOnly,
 		managedDurabilityBeforeAck,
 		"GOAUTHY_MANAGED_HA",
-		"rhizaclusters/status",
+		"runtimeProfileRef:", "EmbeddedRuntime", "rhiza-operator:", "replicas: 3",
 	}
 	for _, marker := range requiredMarkers {
 		if !strings.Contains(rendered, marker) {
@@ -242,16 +232,8 @@ func TestManagedHAR4DeploymentManifestsValidateManagedHAContract(t *testing.T) {
 	if !strings.Contains(rendered, `value: "true"`) && !strings.Contains(rendered, `value: 'true'`) && !strings.Contains(rendered, "GOAUTHY_MANAGED_HA=true") {
 		t.Fatalf("managed HA manifests in %s must enable GOAUTHY_MANAGED_HA=true", manifestDir)
 	}
-	hasStaticDeploymentMarkers := strings.Contains(rendered, "emptyDir") &&
-		strings.Contains(rendered, "rhiza-prepare-identity") &&
-		strings.Contains(rendered, "rhiza-await-bootstrap-plan") &&
-		strings.Contains(rendered, "/usr/local/bin/rhiza-ha-init")
-	hasDynamicBootstrapperMarkers := (strings.Contains(rendered, "kind: Job") || strings.Contains(rendered, "kind: Deployment")) &&
-		strings.Contains(rendered, "deployments") &&
-		strings.Contains(rendered, "pods") &&
-		(strings.Contains(rendered, "/usr/local/bin/rhiza-ha-init") || strings.Contains(rendered, "bootstrap") || strings.Contains(rendered, "rhiza"))
-	if !hasStaticDeploymentMarkers && !hasDynamicBootstrapperMarkers {
-		t.Fatalf("managed HA manifests in %s missing static Deployment markers (emptyDir, rhiza-prepare-identity, rhiza-await-bootstrap-plan, /usr/local/bin/rhiza-ha-init) and dynamic M4 bootstrapper markers", manifestDir)
+	if strings.Contains(rendered, "kind: Deployment") || strings.Contains(rendered, "name: goauthy-managed-bootstrap") || strings.Contains(rendered, "voterCount:") {
+		t.Fatal("the chart and operator must own the managed Deployment")
 	}
 	if strings.Contains(rendered, "volumeClaimTemplates") || strings.Contains(rendered, "persistentVolumeClaim") {
 		t.Fatalf("managed HA manifests in %s unexpectedly reference PVCs instead of emptyDir", manifestDir)
@@ -339,6 +321,8 @@ func TestManagedHAR4BoundaryRetiredProtocolRequestV1Rejected(t *testing.T) {
 }
 
 // T2-R4-04
+// Rhiza permits Async for a new cluster. An existing BeforeAck plan must
+// reject a host that changes only its runtime durability.
 func TestManagedHAR4BoundaryAsyncDurabilityRejected(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -353,7 +337,7 @@ func TestManagedHAR4BoundaryAsyncDurabilityRejected(t *testing.T) {
 		_ = h.Close()
 		t.Fatal("managedsql.Open accepted async durability")
 	}
-	if err == nil || !strings.Contains(err.Error(), "before-ack durability") {
+	if err == nil || !strings.Contains(err.Error(), "installed runtime differs from initialization plan") {
 		t.Fatalf("unexpected error for async durability: %v", err)
 	}
 }
@@ -398,7 +382,7 @@ func TestManagedHAR4BoundaryMissingPodEnvOrServiceAccountFailsClosed(t *testing.
 
 // T2-R4-06
 func TestManagedHAR4BoundaryCRDRejectsInvalidSpecFields(t *testing.T) {
-	baseCluster := func(voterCount int32, protocol string, workload map[string]any) []byte {
+	baseCluster := func(replicas int32, protocol string, workload map[string]any) []byte {
 		doc := map[string]any{
 			"apiVersion": operator.V1Alpha2APIVersion,
 			"kind":       "RhizaCluster",
@@ -410,7 +394,7 @@ func TestManagedHAR4BoundaryCRDRejectsInvalidSpecFields(t *testing.T) {
 			"spec": map[string]any{
 				"logicalID":           "logical",
 				"genesisIntent":       "Create",
-				"voterCount":          voterCount,
+				"replicas":            replicas,
 				"applicationProtocol": protocol,
 				"workload":            workload,
 			},
@@ -429,10 +413,10 @@ func TestManagedHAR4BoundaryCRDRejectsInvalidSpecFields(t *testing.T) {
 		},
 	}
 
-	// voterCount < 3 rejected.
+	// replicas < 3 rejected.
 	if c, err := operator.DecodeV1Alpha2Cluster(baseCluster(2, managedProtocolAppendOnly, validWorkload)); err == nil {
 		if vErr := operator.ValidateV1Alpha2Cluster(c); vErr == nil {
-			t.Fatal("ValidateV1Alpha2Cluster accepted voterCount=2")
+			t.Fatal("ValidateV1Alpha2Cluster accepted replicas=2")
 		}
 	}
 
@@ -447,16 +431,16 @@ func TestManagedHAR4BoundaryCRDRejectsInvalidSpecFields(t *testing.T) {
 		t.Fatal("ValidateV1Alpha2ApplicationProfile accepted retired sql-kv protocol")
 	}
 
-	// Disallowed workload volumes field rejected.
+	// User volumes must not shadow the managed data volume.
 	badWorkload := map[string]any{
 		"podTemplate": map[string]any{
 			"spec": map[string]any{
 				"containers": []any{map[string]any{"name": "app", "image": "goauthy:e2e"}},
-				"volumes":    []any{map[string]any{"name": "bad"}},
+				"volumes":    []any{map[string]any{"name": "rhiza-data", "emptyDir": map[string]any{}}},
 			},
 		},
 	}
 	if _, err := operator.DecodeV1Alpha2Cluster(baseCluster(3, managedProtocolAppendOnly, badWorkload)); err == nil {
-		t.Fatal("DecodeV1Alpha2Cluster accepted unsupported podTemplate.spec.volumes")
+		t.Fatal("DecodeV1Alpha2Cluster accepted reserved rhiza-data volume")
 	}
 }
