@@ -18,6 +18,12 @@ import (
 	"github.com/vjeantet/ldapserver"
 )
 
+// ldapserver shares its logger across all listeners. Disable request
+// logging before any server goroutine can read it.
+func init() {
+	ldapserver.Logger = log.New(io.Discard, "", 0)
+}
+
 const pamRole = "goauthy_pam"
 
 type IdentityStore interface {
@@ -74,7 +80,6 @@ func New(cfg Config, identityStore IdentityStore, rbacStore RBACStore, clients C
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	ldapserver.Logger = log.New(io.Discard, "", 0)
 	return &Server{baseDN: base, identity: identityStore, rbac: rbacStore, clients: clients, ids: ids, maxResults: cfg.MaxResults, now: cfg.Now}, nil
 }
 

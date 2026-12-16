@@ -58,9 +58,13 @@ jobs:
         run: sh scripts/test-object-store-contract.sh
 
       # Synthetic filesystem archive proof; does not qualify app init on clouds.
-      - name: Local archive v0.27.6 to current Rhiza compatibility
+      - name: Local archive recovery within Rhiza formats 2 and 3
         timeout-minutes: 20
         run: sh scripts/test-rhiza-local-upgrade.sh
+
+      - name: Encrypted GoAuthy migration across Local formats
+        timeout-minutes: 20
+        run: sh scripts/test-logical-migration.sh
 
       - name: Upload SDK contract receipts
         if: always()

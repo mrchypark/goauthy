@@ -1,0 +1,75 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../managed-ha
+  - guard-rbac.yaml
+patches:
+  - path: runtime-patch.yaml
+  - target:
+      kind: Service
+      name: goauthy(-client)?
+    patch: |-
+      apiVersion: v1
+      kind: Service
+      metadata:
+        name: unused
+      $patch: delete
+  - target:
+      kind: RhizaCluster
+      name: goauthy
+    patch: |-
+      - op: replace
+        path: /spec/automaticRecovery
+        value: A
+  - target:
+      kind: NetworkPolicy
+      name: goauthy-ingress
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from
+        value:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: rhiza-operator
+  - target:
+      kind: NetworkPolicy
+      name: rhiza-operator
+    patch: |-
+      - op: add
+        path: /spec/egress/-
+        value:
+          to:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: goauthy
+          ports:
+            - {protocol: TCP, port: 8080}
+      - op: add
+        path: /spec/egress/-
+        value:
+          to:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: versity
+          ports:
+            - {protocol: TCP, port: 9000}
+      - op: add
+        path: /spec/egress/-
+        value:
+          to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+          ports:
+            - {protocol: UDP, port: 53}
+            - {protocol: TCP, port: 53}
+  - target:
+      kind: NetworkPolicy
+      name: versity-ingress
+    patch: |-
+      - op: add
+        path: /spec/ingress/0/from/-
+        value:
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rhiza-operator

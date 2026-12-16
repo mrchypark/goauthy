@@ -17,7 +17,7 @@ spec:
     - name: peer
       protocol: UDP
       port: 8444
-      targetPort: peer
+      targetPort: peer-quic
 ---
 apiVersion: v1
 kind: Service

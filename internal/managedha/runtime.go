@@ -3,13 +3,17 @@ package managedha
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
 
 	"github.com/mrchypark/rhiza/pkg/managedbootstrap"
+	"github.com/mrchypark/rhiza/pkg/managedruntime"
 	"github.com/mrchypark/rhiza/pkg/managedsql"
+	"github.com/mrchypark/rhiza/pkg/operator"
+	"github.com/mrchypark/rhiza/pkg/quepaxa"
 )
 
 // Runtime owns Host and the bootstrap resources backing it. Call Close after
@@ -26,22 +30,18 @@ type Runtime struct {
 	closeErr  error
 }
 
-// Open validates the live bootstrap identity before opening a paused host.
-// It does not admit application traffic or wait for quorum.
+// Open lets Rhiza own identity verification, voter replacement and shutdown.
+// Keep the Host API for ResolveExecute and the CR reference for DCR trust.
 func Open(ctx context.Context, request managedbootstrap.ConfigRequest) (*Runtime, error) {
-	cfg, cleanup, err := managedbootstrap.LoadConfig(ctx, request)
+	rt, err := managedruntime.Open(ctx, managedruntime.RuntimeRequest(request))
 	if err != nil {
-		return nil, errors.Join(fmt.Errorf("load managed bootstrap: %w", err), runCleanup(cleanup))
+		return nil, fmt.Errorf("open managed runtime: %w", err)
 	}
-	host, err := managedsql.Open(ctx, cfg)
-	if err != nil {
-		var closeErr error
-		if host != nil {
-			closeErr = host.Close()
-		}
-		return nil, errors.Join(fmt.Errorf("open managed host: %w", err), closeErr, runCleanup(cleanup))
-	}
-	return &Runtime{Host: host, cfg: cfg, hasConfig: true, closeHost: host.Close, cleanup: cleanup}, nil
+	// The emptyDir identity is bound to the verified Pod UID by Rhiza v1alpha2.
+	id := sha256.Sum256([]byte("rhiza-managed-node-v1\x00" + request.PodUID))
+	cfg := managedsql.Config{Store: &operator.V1Alpha2StatusStore{Kube: request.Kube}, Ref: request.Ref}
+	cfg.Runtime.NodeID = quepaxa.NodeID(fmt.Sprintf("rhiza-n-%x", id))
+	return &Runtime{Host: rt.Host(), cfg: cfg, hasConfig: true, closeHost: rt.Close}, nil
 }
 
 // Close stops the host before releasing bootstrap resources, exactly once.

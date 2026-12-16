@@ -75,6 +75,9 @@ spec:
         - podSelector:
             matchLabels:
               app.kubernetes.io/component: object-store-client
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: goauthy
       ports:
         - protocol: TCP
           port: 9000
@@ -111,3 +114,18 @@ spec:
           port: 443
         - protocol: TCP
           port: 6443
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: rhiza-operator
+  namespace: goauthy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: rhiza-operator
+  policyTypes: [Egress]
+  egress:
+    - ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 6443}

@@ -460,62 +460,9 @@ func TestManagedHAPairwiseManagedHAMetricsAndGracefulClose(t *testing.T) {
 	}
 }
 
-// T3-06: LeaveVoter scale-down 4->3 updates DCR trust & retirement membership.
-func TestManagedHAPairwiseLeaveVoterScaleDownUpdatesDCRAndRetirement(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-
-	fx := newManagedClusterFixture(t, managedProtocolAppendOnly, 3, true)
-	fx.readyAll(t, ctx)
-
-	fx.kube.SetVoterCount(4)
-	pod4 := fx.prepareReplacementPod(t, "goauthy-3", "pod-uid-t306-"+randomHex(t, 4), false)
-	_, portStr, _ := net.SplitHostPort(pod4.PeerAddr)
-	peerPort, _ := strconv.Atoi(portStr)
-	obs, err := operator.ObserveV1Alpha2ManagedPods(ctx, fx.store, fx.ref, peerPort)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var present []quepaxa.NodeID
-	var req operator.V1Alpha2RepairPodRequest
-	for _, o := range obs {
-		present = append(present, o.Member.NodeID)
-		if o.Member.PodUID == pod4.PodUID {
-			req = o.Member
-			req.PeerURL = "quic://" + pod4.PeerAddr
-		}
-	}
-	enrollPlan, err := fx.hosts[0].PlanVoterReplacement(ctx, req, present)
-	if err != nil || enrollPlan == nil {
-		t.Fatalf("PlanVoterReplacement: %v", err)
-	}
-	enrollDone := make(chan error, 1)
-	go func() { enrollDone <- fx.hosts[0].ReplaceVoter(ctx, *enrollPlan) }()
-	if err := managedbootstrap.AwaitBootstrapWithRepair(ctx, fx.store.Kube, fx.ref, 0, pod4.PodName, pod4.PodUID, pod4.IdentityPath, pod4.BootstrapOut, pod4.RepairOut); err != nil {
-		t.Fatal(err)
-	}
-	cfg4 := fx.loadReplacementConfigInTempDir(t, ctx, pod4)
-	h4, err := managedsql.Open(ctx, cfg4)
-	if h4 != nil {
-		t.Cleanup(func() { _ = h4.Close() })
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := <-enrollDone; err != nil {
-		t.Fatal(err)
-	}
-	waitHostReady(t, ctx, h4, "host-4")
-
-	fx.kube.SetVoterCount(3)
-	if err := fx.hosts[0].LeaveVoter(ctx, managedsql.LeaveVoterRequest{NodeID: pod4.NodeID}); err != nil {
-		t.Fatal(err)
-	}
-	rec, ok, err := fx.kube.repairRecord(ctx, fx.store)
-	if err != nil || !ok || len(rec.Completion.FinalVoterIDs) != 3 || slices.Contains(rec.Completion.FinalVoterIDs, pod4.NodeID) {
-		t.Fatalf("post-leave FinalVoterIDs=%+v err=%v", rec, err)
-	}
-
+// T3-06: DCR trust and retirement must follow certified membership.
+// The actual 3 -> 4 -> 3 transition runs in TestManagedHAKiriK8sS6CertifiedScale.
+func TestManagedHAPairwiseDynamicMembershipDCRAndRetirement(t *testing.T) {
 	// Ensure GoAuthy M2/M3 dynamic membership tests pass across storage/dcr/masterkeyretirement/cmd.
 	requireGoTestPassZeroSkip(t, "./internal/masterkeyretirement", "", 90*time.Second)
 	requireGoTestPassZeroSkip(t, "./cmd/goauthy", "Managed|StartupErrorClass", 120*time.Second)

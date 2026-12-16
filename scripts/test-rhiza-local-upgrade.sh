@@ -11,6 +11,8 @@ esac
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 export GOENV=off GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
 export GOPRIVATE='' GONOSUMDB='' GONOPROXY=''
+for format in 2 3; do
+(
 work=$(mktemp -d "${TMPDIR:-/tmp}/goauthy-local-upgrade.XXXXXX")
 child=
 cleanup() {
@@ -75,18 +77,40 @@ printf '%s\n' 'fixture source SHA256 (working tree, not a release artifact):'
 shasum -a 256 scripts/test-rhiza-local-upgrade.sh cmd/goauthy-rhiza-init/compatibility_test.go go.mod go.sum
 cp go.mod "$work/producer.mod"
 cp go.sum "$work/producer.sum"
+if [ "$format" = 2 ]; then
+  producer=v0.27.6
+  lattice=v0.13.0
+  sqlite=v0.35.3
+else
+  producer=v0.38.0
+  lattice=v0.17.0
+  sqlite=v0.39.0
+fi
 go mod edit -modfile="$work/producer.mod" \
-  -require=github.com/mrchypark/rhiza@v0.27.6 \
-  -require=github.com/mrchypark/latticedb-go@v0.13.0
+  -require=github.com/mrchypark/rhiza@"$producer" \
+  -require=github.com/mrchypark/latticedb-go@"$lattice" \
+  -require=github.com/ncruces/go-sqlite3@"$sqlite" \
+  -droprequire=github.com/ncruces/go-sqlite3-wasm/v6
 # Build only GoAuthy's own existing init tests against each published SDK.
 run go test ${race:+"$race"} -mod=mod -modfile="$work/producer.mod" -p 1 -c -o "$work/producer" ./cmd/goauthy-rhiza-init
+if [ "$format" = 2 ]; then
+  consumer_rhiza_version=v0.30.3
+  consumer_latticedb_version=v0.17.0
+  cp "$work/producer.mod" "$work/consumer.mod"
+  cp "$work/producer.sum" "$work/consumer.sum"
+  go mod edit -modfile="$work/consumer.mod" -require=github.com/mrchypark/rhiza@v0.30.3 -require=github.com/mrchypark/latticedb-go@v0.17.0
+  run go test ${race:+"$race"} -mod=mod -modfile="$work/consumer.mod" -p 1 -c -o "$work/consumer" ./cmd/goauthy-rhiza-init
+else
+consumer_rhiza_version=$(cd "$root" && go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)
+consumer_latticedb_version=$(cd "$root" && go list -m -f '{{.Version}}' github.com/mrchypark/latticedb-go)
 run go test ${race:+"$race"} -mod=readonly -p 1 -c -o "$work/consumer" ./cmd/goauthy-rhiza-init
+fi
 go version -m "$work/producer" | sed -n '/github.com\/mrchypark\/\(rhiza\|latticedb-go\)/p'
 go version -m "$work/consumer" | sed -n '/github.com\/mrchypark\/\(rhiza\|latticedb-go\)/p'
 mkdir "$work/live"
 export GOAUTHY_INIT_LIFECYCLE_TEST_ROOT="$work/live"
 for phase in seed write; do
-  GOAUTHY_LOCAL_COMPAT_RHIZA_VERSION=v0.27.6 GOAUTHY_LOCAL_COMPAT_LATTICEDB_VERSION=v0.13.0 GOAUTHY_LOCAL_COMPAT_PHASE=$phase run_phase "$phase" TestLocalArchiveVersionCompatibilityPhases "$work/producer" -test.timeout=2m
+  GOAUTHY_LOCAL_COMPAT_RHIZA_VERSION="$producer" GOAUTHY_LOCAL_COMPAT_LATTICEDB_VERSION="$lattice" GOAUTHY_LOCAL_COMPAT_PHASE=$phase run_phase "$phase" TestLocalArchiveVersionCompatibilityPhases "$work/producer" -test.timeout=2m
 done
 # Producer exits without Close after its BeforeAck receipt; keep an unopened copy.
 copy_archive "$work/live" "$work/original"
@@ -113,8 +137,6 @@ digest "$work/live" | sed '\|  ./data/qlog/lock.qlog$|d' > "$work/live.after"
 diff -u "$work/live.before" "$work/live.after"
 printf '%s\n' 'negative before/after manifest SHA256 (must match):'
 shasum -a 256 "$work/live.before" "$work/live.after"
-consumer_rhiza_version=$(cd "$root" && go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)
-consumer_latticedb_version=$(cd "$root" && go list -m -f '{{.Version}}' github.com/mrchypark/latticedb-go)
 GOAUTHY_LOCAL_COMPAT_RHIZA_VERSION="$consumer_rhiza_version" GOAUTHY_LOCAL_COMPAT_LATTICEDB_VERSION="$consumer_latticedb_version" GOAUTHY_LOCAL_COMPAT_PHASE=retained run_phase retained TestLocalArchiveVersionCompatibilityPhases "$work/consumer" -test.timeout=2m
 cmp "$work/original/data/local-backup.json" "$work/live/data/local-backup.json"
 # Restore an untouched producer archive at its original location, not a new
@@ -137,4 +159,6 @@ digest "$work/original" > "$work/original.after"
 cmp "$work/original.before" "$work/original.after"
 printf '%s\n' 'final original tree manifest SHA256 (must match original):'
 shasum -a 256 "$work/original.after"
-printf '%s\n' "PASS: v0.27.6 -> $consumer_rhiza_version; retained upgrade, nonempty snapshot+abrupt ACK tail, cold+second init/main restore, exact receipt replay, no duplicates, new write, binding refusal, original copy unchanged"
+printf '%s\n' "PASS: $producer -> $consumer_rhiza_version; retained upgrade, nonempty snapshot+abrupt ACK tail, cold+second init/main restore, exact receipt replay, no duplicates, new write, binding refusal, original copy unchanged"
+)
+done

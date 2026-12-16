@@ -246,3 +246,16 @@ func ensureS3BucketOnce(ctx context.Context, client bucketClient, cfg S3Config) 
 	}
 	return nil
 }
+
+func loadRuntimeProfile(path string) (operator.V1Alpha2RuntimeProfile, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return operator.V1Alpha2RuntimeProfile{}, fmt.Errorf("open runtime profile %q: %w", path, err)
+	}
+	profile, decErr := operator.DecodeV1Alpha2RuntimeProfile(f)
+	closeErr := f.Close()
+	if err := errors.Join(decErr, closeErr); err != nil {
+		return operator.V1Alpha2RuntimeProfile{}, fmt.Errorf("decode runtime profile %q: %w", path, err)
+	}
+	return profile, nil
+}

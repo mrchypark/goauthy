@@ -539,7 +539,7 @@ func newKubeAPIMock(t testing.TB, ref operator.V1Alpha2ClusterRef, logicalID, pr
 		"spec": map[string]any{
 			"logicalID":           logicalID,
 			"genesisIntent":       "Create",
-			"voterCount":          voterCount,
+			"replicas":            voterCount,
 			"applicationProtocol": protocol,
 			"workload": map[string]any{
 				"podTemplate": map[string]any{
@@ -727,7 +727,7 @@ func (m *kubeAPIMock) SetVoterCount(count int) {
 	defer m.mu.Unlock()
 	var spec map[string]json.RawMessage
 	_ = json.Unmarshal(m.clusterObj["spec"], &spec)
-	spec["voterCount"], _ = json.Marshal(count)
+	spec["replicas"], _ = json.Marshal(count)
 	m.clusterObj["spec"], _ = json.Marshal(spec)
 	m.bumpClusterRVLocked()
 }

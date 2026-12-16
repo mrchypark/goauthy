@@ -30,6 +30,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 	"github.com/mrchypark/rhiza/pkg/managedbootstrap"
+	"github.com/mrchypark/rhiza/pkg/managedruntime"
 	"github.com/mrchypark/rhiza/pkg/managedsql"
 	"github.com/mrchypark/rhiza/pkg/network"
 	"github.com/mrchypark/rhiza/pkg/node"
@@ -233,7 +234,7 @@ func hostFixtureAttempt(t *testing.T, protocol string, beforeOpen func(int, stri
 	s3, fault := hostFixtureStoreWithFault(t)
 	var mu sync.Mutex
 	var obj map[string]json.RawMessage
-	if err := json.Unmarshal([]byte(`{"apiVersion":"rhiza.mrchypark.dev/v1alpha2","kind":"RhizaCluster","metadata":{"name":"cluster","namespace":"ns","uid":"uid","resourceVersion":"1"},"spec":{"logicalID":"logical","genesisIntent":"Create","voterCount":3,"workload":{"podTemplate":{"spec":{"containers":[{"name":"app","image":"image"}]}}}},"status":{}}`), &obj); err != nil {
+	if err := json.Unmarshal([]byte(`{"apiVersion":"rhiza.mrchypark.dev/v1alpha2","kind":"RhizaCluster","metadata":{"name":"cluster","namespace":"ns","uid":"uid","resourceVersion":"1"},"spec":{"logicalID":"logical","genesisIntent":"Create","replicas":3,"workload":{"podTemplate":{"spec":{"containers":[{"name":"app","image":"image"}]}}}},"status":{}}`), &obj); err != nil {
 		t.Fatal(err)
 	}
 	var spec map[string]json.RawMessage
@@ -984,7 +985,7 @@ func newReplacementKubeMock(t *testing.T, protocol string, voterCount int) (*rep
 		"spec": map[string]any{
 			"logicalID":           "logical",
 			"genesisIntent":       "Create",
-			"voterCount":          voterCount,
+			"replicas":            voterCount,
 			"applicationProtocol": protocol,
 			"workload": map[string]any{
 				"podTemplate": map[string]any{
@@ -1038,7 +1039,7 @@ func (m *replacementKubeMock) setVoterCount(count int) {
 	defer m.mu.Unlock()
 	var spec map[string]json.RawMessage
 	_ = json.Unmarshal(m.clusterObj["spec"], &spec)
-	spec["voterCount"], _ = json.Marshal(count)
+	spec["replicas"], _ = json.Marshal(count)
 	m.clusterObj["spec"], _ = json.Marshal(spec)
 
 	var meta map[string]any
@@ -1815,26 +1816,27 @@ func TestHostReplacementLoopEmptyDirAndDCRTrustConvergence(t *testing.T) {
 	cand := fx.prepareCandidate(t, "goauthy-0b", "pod-0b", false)
 	loopCtx, stopLoop := context.WithCancel(ctx)
 	defer stopLoop()
-	loopDone := make(chan error, 1)
+	replacementDone := make(chan struct{})
 	trustConverged := make(chan struct{}, 1)
 	go func() {
-		loopDone <- fx.runtimes[1].RunReplacementLoop(loopCtx, ReplacementOptions{
-			PeerPort:       cand.PeerPort,
-			Interval:       50 * time.Millisecond,
-			AttemptTimeout: 30 * time.Second,
-			OnError: func(err error) {
-				t.Logf("RunReplacementLoop transient error: %v", err)
-			},
-			ReconcileTrust: func(stepCtx context.Context) error {
-				err := storage.EnsureDCRSoftwareStatementTrustForMembership(stepCtx, db1, configDigest, fx.runtimes[1])
-				if err == nil {
-					select {
-					case trustConverged <- struct{}{}:
-					default:
-					}
+		cfg := fx.runtimes[1].cfg
+		cfg.Runtime.PeerAddr = cand.PeerAddr
+		managedruntime.RunReplacementLoop(loopCtx, fx.runtimes[1].Host, cfg)
+		close(replacementDone)
+	}()
+	trustDone := make(chan error, 1)
+	go func() {
+		trustDone <- fx.runtimes[1].RunTrustLoop(loopCtx, func(stepCtx context.Context) error {
+			err := storage.EnsureDCRSoftwareStatementTrustForMembership(stepCtx, db1, configDigest, fx.runtimes[1])
+			if err == nil {
+				select {
+				case trustConverged <- struct{}{}:
+				default:
 				}
-				return err
-			},
+			}
+			return err
+		}, func(err error) {
+			t.Logf("RunTrustLoop transient error: %v", err)
 		})
 	}()
 
@@ -1858,8 +1860,9 @@ func TestHostReplacementLoopEmptyDirAndDCRTrustConvergence(t *testing.T) {
 	}
 
 	stopLoop()
-	if err := <-loopDone; err != nil {
-		t.Fatalf("RunReplacementLoop exit err=%v", err)
+	<-replacementDone
+	if err := <-trustDone; err != nil {
+		t.Fatalf("RunTrustLoop exit err=%v", err)
 	}
 
 	if err := storage.CheckDCRSoftwareStatementTrustForMembership(ctx, db1, configDigest, fx.runtimes[1]); err != nil {
@@ -1887,7 +1890,7 @@ func TestHostClosedRepairResumeAndUnavailableCandidateAbort(t *testing.T) {
 	fx.hosts[0] = nil
 	fx.kube.deletePod("goauthy-0")
 
-	// Phase 1: Resume an already-Closed repair via ReconcileReplacementOnce -> Completed.
+	// Phase 1: Resume an already-Closed repair through the Host -> Completed.
 	candResume := fx.prepareCandidate(t, "goauthy-0b", "pod-0b", false)
 	obsResume, err := operator.ObserveV1Alpha2ManagedPods(ctx, fx.store, fx.ref, candResume.PeerPort)
 	if err != nil {
@@ -1921,9 +1924,8 @@ func TestHostClosedRepairResumeAndUnavailableCandidateAbort(t *testing.T) {
 	}
 	rt0b, _ := fx.openCandidateRuntime(t, ctx, candResume)
 
-	fx.runtimes[1].peerPort = candResume.PeerPort
-	if err := fx.runtimes[1].ReconcileReplacementOnce(ctx); err != nil {
-		t.Fatalf("ReconcileReplacementOnce(closed resume): %v", err)
+	if err := fx.hosts[1].ReplaceVoter(ctx, *planResume); err != nil {
+		t.Fatalf("ReplaceVoter(closed resume): %v", err)
 	}
 	admitCompleted, err := operator.LoadV1Alpha2Admission(ctx, fx.store, fx.ref)
 	if err != nil {
@@ -1931,7 +1933,7 @@ func TestHostClosedRepairResumeAndUnavailableCandidateAbort(t *testing.T) {
 	}
 	rResume, ok := admitCompleted.Repair()
 	if !ok || rResume.State != "Completed" {
-		t.Fatalf("expected Completed repair after ReconcileReplacementOnce, got ok=%t repair=%+v", ok, rResume)
+		t.Fatalf("expected Completed repair after ReplaceVoter, got ok=%t repair=%+v", ok, rResume)
 	}
 	for rt0b.Host.Ready(ctx) != nil {
 		select {
@@ -1942,7 +1944,7 @@ func TestHostClosedRepairResumeAndUnavailableCandidateAbort(t *testing.T) {
 	}
 
 	// Phase 2: Candidate unavailable abort — close host[2], begin Closed repair + capture handoff + register learner,
-	// freeze ADD reconfiguration, then delete Pod from Kube so ReconcileReplacementOnce aborts cleanly (State == "Aborted").
+	// freeze ADD reconfiguration, then delete Pod from Kube so ReplaceVoter aborts cleanly (State == "Aborted").
 	if err := fx.runtimes[2].Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -1987,8 +1989,8 @@ func TestHostClosedRepairResumeAndUnavailableCandidateAbort(t *testing.T) {
 	freezeReplacementBeforeCandidateUnavailable(t, ctx, fx, fx.hosts[1], *plan1, cand1)
 	fx.kube.deletePod(cand1.PodName)
 
-	if err := fx.runtimes[1].ReconcileReplacementOnce(ctx); err != nil {
-		t.Fatalf("ReconcileReplacementOnce on unavailable candidate: %v", err)
+	if err := fx.hosts[1].ReplaceVoter(ctx, *plan1); err != nil {
+		t.Fatalf("ReplaceVoter on unavailable candidate: %v", err)
 	}
 	admitPostAbort, err := operator.LoadV1Alpha2Admission(ctx, fx.store, fx.ref)
 	if err != nil {
@@ -2077,49 +2079,38 @@ func TestHostReplacementAfterPriorAbortT308FailsCleanlyWithoutWedging(t *testing
 		t.Fatalf("post-abort Execute: %v", err)
 	}
 
-	// Repair #2: run RunReplacementLoop with replacement pod-0b; hit documented T3-08 error via OnError without wedging serving.
+	// Repair #2: use the Host with replacement pod-0b. Verify the documented T3-08 error does not wedge serving.
 	cand2 := fx.prepareCandidate(t, "goauthy-0b", "pod-0b", false)
 	awaitErr := make(chan error, 1)
 	go func() {
 		awaitErr <- managedbootstrap.AwaitBootstrapWithRepair(ctx, fx.store.Kube, fx.ref, 0, cand2.PodName, cand2.PodUID, cand2.IdentityPath, cand2.BootstrapOut, cand2.RepairOut)
 	}()
-
 	loopCtx, stopLoop := context.WithCancel(ctx)
 	defer stopLoop()
-	gotRemoveErr := make(chan error, 4)
-	loopDone := make(chan error, 1)
+	replacementDone := make(chan struct{})
 	go func() {
-		loopDone <- fx.runtimes[1].RunReplacementLoop(loopCtx, ReplacementOptions{
-			PeerPort:       cand2.PeerPort,
-			Interval:       50 * time.Millisecond,
-			AttemptTimeout: 20 * time.Second,
-			OnError: func(err error) {
-				if strings.Contains(err.Error(), "managed REMOVE configuration/revision changed") {
-					select {
-					case gotRemoveErr <- err:
-					default:
-					}
-				}
-			},
-		})
+		cfg := fx.runtimes[1].cfg
+		cfg.Runtime.PeerAddr = cand2.PeerAddr
+		managedruntime.RunReplacementLoop(loopCtx, fx.runtimes[1].Host, cfg)
+		close(replacementDone)
 	}()
 
 	if err := <-awaitErr; err != nil {
 		t.Fatalf("AwaitBootstrapWithRepair(repair2): %v", err)
 	}
 	_, _ = fx.openCandidateRuntime(t, ctx, cand2)
-
-	select {
-	case err := <-gotRemoveErr:
-		t.Logf("observed expected T3-08 post-abort error cleanly via OnError: %v", err)
-	case <-ctx.Done():
-		t.Fatalf("timeout waiting for T3-08 OnError: %v", ctx.Err())
-	}
-
 	stopLoop()
-	if err := <-loopDone; err != nil {
-		t.Fatalf("RunReplacementLoop exit err=%v", err)
+	<-replacementDone
+
+	plan2, err := fx.hosts[1].PlanVoterReplacement(ctx, operator.V1Alpha2RepairPodRequest{}, nil)
+	if err != nil || plan2 == nil {
+		t.Fatalf("PlanVoterReplacement(repair2): plan=%v err=%v", plan2, err)
 	}
+	err = fx.hosts[1].ReplaceVoter(ctx, *plan2)
+	if !strings.Contains(fmt.Sprint(err), "managed REMOVE configuration/revision changed") {
+		t.Fatalf("ReplaceVoter(repair2) err=%v, want T3-08 error", err)
+	}
+	t.Logf("observed expected T3-08 post-abort error cleanly: %v", err)
 
 	// Surviving host continues serving linearizable SQL reads cleanly without corruption.
 	rows, err := fx.hosts[1].Query(ctx, rhiza.QueryRequest{SQL: "SELECT id FROM t308 ORDER BY id", Consistency: rhiza.ConsistencyLinearizable})
@@ -2190,38 +2181,41 @@ func TestHostLeaveVoterScaleDownAndBoundaries(t *testing.T) {
 	fx := newReplacementFixture(t, "rhiza-managed-request-append-only/v1", 4)
 	fx.readyAll(t, ctx)
 
-	// LeaveVoter must be rejected before voterCount is reduced.
-	if err := fx.runtimes[0].LeaveVoter(ctx, string(fx.configs[3].Runtime.NodeID)); err == nil {
-		t.Fatal("LeaveVoter succeeded before voterCount reduction")
+	before, err := fx.runtimes[0].CurrentMembership(ctx)
+	if err != nil || len(before.MemberIDs) != 4 {
+		t.Fatalf("initial membership=%+v err=%v", before, err)
 	}
-
-	// Reduce voterCount 4 -> 3; self-leave must still be rejected.
-	fx.kube.setVoterCount(3)
-	if err := fx.runtimes[0].LeaveVoter(ctx, fx.runtimes[0].LocalNodeID()); !errors.Is(err, network.ErrInvalidRequest) {
-		t.Fatalf("self-leave err=%v, want network.ErrInvalidRequest", err)
+	// The desired count alone cannot authorize a specific voter to leave.
+	for _, count := range []int{4, 3} {
+		fx.kube.setVoterCount(count)
+		for _, idx := range []int{0, 3} {
+			err := fx.hosts[0].LeaveVoter(ctx, managedsql.LeaveVoterRequest{NodeID: fx.configs[idx].Runtime.NodeID})
+			if !errors.Is(err, network.ErrInvalidRequest) || !strings.Contains(err.Error(), "fresh Host certification") {
+				t.Fatalf("replicas=%d manual leave of %d: %v", count, idx, err)
+			}
+		}
 	}
-
-	// Non-local leave of host[3] succeeds (4 -> 3).
-	if err := fx.runtimes[0].LeaveVoter(ctx, string(fx.configs[3].Runtime.NodeID)); err != nil {
-		t.Fatalf("LeaveVoter(4->3): %v", err)
+	after, err := fx.runtimes[0].CurrentMembership(ctx)
+	if err != nil || after.TransitionActive || !reflect.DeepEqual(before.MemberIDs, after.MemberIDs) {
+		t.Fatalf("uncertified leave changed membership: %+v err=%v", after, err)
 	}
-	snap, err := fx.runtimes[0].CurrentMembership(ctx)
+	a, err := operator.LoadV1Alpha2Admission(ctx, fx.store, fx.ref)
 	if err != nil {
-		t.Fatalf("post-leave CurrentMembership: %v", err)
+		t.Fatal(err)
 	}
-	want3 := sortedStrings([]string{
-		string(fx.configs[0].Runtime.NodeID),
-		string(fx.configs[1].Runtime.NodeID),
-		string(fx.configs[2].Runtime.NodeID),
-	})
-	if snap.TransitionActive || !reflect.DeepEqual(snap.MemberIDs, want3) {
-		t.Fatalf("post-leave snapshot=%+v want=%v", snap, want3)
+	step := &operator.V1Alpha2ReplicaStep{Generation: a.Authority().Generation, DeploymentUID: a.Authority().Binding.DeploymentUID, DeploymentResourceVersion: "1", ConfigID: 1, From: 4, To: 3, ExpiresAt: time.Now().Add(time.Minute)}
+	if _, outcome, err := operator.CommitV1Alpha2ReplicaStep(ctx, fx.store, a, a.Authority(), step); err != nil || outcome != operator.V1Alpha2CASApplied {
+		t.Fatalf("commit down step: %s %v", outcome, err)
+	}
+	probe, err := fx.runtimes[0].ReadinessMembership(ctx)
+	if err != nil || probe.TransitionActive || !reflect.DeepEqual(probe.MemberIDs, before.MemberIDs) {
+		t.Fatalf("probe lost current roster: %+v %v", probe, err)
+	}
+	normal, err := fx.runtimes[0].CurrentMembership(ctx)
+	if err != nil || !normal.TransitionActive {
+		t.Fatalf("pending downscale opened mutation fence: %+v %v", normal, err)
 	}
 
-	// LeaveVoter at 3 nodes must be rejected.
-	if err := fx.runtimes[0].LeaveVoter(ctx, string(fx.configs[1].Runtime.NodeID)); err == nil || !strings.Contains(err.Error(), "one-voter desired-count reduction") {
-		t.Fatalf("LeaveVoter at 3 nodes err=%v, want reduction error", err)
-	}
 }
 
 func TestHostErrVoterStateLostFailsClosed(t *testing.T) {

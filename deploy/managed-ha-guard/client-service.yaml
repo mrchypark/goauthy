@@ -1,0 +1,15 @@
+# Create once after the source is ready. The operator owns future selector changes.
+apiVersion: v1
+kind: Service
+metadata:
+  name: goauthy-client
+  namespace: goauthy
+spec:
+  selector:
+    rhiza.mrchypark.dev/cluster-uid: SOURCE_UID
+    rhiza.mrchypark.dev/generation: "0"
+  ports:
+    - name: http
+      port: 8080
+      protocol: TCP
+      targetPort: http

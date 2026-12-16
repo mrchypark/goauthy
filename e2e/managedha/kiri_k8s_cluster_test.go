@@ -23,26 +23,26 @@ import (
 )
 
 type kiriK8sClusterEnv struct {
-	t                *testing.T
-	root             string
-	kiriCLI          string
-	kiriContainer    string
-	dockerContext    string
-	kubeContext      string
-	kubeconfig       string
-	namespace        string
-	hostDataDir      string
-	image            string
-	ownsImage        bool
-	crdExistedBefore bool
-	crdApplied       bool
-	basePort         int
-	manifestDir      string
-	tempDir          string
-	created          bool
-	forwardPids      []*exec.Cmd
-	podNames         []string
-	podURLs          []string
+	t                 *testing.T
+	root              string
+	kiriCLI           string
+	kiriContainer     string
+	dockerContext     string
+	kubeContext       string
+	kubeconfig        string
+	namespace         string
+	hostDataDir       string
+	image             string
+	ownsImage         bool
+	operatorInstalled bool
+	guarded           bool
+	basePort          int
+	manifestDir       string
+	tempDir           string
+	created           bool
+	forwardPids       []*exec.Cmd
+	podNames          []string
+	podURLs           []string
 }
 
 func envOrDefault(key, def string) string {
@@ -176,31 +176,13 @@ func verifyKiriK8sPreflight(t *testing.T, root, kiriCLI, dockerContext, kiriCont
 	}
 }
 
-func isBuildKitMetadataError(out string) bool {
-	lower := strings.ToLower(out)
-	return strings.Contains(lower, "resolve source metadata") ||
-		strings.Contains(lower, "load metadata") ||
-		strings.Contains(lower, "not found")
-}
-
 func runKiriK8sDockerBuild(ctx context.Context, root, dockerContext, image string) error {
-	args := dockerCmdArgs(dockerContext, "build", "--tag", image, root)
+	args := dockerCmdArgs(dockerContext, "buildx", "build", "--load", "--tag", image, root)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
 	if err == nil {
 		return nil
-	}
-	if _, buildkitSet := os.LookupEnv("DOCKER_BUILDKIT"); !buildkitSet && isBuildKitMetadataError(string(out)) {
-		fallbackCmd := exec.CommandContext(ctx, "docker", args...)
-		fallbackCmd.Dir = root
-		fallbackCmd.Env = append(os.Environ(), "DOCKER_BUILDKIT=0")
-		if fallbackOut, fallbackErr := fallbackCmd.CombinedOutput(); fallbackErr == nil {
-			return nil
-		} else {
-			return fmt.Errorf("docker %s failed (default: %w\n%s; DOCKER_BUILDKIT=0: %v\n%s)",
-				strings.Join(args, " "), err, out, fallbackErr, fallbackOut)
-		}
 	}
 	return fmt.Errorf("docker %s failed: %w\n%s", strings.Join(args, " "), err, out)
 }
@@ -552,11 +534,16 @@ func normalizeManifestsForNamespace(rendered, namespace string) string {
 
 func setupKiriK8sManagedHACluster(t *testing.T) *kiriK8sClusterEnv {
 	t.Helper()
+	return setupKiriCluster(t, "")
+}
+
+func setupKiriCluster(t *testing.T, guardImage string) *kiriK8sClusterEnv {
+	t.Helper()
 	requireDockerAvailable(t)
 	root := repoRoot(t)
 	manifestDir := discoverManagedHAManifestDir(t)
 
-	for _, tool := range []string{"docker", "kubectl", "kustomize", "go"} {
+	for _, tool := range []string{"docker", "kubectl", "kustomize", "helm", "go"} {
 		if _, err := exec.LookPath(tool); err != nil {
 			t.Fatalf("missing required tool %q: %v", tool, err)
 		}
@@ -595,6 +582,10 @@ func setupKiriK8sManagedHACluster(t *testing.T) *kiriK8sClusterEnv {
 		ownsImage = true
 	}
 
+	if guardImage != "" {
+		image, ownsImage = guardImage, false
+		manifestDir = filepath.Join(root, "deploy", "managed-ha-guard")
+	}
 	verifyKiriK8sPreflight(t, root, kiriCLI, dockerContext, kiriContainer, kubeconfig, kubeContext)
 
 	if exec.Command("kubectl", kubectlCmdArgs(kubeconfig, kubeContext, "get", "namespace", namespace)...).Run() == nil {
@@ -602,6 +593,7 @@ func setupKiriK8sManagedHACluster(t *testing.T) *kiriK8sClusterEnv {
 	}
 
 	env := &kiriK8sClusterEnv{
+		guarded:       guardImage != "",
 		t:             t,
 		root:          root,
 		kiriCLI:       kiriCLI,
@@ -619,10 +611,12 @@ func setupKiriK8sManagedHACluster(t *testing.T) *kiriK8sClusterEnv {
 	}
 	t.Cleanup(env.cleanup)
 
-	if strings.TrimSpace(os.Getenv("GOAUTHY_E2E_IMAGE")) == "" || exec.Command("docker", dockerCmdArgs(dockerContext, "image", "inspect", image)...).Run() != nil {
-		buildKiriK8sGoauthyImage(t, 6*time.Minute, root, dockerContext, image)
+	if !env.guarded {
+		if strings.TrimSpace(os.Getenv("GOAUTHY_E2E_IMAGE")) == "" || exec.Command("docker", dockerCmdArgs(dockerContext, "image", "inspect", image)...).Run() != nil {
+			buildKiriK8sGoauthyImage(t, 6*time.Minute, root, dockerContext, image)
+		}
+		importImageToKiriK8s(t, 3*time.Minute, root, dockerContext, kiriContainer, image)
 	}
-	importImageToKiriK8s(t, 3*time.Minute, root, dockerContext, kiriContainer, image)
 
 	if exec.Command("docker", dockerCmdArgs(dockerContext, "image", "inspect", defaultVersityImage)...).Run() == nil {
 		importImageToKiriK8s(t, 2*time.Minute, root, dockerContext, kiriContainer, defaultVersityImage)
@@ -635,17 +629,22 @@ func setupKiriK8sManagedHACluster(t *testing.T) *kiriK8sClusterEnv {
 func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	k.t.Helper()
 
-	k.crdExistedBefore = exec.Command("kubectl", kubectlCmdArgs(k.kubeconfig, k.kubeContext, "get", "crd", "rhizaclusters.rhiza.mrchypark.dev")...).Run() == nil
-	crdPath := filepath.Join(k.manifestDir, "crd.yaml")
-	k.kubectl("apply", "-f", crdPath)
-	k.crdApplied = true
-	k.waitForCRDEstablished("rhizaclusters.rhiza.mrchypark.dev", 60*time.Second)
-
 	nsYAML := runCmdOut(k.t, 15*time.Second, k.root, "kubectl", kubectlCmdArgs(
 		k.kubeconfig, k.kubeContext, "create", "namespace", k.namespace, "--dry-run=client", "-o", "yaml",
 	)...)
 	k.created = true
 	k.kubectlWithStdin(nsYAML, "apply", "-f", "-")
+
+	// Use the chart shipped in the pinned Go module. Helm leaves shared CRDs intact.
+	moduleDir := strings.TrimSpace(runCmdOut(k.t, 30*time.Second, k.root, "go", "list", "-m", "-f", "{{.Dir}}", "github.com/mrchypark/rhiza"))
+	chart := filepath.Join(moduleDir, "deploy", "helm", "rhiza-operator")
+	k.operatorInstalled = true
+	install := k.helmArgs("install", "rhiza", chart, "--wait", "--timeout", "2m")
+	if k.guarded {
+		install = append(install, "--set-string", "image.tag=v0.39.2@sha256:5b71e9e9fd00ef0613fa601436403c3ebfc5ee65267bdda3b40b4892f3909be8")
+	}
+	runCmdOut(k.t, 150*time.Second, k.root, "helm", install...)
+	k.waitForCRDEstablished("rhizaclusters.rhiza.mrchypark.dev", 60*time.Second)
 
 	phcCmd := exec.Command("go", "run", "./cmd/goauthy-password")
 	phcCmd.Dir = k.root
@@ -695,6 +694,9 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	rendered := runCmdOut(k.t, 30*time.Second, k.root, "kustomize", "build", k.manifestDir)
 	rendered = stripCRDAndPlaceholderSecrets(rendered)
 	rendered = normalizeManifestsForNamespace(rendered, k.namespace)
+	if k.guarded {
+		rendered = strings.NewReplacer("GUARD_ADMIN_TOKEN", randomHex(k.t, 32), "GUARD_ARCHIVE_ROOT", "guard-"+randomHex(k.t, 12)).Replace(rendered)
+	}
 	rendered = strings.ReplaceAll(rendered, `node-role.kubernetes.io/control-plane: ""`, `node-role.kubernetes.io/control-plane: "true"`)
 	rendered = replaceBoundedToken(rendered, "/var/lib/goauthy-versity-data", k.hostDataDir, nil, func(next byte) bool { return !isTokenIdentChar(next) })
 	rendered = replaceBoundedToken(rendered, "goauthy:e2e", k.image, nil, func(next byte) bool { return !isTokenIdentChar(next) })
@@ -721,6 +723,9 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 		k.kubectl("-n", k.namespace, "wait", "--for=condition=complete", jobName, "--timeout=180s")
 	}
 	k.waitForThreeManagedPodsReady(5 * time.Minute)
+	if k.guarded {
+		k.createGuardService()
+	}
 	k.refreshPortForwards()
 }
 
@@ -982,8 +987,24 @@ func (k *kiriK8sClusterEnv) waitForCRDEstablished(crdName string, timeout time.D
 	}
 }
 
+func (k *kiriK8sClusterEnv) helmArgs(args ...string) []string {
+	opts := []string{"--kube-context", k.kubeContext, "--namespace", k.namespace}
+	if k.kubeconfig != "" {
+		opts = append(opts, "--kubeconfig", k.kubeconfig)
+	}
+	return append(opts, args...)
+}
+
 func (k *kiriK8sClusterEnv) cleanup() {
 	k.stopPortForwards()
+	if k.operatorInstalled {
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		if out, err := exec.CommandContext(ctx, "helm", k.helmArgs("uninstall", "rhiza", "--ignore-not-found", "--timeout", "1m")...).CombinedOutput(); err != nil {
+			k.t.Errorf("uninstall operator: %v: %s", err, out)
+		}
+		cancel()
+		k.operatorInstalled = false
+	}
 	if k.created {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		_ = exec.CommandContext(ctx, "kubectl", kubectlCmdArgs(
@@ -999,17 +1020,6 @@ func (k *kiriK8sClusterEnv) cleanup() {
 			rmCancel()
 		}
 		k.created = false
-	}
-	if k.crdApplied && !k.crdExistedBefore {
-		out, err := exec.Command("kubectl", kubectlCmdArgs(
-			k.kubeconfig, k.kubeContext, "get", "rhizaclusters", "-A", "-o", "name",
-		)...).CombinedOutput()
-		if err == nil && strings.TrimSpace(string(out)) == "" {
-			_ = exec.Command("kubectl", kubectlCmdArgs(
-				k.kubeconfig, k.kubeContext, "delete", "crd", "rhizaclusters.rhiza.mrchypark.dev", "--ignore-not-found", "--wait=true",
-			)...).Run()
-		}
-		k.crdApplied = false
 	}
 	if k.ownsImage {
 		_ = exec.Command("docker", dockerCmdArgs(
@@ -1415,106 +1425,18 @@ func TestKiriK8sImageBuildFallbackAndCRDWaitUnit(t *testing.T) {
 		})
 	}
 
-	t.Run("docker build fallback specificity", func(t *testing.T) {
-		cases := []struct {
-			name        string
-			envBuildkit *string
-			failMsg     string
-			wantErr     bool
-			wantCalls   []string
-		}{
-			{
-				name:      "unset_resolve_source_metadata_falls_back",
-				failMsg:   "ERROR: failed to solve: failed to resolve source metadata for docker.io/library/golang:1.27.4-alpine",
-				wantErr:   false,
-				wantCalls: []string{"<unset>", "0"},
-			},
-			{
-				name:      "unset_load_metadata_falls_back",
-				failMsg:   "ERROR: failed to load metadata for docker.io/library/golang:1.27.4-alpine",
-				wantErr:   false,
-				wantCalls: []string{"<unset>", "0"},
-			},
-			{
-				name:      "unset_not_found_falls_back",
-				failMsg:   "ERROR: image not found",
-				wantErr:   false,
-				wantCalls: []string{"<unset>", "0"},
-			},
-			{
-				name:      "unset_http_404_not_found_falls_back",
-				failMsg:   "ERROR: failed to solve: 404 Not Found",
-				wantErr:   false,
-				wantCalls: []string{"<unset>", "0"},
-			},
-			{
-				name:      "unset_manifest_unknown_not_found_falls_back",
-				failMsg:   "MANIFEST_UNKNOWN: Not Found",
-				wantErr:   false,
-				wantCalls: []string{"<unset>", "0"},
-			},
-			{
-				name:      "unset_unrelated_syntax_error_fails_fast",
-				failMsg:   "ERROR: failed to build: Dockerfile parse error on line 3: unknown instruction: BOGUS",
-				wantErr:   true,
-				wantCalls: []string{"<unset>"},
-			},
-			{
-				name:        "explicit_bk1_does_not_fall_back",
-				envBuildkit: func() *string { s := "1"; return &s }(),
-				failMsg:     "ERROR: failed to resolve source metadata: not found",
-				wantErr:     true,
-				wantCalls:   []string{"1"},
-			},
-			{
-				name:        "explicit_bk0_runs_once",
-				envBuildkit: func() *string { s := "0"; return &s }(),
-				failMsg:     "unused",
-				wantErr:     false,
-				wantCalls:   []string{"0"},
-			},
+	t.Run("buildx metadata failure stops the build", func(t *testing.T) {
+		dir := t.TempDir()
+		writeExec(dir, "docker", `printf '%s\n' "$*" >> calls
+echo "failed to resolve source metadata" >&2
+exit 1`)
+		t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+		if err := runKiriK8sDockerBuild(t.Context(), dir, "kiri", "goauthy:test"); err == nil || !strings.Contains(err.Error(), "failed to resolve source metadata") {
+			t.Fatalf("unexpected build result: %v", err)
 		}
-
-		for _, tc := range cases {
-			t.Run(tc.name, func(t *testing.T) {
-				binDir := t.TempDir()
-				logPath := filepath.Join(binDir, "docker.calls")
-				msgPath := filepath.Join(binDir, "fail.msg")
-				if err := os.WriteFile(msgPath, []byte(tc.failMsg+"\n"), 0600); err != nil {
-					t.Fatal(err)
-				}
-				writeExec(binDir, "docker", fmt.Sprintf(`
-bk="${DOCKER_BUILDKIT-<unset>}"
-printf '%%s\n' "$bk" >> %q
-if [ "$bk" = "0" ]; then
-	exit 0
-fi
-cat %q >&2
-exit 1
-`, logPath, msgPath))
-
-				restoreEnv("PATH")
-				restoreEnv("DOCKER_BUILDKIT")
-				_ = os.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
-				if tc.envBuildkit == nil {
-					_ = os.Unsetenv("DOCKER_BUILDKIT")
-				} else {
-					_ = os.Setenv("DOCKER_BUILDKIT", *tc.envBuildkit)
-				}
-
-				err := runKiriK8sDockerBuild(context.Background(), binDir, "", "goauthy:unit-test")
-				if (err != nil) != tc.wantErr {
-					t.Fatalf("runKiriK8sDockerBuild() err=%v, wantErr=%v", err, tc.wantErr)
-				}
-				rawCalls, readErr := os.ReadFile(logPath)
-				if readErr != nil {
-					t.Fatal(readErr)
-				}
-				gotCalls := strings.Fields(string(rawCalls))
-				if !slices.Equal(gotCalls, tc.wantCalls) {
-					t.Fatalf("docker calls=%v, want %v", gotCalls, tc.wantCalls)
-				}
-			})
+		got, err := os.ReadFile(filepath.Join(dir, "calls"))
+		if err != nil || string(got) != "--context kiri buildx build --load --tag goauthy:test "+dir+"\n" {
+			t.Fatalf("unexpected build commands %q: %v", got, err)
 		}
 	})
 
@@ -1591,4 +1513,42 @@ esac
 			t.Fatalf("pollCRDEstablished blocked for %s (>= 500ms) on stalled kubectl", elapsed)
 		}
 	})
+}
+
+// Exercise the actual scale subresource and the Host proof across distinct Pod IPs.
+func TestManagedHAKiriK8sS6CertifiedScale(t *testing.T) {
+	k := setupKiriK8sManagedHACluster(t)
+	client := &http.Client{Timeout: 10 * time.Second}
+	original, _ := fetchJWKS(t, client, k.podURLs[0])
+	k.stopPortForwards()
+	for _, n := range []int{4, 3} {
+		k.kubectl("-n", k.namespace, "scale", "rhizacluster/goauthy", fmt.Sprintf("--replicas=%d", n))
+		deadline := time.Now().Add(5 * time.Minute)
+		var last string
+		for {
+			last = k.kubectl("-n", k.namespace, "get", "rhizacluster/goauthy", "-o", "jsonpath={.status.appliedVoterCount} {.status.replicas} {.status.repair.state} {.status.repair.plan.sequence} {.status.repair.completion.finalVoterIDs}")
+			sequence := "add"
+			if n == 3 {
+				sequence = "leave"
+			}
+			prefix := fmt.Sprintf("%d %d Completed %s ", n, n, sequence)
+			var ids []string
+			if strings.HasPrefix(last, prefix) && json.Unmarshal([]byte(strings.TrimPrefix(last, prefix)), &ids) == nil && len(ids) == n {
+				t.Logf("certified %s completed with %d voters", sequence, n)
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("scale to %d did not converge: %s", n, last)
+			}
+			time.Sleep(2 * time.Second)
+		}
+	}
+	k.waitForThreeManagedPodsReady(3 * time.Minute)
+	k.refreshPortForwards()
+	for _, base := range k.podURLs {
+		got, _ := fetchJWKS(t, client, base)
+		if !bytes.Equal(got, original) {
+			t.Fatal("JWKS changed across scale")
+		}
+	}
 }

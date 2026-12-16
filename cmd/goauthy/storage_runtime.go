@@ -12,6 +12,8 @@ import (
 	"github.com/mrchypark/goauthy/internal/managedha"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/rhiza/pkg/managedruntime"
+	"github.com/mrchypark/rhiza/pkg/operator"
 )
 
 const (
@@ -30,11 +32,21 @@ type appStorage struct {
 	nodeID       string
 	membership   storage.MembershipProvider
 	managed      *managedha.Runtime
+	guarded      bool
 	waitReady    func(context.Context, time.Duration) error
 	ready        func(context.Context) error
 	close        func() error
 	metrics      http.Handler
 	closeTimeout time.Duration
+}
+
+// Keep the operator challenge outside the issuer path and application middleware.
+// The host checks the admin bearer and obtains fresh quorum evidence.
+func (s *appStorage) withRecoveryProbe(next http.Handler) http.Handler {
+	if !s.guarded {
+		return next
+	}
+	return managedruntime.GuardProbeHandler(next, s.managed.Host.GuardProbe)
 }
 
 func openAppStorage(ctx context.Context, cfg rhiza.Config, managed bool) (*appStorage, error) {
@@ -64,6 +76,7 @@ func openAppStorageWithEnv(ctx context.Context, cfg rhiza.Config, managed bool, 
 			nodeID:     nodeID,
 			membership: rt,
 			managed:    rt,
+			guarded:    req.Profile.GuardOnly != nil,
 			waitReady: func(waitCtx context.Context, timeout time.Duration) error {
 				return waitForManagedHostReady(waitCtx, timeout, rt.Host.Ready)
 			},
@@ -71,6 +84,9 @@ func openAppStorageWithEnv(ctx context.Context, cfg rhiza.Config, managed bool, 
 			close:   rt.Close,
 			metrics: http.NotFoundHandler(),
 		}, nil
+	}
+	if getenv(operator.GenerationGuardEnv) != "" {
+		return nil, errors.New("Rhiza generation guard requires managed HA")
 	}
 	db, err := rhiza.Open(ctx, cfg)
 	if err != nil {

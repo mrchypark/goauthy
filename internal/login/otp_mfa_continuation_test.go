@@ -407,7 +407,7 @@ func TestPasswordOTPRotationReauthenticatesWithOriginalProof(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/", nil)
 	request.Header.Set("User-Agent", "Browser")
 	response := httptest.NewRecorder()
-	issued, err := h.rotateBrowserSessionWithParent(response, request, init.Token, auth.Subject, "mfa", "192.0.2.1", auth.PasswordGeneration, auth.AuthenticationGeneration, parent.ID, nil)
+	issued, err := h.rotateBrowserSessionWithParent(response, request, init.Token, auth.Subject, "mfa", "192.0.2.1", auth.PasswordGeneration, auth.AuthenticationGeneration, parent.ID, nil, nil)
 	if err != nil || issued.AuthenticationMethod != "mfa" {
 		t.Fatalf("current OTP proof reauthentication session=%#v err=%v", issued, err)
 	}
@@ -451,7 +451,7 @@ func TestPasswordOTPRotationReauthenticationRejectsStaleProof(t *testing.T) {
 	request := httptest.NewRequest(http.MethodPost, "/", nil)
 	request.Header.Set("User-Agent", "Browser")
 	response := httptest.NewRecorder()
-	_, err = h.rotateBrowserSessionWithParent(response, request, init.Token, auth.Subject, "mfa", "192.0.2.1", auth.PasswordGeneration, auth.AuthenticationGeneration, parent.ID, nil)
+	_, err = h.rotateBrowserSessionWithParent(response, request, init.Token, auth.Subject, "mfa", "192.0.2.1", auth.PasswordGeneration, auth.AuthenticationGeneration, parent.ID, nil, nil)
 	if errors.Is(err, identity.ErrInvalidUserAgent) {
 		t.Fatalf("reauthentication stopped at unrelated User-Agent guard: %v", err)
 	}
