@@ -89,8 +89,35 @@ work_dir=
 lock_acquired=false
 kiri_run_active=false
 
+guard_tag=
+guard_ref=
+kiri_images() {
+ docker_kiri exec "$GOAUTHY_E2E_KIRI_CONTAINER" ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images "$@"
+}
+
+prepare_guard_image() {
+ if [ -z "${GOAUTHY_E2E_GUARD_IMAGE:-}" ]; then
+  guard_tag="docker.io/library/goauthy-guard-$nonce:local"
+  docker_kiri tag "$GOAUTHY_E2E_IMAGE" "$guard_tag"
+  docker_kiri save "$guard_tag" | docker_kiri exec -i "$GOAUTHY_E2E_KIRI_CONTAINER" ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images import - >/dev/null
+  hash=$(kiri_images ls | awk -v tag="$guard_tag" '$1 == tag {print $3}')
+  guard_ref="${guard_tag%:*}@$hash"
+  kiri_images tag "$guard_tag" "$guard_ref"
+  kiri_images label "$guard_ref" io.cri-containerd.image=managed
+  export GOAUTHY_E2E_GUARD_IMAGE="$guard_ref"
+ fi
+ printf '%s\n' "$GOAUTHY_E2E_GUARD_IMAGE" | grep -Eq '^[a-z0-9./:_-]+@sha256:[0-9a-f]{64}$' || return 1
+}
+
 cleanup_kiri_artifacts() {
-	rc=0
+ rc=0
+ if [ -n "$guard_tag" ]; then
+  if [ -n "$guard_ref" ]; then kiri_images rm "$guard_ref" || rc=1; fi
+  kiri_images rm "$guard_tag" || rc=1
+  docker_kiri rmi "$guard_tag" || rc=1
+  guard_tag=
+  guard_ref=
+ fi
 	if command -v kubectl >/dev/null 2>&1; then
 		if [ "$suite_namespace_mode" = exact ]; then
 			if kubectl --context "$GOAUTHY_E2E_KIRI_CONTEXT" get namespace "$GOAUTHY_E2E_NAMESPACE" >/dev/null 2>&1; then
@@ -272,6 +299,7 @@ run_kiri_k8s() {
 		docker_kiri buildx build --load --tag "$GOAUTHY_E2E_IMAGE" "$root"
 	fi
 
+	prepare_guard_image
 	run_json_zero_skip ./e2e/managedha '^TestManagedHAKiriK8s' 30m
 
 	cleanup_kiri_artifacts

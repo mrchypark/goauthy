@@ -32,7 +32,10 @@ func TestMain(m *testing.M) {
 				}
 			}
 			path := filepath.Join(os.Args[2], strings.TrimPrefix(os.Args[1], "--"))
-			if err := os.WriteFile(path, []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+			if err := os.WriteFile(path+".tmp", []byte(strconv.Itoa(os.Getpid())), 0600); err != nil {
+				panic(err)
+			}
+			if err := os.Rename(path+".tmp", path); err != nil {
 				panic(err)
 			}
 			if os.Args[1] == "--orphan-parent" {
