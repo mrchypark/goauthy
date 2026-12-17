@@ -64,7 +64,7 @@ func TestClientAssertionJWKRejectionPreservesAuthorization(t *testing.T) {
 					assertion = string(raw)
 					expected := "JWK contains private parameters"
 					if field == "n" {
-						expected = "modulus too large"
+						expected = jose.ErrUnsupportedKeyType.Error()
 					}
 					_, parseErr := jose.ParseSignedJSON(assertion, []jose.SignatureAlgorithm{jose.RS256})
 					if !hasErrorInChain(parseErr, expected) {
@@ -90,7 +90,7 @@ func TestClientAssertionJWKRejectionPreservesAuthorization(t *testing.T) {
 					_, parseErr := server.provider.(*fosite.Fosite).AuthenticateClient(request.Context(), request, request.PostForm)
 					expected := "JWK contains private parameters"
 					if field == "n" {
-						expected = "modulus too large"
+						expected = jose.ErrUnsupportedKeyType.Error()
 					}
 					if !hasErrorInChain(parseErr, expected) {
 						t.Fatalf("%s assertion parser error=%v, want %q", endpoint.name, parseErr, expected)

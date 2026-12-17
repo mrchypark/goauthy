@@ -50,7 +50,7 @@ metrics. This benchmark was checked against the source on 2026-12-09.
 
 | Capability | GoAuthy status | Gap | Phase |
 |---|---|---|---|
-| Durable before-ack and async publication | Qualified / Preview | Rhiza `v0.39.2` is pinned. `standalone-local` async is the low-latency opt-in. | - |
+| Durable before-ack and async publication | Qualified / Preview | Rhiza `v0.42.0` is pinned. `standalone-local` async is the low-latency opt-in. | - |
 | Backup and restore | Qualified | Supported for the shared archive profiles. `standalone-local` intentionally rejects `goauthy-backup`. | - |
 | Metrics and slow-stage diagnostics | Preview | Internal metrics and bounded slow request/stage logs exist. External dashboards and alert contracts remain open. | 3 |
 | Rolling upgrades and mixed-version operation | Not qualified (retained) | The explicit non-qualification stays; [no-pvc-dr.md](no-pvc-dr.md) requires a quiesced, backed-up full-stop upgrade. | 3 |

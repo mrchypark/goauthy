@@ -60,6 +60,7 @@ func TestManagedHAKiriK8sEmbeddedGuardOnly(t *testing.T) {
 	for deadline := time.Now().Add(2 * time.Minute); time.Now().Before(deadline); time.Sleep(2 * time.Second) {
 		stamp := k.kubectl("-n", k.namespace, "get", "service/goauthy-client", "-o", `jsonpath={.metadata.annotations.rhiza\.mrchypark\.dev/embedded-guard-armed}`)
 		if strings.TrimSpace(stamp) != "" {
+			verifyCertifiedScale(t, k)
 			return
 		}
 	}

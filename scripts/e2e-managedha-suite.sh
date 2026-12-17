@@ -1,5 +1,5 @@
 #!/bin/sh
-# Opaque-box E2E test runner for GoAuthy Managed HA (rhiza v0.27.6).
+# Opaque-box E2E test runner for GoAuthy Managed HA.
 set -eu
 
 usage() {
@@ -88,27 +88,50 @@ validate_port() {
 work_dir=
 lock_acquired=false
 kiri_run_active=false
-suite_crd_existed_before=true
+
+guard_tag=
+guard_ref=
+kiri_images() {
+ docker_kiri exec "$GOAUTHY_E2E_KIRI_CONTAINER" ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images "$@"
+}
+
+prepare_guard_image() {
+ if [ -z "${GOAUTHY_E2E_GUARD_IMAGE:-}" ]; then
+  guard_tag="docker.io/library/goauthy-guard-$nonce:local"
+  docker_kiri tag "$GOAUTHY_E2E_IMAGE" "$guard_tag"
+  docker_kiri save "$guard_tag" | docker_kiri exec -i "$GOAUTHY_E2E_KIRI_CONTAINER" ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images import - >/dev/null
+  hash=$(kiri_images ls | awk -v tag="$guard_tag" '$1 == tag {print $3}')
+  guard_ref="${guard_tag%:*}@$hash"
+  kiri_images tag "$guard_tag" "$guard_ref"
+  kiri_images label "$guard_ref" io.cri-containerd.image=managed
+  export GOAUTHY_E2E_GUARD_IMAGE="$guard_ref"
+ fi
+ printf '%s\n' "$GOAUTHY_E2E_GUARD_IMAGE" | grep -Eq '^[a-z0-9./:_-]+@sha256:[0-9a-f]{64}$' || return 1
+}
 
 cleanup_kiri_artifacts() {
-	rc=0
+ rc=0
+ if [ -n "$guard_tag" ]; then
+  if [ -n "$guard_ref" ]; then kiri_images rm "$guard_ref" || rc=1; fi
+  kiri_images rm "$guard_tag" || rc=1
+  docker_kiri rmi "$guard_tag" || rc=1
+  guard_tag=
+  guard_ref=
+ fi
 	if command -v kubectl >/dev/null 2>&1; then
 		if [ "$suite_namespace_mode" = exact ]; then
 			if kubectl --context "$GOAUTHY_E2E_KIRI_CONTEXT" get namespace "$GOAUTHY_E2E_NAMESPACE" >/dev/null 2>&1; then
+				helm --kube-context "$GOAUTHY_E2E_KIRI_CONTEXT" --namespace "$GOAUTHY_E2E_NAMESPACE" uninstall rhiza --ignore-not-found --timeout 1m || rc=1
 				kubectl --context "$GOAUTHY_E2E_KIRI_CONTEXT" delete namespace "$GOAUTHY_E2E_NAMESPACE" --ignore-not-found --wait=true --timeout=180s >/dev/null 2>&1 || rc=1
 			fi
 		else
 			prefix_ns=$(kubectl --context "$GOAUTHY_E2E_KIRI_CONTEXT" get namespaces -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep "^${GOAUTHY_E2E_NAMESPACE_PREFIX}-" || true)
 			for ns in $prefix_ns; do
+				helm --kube-context "$GOAUTHY_E2E_KIRI_CONTEXT" --namespace "$ns" uninstall rhiza --ignore-not-found --timeout 1m || rc=1
 				kubectl --context "$GOAUTHY_E2E_KIRI_CONTEXT" delete namespace "$ns" --ignore-not-found --wait=true --timeout=180s >/dev/null 2>&1 || rc=1
 			done
 		fi
-		if [ "$suite_crd_existed_before" = false ]; then
-			remaining_crs=$(kubectl --context "$GOAUTHY_E2E_KIRI_CONTEXT" get rhizaclusters -A -o name 2>/dev/null || true)
-			if [ -z "$remaining_crs" ]; then
-				kubectl --context "$GOAUTHY_E2E_KIRI_CONTEXT" delete crd rhizaclusters.rhiza.mrchypark.dev --ignore-not-found --wait=true >/dev/null 2>&1 || rc=1
-			fi
-		fi
+
 	fi
 	if command -v docker >/dev/null 2>&1; then
 		if [ "$(docker_kiri inspect -f '{{.State.Running}}' "$GOAUTHY_E2E_KIRI_CONTAINER" 2>/dev/null || true)" = "true" ]; then
@@ -216,7 +239,7 @@ run_non_kiri() {
 run_kiri_k8s() {
 	echo "=== kiri-k8s 3-pod Managed HA E2E (Tier 4) ==="
 	validate_port
-	for tool in docker kiri kubectl kustomize go nc; do
+	for tool in docker kiri kubectl kustomize helm go nc; do
 		command -v "$tool" >/dev/null 2>&1 || { echo "missing required tool: $tool" >&2; exit 1; }
 	done
 
@@ -261,12 +284,6 @@ run_kiri_k8s() {
 		fi
 	fi
 
-	if kubectl --context "$GOAUTHY_E2E_KIRI_CONTEXT" get crd rhizaclusters.rhiza.mrchypark.dev >/dev/null 2>&1; then
-		suite_crd_existed_before=true
-	else
-		suite_crd_existed_before=false
-	fi
-
 	. "$root/scripts/e2e-port-lock.sh"
 	work_dir=$(mktemp -d)
 	kiri_run_active=true
@@ -279,31 +296,10 @@ run_kiri_k8s() {
 
 	if [ "$suite_owns_image" = true ] || ! docker_kiri image inspect "$GOAUTHY_E2E_IMAGE" >/dev/null 2>&1; then
 		echo "Building container image $GOAUTHY_E2E_IMAGE"
-		if [ "${DOCKER_BUILDKIT+set}" = "set" ]; then
-			if [ "$DOCKER_BUILDKIT" = "0" ]; then
-				docker_kiri build --tag "$GOAUTHY_E2E_IMAGE" "$root"
-			else
-				docker_kiri build --load --tag "$GOAUTHY_E2E_IMAGE" "$root"
-			fi
-		else
-			build_log="$work_dir/docker-build.log"
-			set +e
-			DOCKER_BUILDKIT=1 docker_kiri build --load --tag "$GOAUTHY_E2E_IMAGE" "$root" >"$build_log" 2>&1
-			build_rc=$?
-			set -e
-			if [ "$build_rc" -eq 0 ]; then
-				cat "$build_log"
-			elif grep -qiE 'resolve source metadata|load metadata|not found' "$build_log"; then
-				cat "$build_log" >&2
-				echo "Retrying container image build with DOCKER_BUILDKIT=0" >&2
-				DOCKER_BUILDKIT=0 docker_kiri build --tag "$GOAUTHY_E2E_IMAGE" "$root"
-			else
-				cat "$build_log" >&2
-				exit "$build_rc"
-			fi
-		fi
+		docker_kiri buildx build --load --tag "$GOAUTHY_E2E_IMAGE" "$root"
 	fi
 
+	prepare_guard_image
 	run_json_zero_skip ./e2e/managedha '^TestManagedHAKiriK8s' 30m
 
 	cleanup_kiri_artifacts

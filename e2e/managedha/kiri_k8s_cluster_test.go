@@ -641,7 +641,7 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	k.operatorInstalled = true
 	install := k.helmArgs("install", "rhiza", chart, "--wait", "--timeout", "2m")
 	if k.guarded {
-		install = append(install, "--set-string", "image.tag=v0.39.2@sha256:5b71e9e9fd00ef0613fa601436403c3ebfc5ee65267bdda3b40b4892f3909be8")
+		install = append(install, "--set-string", "image.tag=v0.42.0@sha256:9bd976284b827b1f0936fd530de37df9c6df350e21dfbbe6664705e2ff1a5888")
 	}
 	runCmdOut(k.t, 150*time.Second, k.root, "helm", install...)
 	k.waitForCRDEstablished("rhizaclusters.rhiza.mrchypark.dev", 60*time.Second)
@@ -1518,6 +1518,11 @@ esac
 // Exercise the actual scale subresource and the Host proof across distinct Pod IPs.
 func TestManagedHAKiriK8sS6CertifiedScale(t *testing.T) {
 	k := setupKiriK8sManagedHACluster(t)
+	verifyCertifiedScale(t, k)
+}
+
+func verifyCertifiedScale(t *testing.T, k *kiriK8sClusterEnv) {
+	t.Helper()
 	client := &http.Client{Timeout: 10 * time.Second}
 	original, _ := fetchJWKS(t, client, k.podURLs[0])
 	k.stopPortForwards()
