@@ -1,15 +1,15 @@
 # Rhiza startup close guard
 
-The current integration candidate pins Rhiza `v0.39.2`, resolving to upstream
+The current integration candidate pins Rhiza `v0.42.0`, resolving to upstream
 commit
-[`9b2f358b4f5a5a51fc9a2432cdb646e6c73c23b5`](https://github.com/mrchypark/rhiza/commit/9b2f358b4f5a5a51fc9a2432cdb646e6c73c23b5).
+[`5f7988d9065f1259b813b2d5fa01375c7d70bf54`](https://github.com/mrchypark/rhiza/commit/5f7988d9065f1259b813b2d5fa01375c7d70bf54).
 
 ## Embedded GuardOnly
 
 The [GuardOnly test overlay](../deploy/managed-ha-guard) uses a fresh
 namespace and archive prefix. Existing clusters stay on the ordinary
 managed profile. Do not enable this option in place. See the upstream
-[recovery protocol](https://github.com/mrchypark/rhiza/blob/v0.39.2/docs/guarded-before-ack-recovery.md).
+[recovery protocol](https://github.com/mrchypark/rhiza/blob/v0.42.0/docs/guarded-before-ack-recovery.md).
 
 Use three ephemeral voters, BeforeAck and an archive that supports
 conditional HEAD updates. Pin the writer, initializer and operator by
@@ -20,7 +20,12 @@ operator and protect pod traffic. Do not expose it through public ingress.
 
 The test creates the client Service with the source UID and generation
 zero after all three pods become ready. It checks the operator's armed
-annotation, anonymous probe rejection and JWKS convergence. It does not
+annotation, anonymous probe rejection and JWKS convergence. It then
+scales the RhizaCluster from three to four voters and back to three.
+The host needs get access to the goauthy-client Service to check for
+recovery before scaling. Never overlap recovery and scaling. Upgrade
+the RhizaCluster CRD from the pinned chart before updating an existing
+operator. Helm does not upgrade CRDs on its own. The test does not
 force a seal or a restore. Network isolation can trigger recovery even
 when the original writers are healthy. The policy uses a 120-second grace
 period, a 600-second cooldown and one recovery per day. It does not opt
@@ -46,7 +51,7 @@ This run did not exercise generation replacement or cloud storage.
 ## Operator-managed embedded SQL
 
 The [managed HA overlay](../deploy/managed-ha) uses the official
-[Rhiza Helm chart](https://github.com/mrchypark/rhiza/tree/v0.39.2/deploy/helm/rhiza-operator)
+[Rhiza Helm chart](https://github.com/mrchypark/rhiza/tree/v0.42.0/deploy/helm/rhiza-operator)
 from the pinned Go module. Install it in a dedicated namespace before
 applying the workload. The E2E runner handles installation and cleanup.
 Helm preserves shared CRDs. Check existing CRDs for the required
