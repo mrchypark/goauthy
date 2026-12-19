@@ -219,7 +219,10 @@ type OIDCConfig struct {
 	PasswordUsers   *identity.Store
 	PasswordExpired func(context.Context, string) error
 	PasswordPolicy  *loginpolicy.Store
-	Issuer          string
+	// UserTablePasswordAuthenticate verifies a password and creates a direct
+	// table session for the client-bound table.
+	UserTablePasswordAuthenticate func(context.Context, string, string, string) (UserTablePasswordAuthentication, error)
+	Issuer                        string
 	// RFC9068ATJWT switches access-token JWT headers from the legacy "JWT" to
 	// "at+jwt". It is opt-in because strict resource servers may reject the new
 	// type.
@@ -296,6 +299,11 @@ type OIDCConfig struct {
 	BackChannelLogoutURI          string
 	BackChannelLogoutAllowPrivate bool
 	BackChannelLogoutAllowHTTP    bool
+}
+
+type UserTablePasswordAuthentication struct {
+	UserID, SessionDigest string
+	AuthenticatedAt       time.Time
 }
 
 type Store struct {
@@ -500,11 +508,13 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 	}, oidcConfig != nil)
 	config.TokenEndpointHandlers.Append(deviceHandler)
 	var exchangeHandler *tokenExchangeHandler
+	var passwordHandler *passwordGrantHandler
 	if oidcConfig != nil {
 		exchangeHandler = newTokenExchangeHandler(store, accessTokens, config, resources, defaults, oidcConfig.ConnectionUseResource)
 		config.TokenEndpointHandlers.Append(exchangeHandler)
-		if oidcConfig.PasswordUsers != nil {
-			passwordHandler := newPasswordGrantHandler(store, oidcConfig.PasswordUsers, accessTokens, config)
+		if oidcConfig.PasswordUsers != nil || oidcConfig.UserTablePasswordAuthenticate != nil {
+			passwordHandler = newPasswordGrantHandler(store, oidcConfig.PasswordUsers, accessTokens, config)
+			passwordHandler.tableAuthenticate = oidcConfig.UserTablePasswordAuthenticate
 			passwordHandler.onPasswordExpired = oidcConfig.PasswordExpired
 			if oidcConfig.PasswordPolicy != nil {
 				passwordHandler.locks = oidcConfig.PasswordPolicy
@@ -527,6 +537,10 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 	dangerResource := oidcConfig != nil && oidcConfig.CIMDDangerAllowUnvalidatedResource
 	server := &Server{provider: provider, store: store, accessTokens: accessTokens, authorizeCodes: accessTokens, allowedResources: resources, defaultAudiences: defaults, ephemeralDangerAllowUnvalidatedResource: dangerResource, redirectPolicy: policy, oidc: oidcConfig, dpop: dpop.NewStore(db)}
 	deviceHandler.validateResource = server.validateDeviceResource
+	deviceHandler.server = server
+	if passwordHandler != nil {
+		passwordHandler.server = server
+	}
 	if exchangeHandler != nil {
 		exchangeHandler.server = server
 	}
@@ -1462,6 +1476,7 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 			s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
 			return
 		}
+		authTime, authMethod = tableAuth.authTime, tableAuth.method
 	}
 	policy, policySet, err := s.clientGroupPolicy(r.Context(), authorizeRequest.GetClient().GetID())
 	if err != nil {
@@ -1630,7 +1645,7 @@ func (s *Server) applyCurrentPrincipalClaims(ctx context.Context, request fosite
 func (s *Server) currentPrincipal(ctx context.Context, subject string) (PrincipalClaims, error) {
 	claims := PrincipalClaims{Roles: []string{}}
 	if _, _, ok := parseUserTableSubject(subject); ok {
-		return claims, s.validateSubject(ctx, subject)
+		return s.currentUserTablePrincipal(ctx, subject)
 	}
 	if s.oidc == nil || s.oidc.ResolvePrincipal == nil {
 		if s.oidc != nil && s.oidc.ResolveCustomClaims != nil {

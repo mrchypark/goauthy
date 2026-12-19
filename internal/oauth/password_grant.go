@@ -30,11 +30,15 @@ var (
 
 type passwordAuthenticationKey struct{}
 type passwordWriteDeadlineKey struct{}
+type passwordClientTableKey struct{}
+type passwordTableAuthKey struct{}
 
 type passwordGrantHandler struct {
 	*oauth2.ResourceOwnerPasswordCredentialsGrantHandler
 	*Store
 	users             *identity.Store
+	tableAuthenticate func(context.Context, string, string, string) (UserTablePasswordAuthentication, error)
+	server            *Server
 	locks             *loginpolicy.Store
 	onPasswordExpired func(context.Context, string) error
 }
@@ -50,7 +54,10 @@ func newPasswordGrantHandler(store *Store, users *identity.Store, strategy oauth
 
 func (h *passwordGrantHandler) Authenticate(ctx context.Context, username, password string) (string, error) {
 	snapshot, ok := ctx.Value(passwordAuthenticationKey{}).(*identity.Authentication)
-	if !ok || h.users == nil || h.locks == nil {
+	if !ok {
+		return "", fosite.ErrServerError
+	}
+	if h.users == nil || h.locks == nil {
 		return "", fosite.ErrServerError
 	}
 	peer := browser.PeerIPFromContext(ctx)
@@ -59,7 +66,12 @@ func (h *passwordGrantHandler) Authenticate(ctx context.Context, username, passw
 	}
 	started := time.Now()
 	now := h.now().UTC()
-	if err := h.checkLockdown(ctx, username); err != nil {
+	tableID, _ := ctx.Value(passwordClientTableKey{}).(string)
+	accountID := username
+	if tableID != "" && tableID != AdminUserTableID {
+		accountID = tablePasswordAccountID(tableID, username)
+	}
+	if err := h.checkLockdown(ctx, accountID); err != nil {
 		return "", err
 	}
 	status, err := h.locks.Check(ctx, peer, now)
@@ -78,12 +90,41 @@ func (h *passwordGrantHandler) Authenticate(ctx context.Context, username, passw
 	}
 	// The browser path refuses an actively locked account before checking
 	// credentials; this grant must not be a way around that lock (GA-OAUTH-006).
-	locked, _, err := h.locks.CheckAccountLock(ctx, loginpolicy.AccountStuffingDigest(username), h.now().UTC())
+	locked, _, err := h.locks.CheckAccountLock(ctx, loginpolicy.AccountStuffingDigest(accountID), h.now().UTC())
 	if err != nil {
 		return "", fosite.ErrServerError
 	}
 	if locked {
 		return "", fosite.ErrAccessDenied.WithHint("Account locked.").WithWrap(errAccountLocked)
+	}
+	if tableID != "" && tableID != AdminUserTableID {
+		if h.tableAuthenticate == nil {
+			return "", fosite.ErrNotFound
+		}
+		auth, tableErr := h.tableAuthenticate(ctx, tableID, username, password)
+		if tableErr != nil || auth.UserID == "" || !validOIDCSessionID(auth.SessionDigest) {
+			status, failureErr := h.locks.Failure(ctx, peer, h.now().UTC())
+			if failureErr != nil {
+				return "", fosite.ErrServerError
+			}
+			if _, _, failureErr = h.locks.RecordAccountFailure(ctx, loginpolicy.AccountStuffingDigest(accountID), peer, h.now().UTC()); failureErr != nil {
+				return "", fosite.ErrServerError
+			}
+			delay := loginpolicy.Delay(status, time.Since(started))
+			timer := time.NewTimer(delay)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-timer.C:
+			}
+			return "", fosite.ErrNotFound
+		}
+		if err := h.locks.Success(ctx, peer, time.Since(started)); err != nil {
+			return "", fosite.ErrServerError
+		}
+		*ctx.Value(passwordTableAuthKey{}).(*UserTablePasswordAuthentication) = auth
+		return UserTableSubject(tableID, auth.UserID), nil
 	}
 	auth, err := h.users.AuthenticatePasswordGrant(ctx, username, []byte(password), h.onPasswordExpired)
 	if errors.Is(err, identity.ErrPasswordExpired) {
@@ -161,6 +202,9 @@ func (h *passwordGrantHandler) HandleTokenEndpointRequest(ctx context.Context, r
 	request.SetRequestedAudience(nil)
 	snapshot := identity.Authentication{}
 	ctx = context.WithValue(ctx, passwordAuthenticationKey{}, &snapshot)
+	tableAuth := UserTablePasswordAuthentication{}
+	ctx = context.WithValue(ctx, passwordTableAuthKey{}, &tableAuth)
+	ctx = context.WithValue(ctx, passwordClientTableKey{}, clientUserTable(request.GetClient()))
 	if err := h.ResourceOwnerPasswordCredentialsGrantHandler.HandleTokenEndpointRequest(ctx, request); err != nil {
 		// Restore the policy denials the grant handler collapsed into a server
 		// error; a storage failure keeps that server error.
@@ -176,14 +220,40 @@ func (h *passwordGrantHandler) HandleTokenEndpointRequest(ctx context.Context, r
 		return err
 	}
 	session, ok := request.GetSession().(*fosite.DefaultSession)
-	if !ok || snapshot.Subject == "" || snapshot.PasswordGeneration < 1 || snapshot.AuthenticationGeneration < 1 {
+	if !ok {
 		return fosite.ErrServerError
+	}
+	tableID := clientUserTable(request.GetClient())
+	if tableID == AdminUserTableID && (snapshot.Subject == "" || snapshot.PasswordGeneration < 1 || snapshot.AuthenticationGeneration < 1) {
+		return fosite.ErrServerError
+	}
+	if tableID != AdminUserTableID && (tableAuth.UserID == "" || !validOIDCSessionID(tableAuth.SessionDigest)) {
+		return fosite.ErrInvalidGrant
 	}
 	if session.Extra == nil {
 		session.Extra = map[string]interface{}{}
 	}
-	session.Extra[passwordSnapshotExtra] = snapshot
-	session.Extra[passwordAuthTimeExtra] = strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	if tableID == AdminUserTableID {
+		session.Extra[passwordSnapshotExtra] = snapshot
+	} else {
+		if h.server == nil {
+			return fosite.ErrServerError
+		}
+		sid, err := h.server.createUserTableOIDCSessionFromSource(ctx, request.GetClient(), session.Subject, tableID, tableAuth.UserID, tableAuth.SessionDigest, "password")
+		if err != nil {
+			return fosite.ErrInvalidGrant
+		}
+		assurance, err := h.server.userTableSessionAssurance(ctx, session.Subject, sid, request.GetClient().GetID())
+		if err != nil {
+			return fosite.ErrInvalidGrant
+		}
+		session.Extra[oidcSessionIDExtra] = sid
+		session.Extra[oidcAuthMethodExtra] = assurance.Method
+		session.Extra[passwordAuthTimeExtra] = strconv.FormatInt(assurance.AuthTime.Unix(), 10)
+	}
+	if tableID == AdminUserTableID {
+		session.Extra[passwordAuthTimeExtra] = strconv.FormatInt(time.Now().UTC().Unix(), 10)
+	}
 	for _, scope := range scopes {
 		request.GrantScope(scope)
 	}
@@ -198,21 +268,29 @@ func (h *passwordGrantHandler) PopulateTokenEndpointResponse(ctx context.Context
 	if !ok {
 		return fosite.ErrServerError
 	}
-	snapshot, ok := session.Extra[passwordSnapshotExtra].(identity.Authentication)
-	if !ok || snapshot.Subject != session.Subject {
-		return fosite.ErrInvalidGrant
+	var err error
+	if isUserTableSubject(session.Subject) {
+		sid, _ := session.Extra[oidcSessionIDExtra].(string)
+		ctx, err = h.bindUserTableIssuance(ctx, session.Subject, sid, request.GetClient().GetID())
+		if err == nil {
+			tableID, _, _ := parseUserTableSubject(session.Subject)
+			ctx, err = h.beginUserTablePasswordTX(ctx, session.Subject, loginpolicy.AccountStuffingDigest(tablePasswordAccountID(tableID, request.GetRequestForm().Get("username"))))
+		}
+	} else {
+		snapshot, ok := session.Extra[passwordSnapshotExtra].(identity.Authentication)
+		if !ok || snapshot.Subject != session.Subject {
+			return fosite.ErrInvalidGrant
+		}
+		if err := h.checkLockdown(ctx, request.GetRequestForm().Get("username")); err != nil {
+			return err
+		}
+		delete(session.Extra, passwordSnapshotExtra)
+		if err := h.users.RecordPasswordLogin(ctx, snapshot); err != nil {
+			return err
+		}
+		accountHash := loginpolicy.AccountStuffingDigest(request.GetRequestForm().Get("username"))
+		ctx, err = h.beginPasswordTX(ctx, snapshot.Subject, snapshot.PasswordGeneration, snapshot.AuthenticationGeneration, accountHash)
 	}
-	if err := h.checkLockdown(ctx, request.GetRequestForm().Get("username")); err != nil {
-		return err
-	}
-	delete(session.Extra, passwordSnapshotExtra)
-	if err := h.users.RecordPasswordLogin(ctx, snapshot); err != nil {
-		return err
-	}
-	// The lock row is keyed by the submitted login identifier: that is what
-	// admission checked and what the browser login path records failures against.
-	accountHash := loginpolicy.AccountStuffingDigest(request.GetRequestForm().Get("username"))
-	ctx, err := h.beginPasswordTX(ctx, snapshot.Subject, snapshot.PasswordGeneration, snapshot.AuthenticationGeneration, accountHash)
 	if err != nil {
 		return err
 	}
@@ -234,6 +312,10 @@ func (h *passwordGrantHandler) PopulateTokenEndpointResponse(ctx context.Context
 		response.SetExtra("refresh_token", refresh)
 	}
 	return h.Commit(ctx)
+}
+
+func tablePasswordAccountID(tableID, username string) string {
+	return tableID + "\x00" + strings.ToLower(strings.TrimSpace(username))
 }
 
 func (h *passwordGrantHandler) checkLockdown(ctx context.Context, username string) error {

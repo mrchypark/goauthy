@@ -84,6 +84,18 @@ function normalAPI(url, opts) {
   await submit();
   assert.deepEqual(JSON.parse(calls.filter(c => c.opts.method === 'POST').at(-1).opts.body).audience, ['https://resource.example/api/one,two']);
   assert.equal(JSON.parse(calls.filter(c => c.opts.method === 'POST').at(-1).opts.body).user_table_id, 'members');
+  for (const flow of [device, 'password', 'urn:ietf:params:oauth:grant-type:token-exchange']) {
+    for (const input of ctx.document.querySelectorAll('[data-client-flow]')) input.checked = input.dataset.clientFlow === flow;
+    get('client-confidential').checked = true;
+    get('client-user-table').value = 'members';
+    get('client-flow-' + flow.replace(/[^A-Za-z0-9_-]/g, '-')).onchange();
+    assert.equal(get('client-user-table-row').hidden, false);
+    await submit();
+    const body = JSON.parse(calls.filter(c => c.opts.method === 'POST').at(-1).opts.body);
+    assert.equal(body.user_table_id, 'members');
+    assert.deepEqual(body.enabled_flows, [flow]);
+  }
+  for (const input of ctx.document.querySelectorAll('[data-client-flow]')) input.checked = false;
   get('client-flow-authorization_code').checked = false;
   get('client-flow-refresh_token').checked = false;
   get('client-flow-client_credentials').checked = true;
@@ -92,6 +104,7 @@ function normalAPI(url, opts) {
   assert.equal(Object.hasOwn(JSON.parse(calls.filter(c => c.opts.method === 'POST').at(-1).opts.body), 'user_table_id'), false);
   get('client-service-account').checked = true;
   get('client-service-account').onchange();
+  assert.equal(get('client-group-prefix').disabled,true);
   assert.equal(get('client-confidential').checked, true);
   assert.equal(get('client-redirects').value, '');
   assert.equal(get('client-redirects-row').hidden, true);

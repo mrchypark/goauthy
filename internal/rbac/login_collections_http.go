@@ -58,7 +58,7 @@ func (h *Handler) loginCollectionBoundary(w http.ResponseWriter, r *http.Request
 		h.genericUnauthorized(w)
 		return false
 	}
-	if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete) && len(r.Header.Values("X-CSRF-Token")) != 1 {
+	if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete) && len(r.Header.Values("X-CSRF-Token")) != 1 {
 		h.genericUnauthorized(w)
 		return false
 	}
@@ -188,7 +188,7 @@ func (h *Handler) LoginCollectionUsers(w http.ResponseWriter, r *http.Request) {
 
 func decodeLoginCollection(r *http.Request, create bool) (logincollection.DefinitionInput, error) {
 	var in logincollection.DefinitionInput
-	fields := map[string]bool{"name": true, "identifier": true, "registration_enabled": true, "auth_methods": true, "provider_ids": true, "fields": true, "enabled": true, "oidc_enabled": true}
+	fields := map[string]bool{"name": true, "identifier": true, "registration_enabled": true, "auth_methods": true, "provider_ids": true, "trusted_mfa_provider_ids": true, "fields": true, "enabled": true, "oidc_enabled": true, "force_mfa": true}
 	required := []string{"name", "identifier", "registration_enabled", "auth_methods", "provider_ids", "fields"}
 	if create {
 		fields["id"] = true

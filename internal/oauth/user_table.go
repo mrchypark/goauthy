@@ -57,14 +57,18 @@ func userTableSessionGuard(subject, sid, clientID string, cutoff any) (string, [
 	if !ok || !validOIDCSessionID(sid) || clientID == "" {
 		return " AND 0", nil
 	}
+	evidenceSQL, evidenceArgs := storage.UserTableOIDCMFAEvidenceGuard(cutoff)
 	return ` AND EXISTS (SELECT 1 FROM user_table_oidc_sessions os
-		JOIN login_collection_sessions ls ON ls.token_digest=os.source_session_digest AND ls.collection_id=os.table_id AND ls.user_id=os.user_id
-		JOIN login_collection_users u ON u.collection_id=os.table_id AND u.id=os.user_id
-		JOIN login_collection_definitions d ON d.id=os.table_id
-		WHERE os.sid=? AND os.client_id=? AND os.table_id=? AND os.user_id=?
-		  AND os.revoked_at_unix_ms IS NULL AND os.expires_at_unix_ms>? AND ls.revoked_at_unix_ms IS NULL
-		  AND ls.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1)`,
-		[]any{sid, clientID, tableID, userID, cutoff, cutoff}
+        JOIN login_collection_sessions ls ON ls.token_digest=os.source_session_digest AND ls.collection_id=os.table_id AND ls.user_id=os.user_id
+        JOIN login_collection_users u ON u.collection_id=os.table_id AND u.id=os.user_id
+        JOIN login_collection_definitions d ON d.id=os.table_id
+        WHERE os.sid=? AND os.client_id=? AND os.table_id=? AND os.user_id=?
+        AND os.revoked_at_unix_ms IS NULL AND os.expires_at_unix_ms>? AND ls.revoked_at_unix_ms IS NULL
+        AND ls.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1
+        AND EXISTS(SELECT 1 FROM managed_oauth_clients current_client WHERE current_client.id=os.client_id AND current_client.enabled=1 AND current_client.deleted=0 AND json_extract(current_client.metadata_json,'$.user_table_id')=os.table_id)
+        AND ((os.mfa_proof_digest IS NULL AND d.force_mfa=0 AND COALESCE((SELECT force_mfa FROM managed_oauth_clients WHERE id=os.client_id),0)=0)
+        OR (os.mfa_proof_digest IS NOT NULL AND ` + evidenceSQL + `)))`, append([]any{sid, clientID, tableID, userID, cutoff, cutoff}, evidenceArgs...)
+
 }
 
 func (s *Store) bindUserTableIssuance(ctx context.Context, subject, sid, clientID string) (context.Context, error) {
@@ -262,6 +266,8 @@ func (s *Server) resolveForwardAuthPasskeyEnrollment(ctx context.Context, subjec
 
 type userTableAuthorization struct {
 	tableID, userID, loginSID string
+	authTime                  time.Time
+	method                    string
 }
 
 func (s *Server) CompleteUserTableAuthorization(w http.ResponseWriter, r *http.Request, tableID, userID string, scopes []string, authTime time.Time, sessionID, method string) {
@@ -270,14 +276,61 @@ func (s *Server) CompleteUserTableAuthorization(w http.ResponseWriter, r *http.R
 		http.Error(w, "Invalid user table session", http.StatusForbidden)
 		return
 	}
-	authMethods := map[string]string{"password": oidcAuthMethodPwd, "webauthn": oidcAuthMethodWebAuthn, "provider": oidcAuthMethodExternal, "email_otp": "otp", "api_key": "api_key"}
-	s.completeAuthorization(w, r, subject, scopes, authTime, "", authMethods[method], true, &userTableAuthorization{tableID, userID, sessionID})
+	authMethods := map[string]string{"password": oidcAuthMethodPwd, "webauthn": oidcAuthMethodWebAuthn, "provider": oidcAuthMethodExternal, "email_otp": "otp", "api_key": "api_key", "mfa": oidcAuthMethodMFA}
+	s.completeAuthorization(w, r, subject, scopes, authTime, "", authMethods[method], true, &userTableAuthorization{tableID: tableID, userID: userID, loginSID: sessionID})
 }
 
 func (s *Server) createUserTableOIDCSession(ctx context.Context, request fosite.AuthorizeRequester, subject string, auth *userTableAuthorization) (string, error) {
-	managed, ok := request.GetClient().(*clients.Client)
-	if !ok || managed.ID == "" || managed.Generation == "" || managed.Revision < 1 || managed.UserTableID != auth.tableID {
+	sid, err := s.createUserTableOIDCSessionFromSource(ctx, request.GetClient(), subject, auth.tableID, auth.userID, auth.loginSID)
+	if err != nil {
+		return "", err
+	}
+	assurance, err := s.userTableSessionAssurance(ctx, subject, sid, request.GetClient().GetID())
+	if err != nil {
+		return "", err
+	}
+	auth.authTime, auth.method = assurance.AuthTime, assurance.Method
+	return sid, nil
+}
+
+// createUserTableOIDCSessionFromSource binds a non-browser user grant to the
+// direct table session that authenticated or approved it. The source digest is
+// never derived from a global session or an identifier.
+func (s *Server) createUserTableOIDCSessionFromSource(ctx context.Context, client fosite.Client, subject, tableID, userID, sourceSessionDigest string, purposes ...string) (string, error) {
+	managed, ok := client.(*clients.Client)
+	if !ok || managed.ID == "" || managed.Generation == "" || managed.Revision < 1 || managed.UserTableID != tableID || sourceSessionDigest == "" || !validOIDCSessionID(sourceSessionDigest) {
 		return "", fosite.ErrInvalidGrant
+	}
+	if parsedTable, parsedUser, parsed := parseUserTableSubject(subject); !parsed || parsedTable != tableID || parsedUser != userID {
+		return "", fosite.ErrInvalidGrant
+	}
+	purpose := "oidc_authorize"
+	if len(purposes) > 1 {
+		return "", fosite.ErrInvalidGrant
+	}
+	if len(purposes) == 1 {
+		purpose = purposes[0]
+	}
+	if purpose != "oidc_authorize" && purpose != "device_approve" && purpose != "password" {
+		return "", fosite.ErrInvalidGrant
+	}
+	assurance, revision, force, err := s.sourceTableAssurance(ctx, managed, tableID, userID, sourceSessionDigest, purpose)
+	if err != nil {
+		return "", err
+	}
+	var proofDigest, proofPurpose any
+	proofSQL := ""
+	var proofArgs []any
+	if assurance.ProofDigest != "" {
+		proofDigest, proofPurpose = assurance.ProofDigest, assurance.Purpose
+		guard, args := storage.UserTableMFAEvidenceGuard(tableID, userID, sourceSessionDigest, managed.ID, purpose, revision, s.store.now().UTC().UnixMilli(), assurance.ProofDigest)
+		proofSQL = " AND (" + guard + ")"
+		proofArgs = args
+		if assurance.ReusedOIDCSessionID != "" {
+			proofSQL, proofArgs = userTableSessionGuard(subject, assurance.ReusedOIDCSessionID, managed.ID, s.store.now().UTC().UnixMilli())
+			proofSQL += " AND EXISTS(SELECT 1 FROM user_table_oidc_sessions WHERE sid=? AND mfa_proof_digest=?)"
+			proofArgs = append(proofArgs, assurance.ReusedOIDCSessionID, assurance.ProofDigest)
+		}
 	}
 	var raw [32]byte
 	if _, err := rand.Read(raw[:]); err != nil {
@@ -286,20 +339,20 @@ func (s *Server) createUserTableOIDCSession(ctx context.Context, request fosite.
 	sid := base64.RawURLEncoding.EncodeToString(raw[:])
 	now := s.store.now().UTC().UnixMilli()
 	one := int64(1)
-	_, err := storage.Execute(ctx, s.store.db, rhiza.ExecuteRequest{
+	_, err = storage.Execute(ctx, s.store.db, rhiza.ExecuteRequest{
 		RequestID: "table-oidc-session-" + sid,
 		Statements: []rhiza.SQLStatement{
 			{SQL: "DELETE FROM user_table_oidc_sessions WHERE expires_at_unix_ms<=?", Args: []any{now}},
-			{SQL: `INSERT INTO user_table_oidc_sessions(sid,client_id,table_id,user_id,source_session_digest,expires_at_unix_ms)
-				SELECT ?,?,u.collection_id,u.id,ls.token_digest,ls.expires_at_unix_ms
+			{SQL: `INSERT INTO user_table_oidc_sessions(sid,client_id,table_id,user_id,source_session_digest,expires_at_unix_ms,mfa_proof_digest,mfa_purpose,authenticated_at_unix_ms)
+				SELECT ?,?,u.collection_id,u.id,ls.token_digest,?,?,?,?
 				FROM login_collection_sessions ls JOIN login_collection_users u ON u.collection_id=ls.collection_id AND u.id=ls.user_id
 				JOIN login_collection_definitions d ON d.id=u.collection_id
 				WHERE ls.token_digest=? AND ls.collection_id=? AND ls.user_id=? AND ls.revoked_at_unix_ms IS NULL
-				AND ls.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1
+				AND ls.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1 AND d.revision=? AND d.force_mfa=?
 				AND NOT EXISTS(SELECT 1 FROM identity_users WHERE subject=?)
 				AND EXISTS (SELECT 1 FROM managed_oauth_clients WHERE id=? AND generation=? AND revision=? AND enabled=1 AND deleted=0
-					AND json_extract(metadata_json,'$.user_table_id')=?)`,
-				Args: []any{sid, managed.ID, auth.loginSID, auth.tableID, auth.userID, now, subject, managed.ID, managed.Generation, managed.Revision, auth.tableID}, ExpectedRowsAffected: &one},
+					AND json_extract(metadata_json,'$.user_table_id')=? AND force_mfa=?)` + proofSQL,
+				Args: append([]any{sid, managed.ID, assurance.ExpiresAt.UnixMilli(), proofDigest, proofPurpose, assurance.AuthTime.UnixMilli(), sourceSessionDigest, tableID, userID, now, revision, force, subject, managed.ID, managed.Generation, managed.Revision, tableID, managed.ForceMFA}, proofArgs...), ExpectedRowsAffected: &one},
 		},
 	})
 	return sid, err

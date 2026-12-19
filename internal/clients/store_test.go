@@ -159,13 +159,24 @@ func TestStoreUserTableBindingPolicyAndCommitGuard(t *testing.T) {
 	if _, err := s.CreateWithGuard(ctx, NewRequest{ID: "machine-bound", Confidential: true, GrantTypes: []string{"client_credentials"}, Scopes: []string{"openid"}, DefaultScopes: []string{"openid"}, UserTableID: "_admin", UserTableIDPresent: true}, auth()); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("bound machine client=%v", err)
 	}
+	if _, err := s.CreateWithGuard(ctx, NewRequest{ID: "missing-mfa-path", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}, ForceMFA: true, UserTableID: "members"}, auth()); !errors.Is(err, ErrConflict) {
+		t.Fatalf("forced MFA without a factor path: %v", err)
+	}
+	if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "enable-table-passkey-path", SQL: `UPDATE login_collection_definitions SET auth_methods_json='["password","passkey"]' WHERE id='members'`}); err != nil {
+		t.Fatal(err)
+	}
+	prefix := "team/"
 	for _, request := range []NewRequest{
+		{ID: "service-device-only", GrantTypes: []string{"urn:ietf:params:oauth:grant-type:device_code", "refresh_token"}, UserTableID: "members"},
+		{ID: "service-password-only", Confidential: true, GrantTypes: []string{"password", "refresh_token"}, UserTableID: "members"},
+		{ID: "service-exchange-only", Confidential: true, GrantTypes: []string{"urn:ietf:params:oauth:grant-type:token-exchange"}, UserTableID: "members"},
+		{ID: "service-groups", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}, RestrictGroupPrefix: &prefix, UserTableID: "members"},
 		{ID: "service-password", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}, GrantTypes: []string{"authorization_code", "password"}, UserTableID: "members"},
 		{ID: "service-device", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}, GrantTypes: []string{"authorization_code", "urn:ietf:params:oauth:grant-type:device_code"}, UserTableID: "members"},
 		{ID: "service-mfa", Confidential: true, RedirectURIs: []string{"https://example.test/callback"}, ForceMFA: true, UserTableID: "members"},
 	} {
-		if _, err := s.CreateWithGuard(ctx, request, auth()); !errors.Is(err, ErrInvalid) {
-			t.Fatalf("invalid service policy %+v: %v", request, err)
+		if _, err := s.CreateWithGuard(ctx, request, auth()); err != nil {
+			t.Fatalf("service policy %+v: %v", request, err)
 		}
 	}
 	update := updateOf(browser, true, true)

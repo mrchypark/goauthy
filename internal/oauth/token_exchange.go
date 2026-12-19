@@ -26,6 +26,8 @@ const (
 	exchangeSourceExpiryForm    = "goauthy_exchange_source_expiry"
 	exchangeActorSignatureForm  = "goauthy_exchange_actor_signature"
 	exchangeActorExpiryForm     = "goauthy_exchange_actor_expiry"
+	exchangeParentSourceExtra   = "goauthy_exchange_source_signature"
+	exchangeParentActorExtra    = "goauthy_exchange_actor_signature"
 )
 
 type tokenExchangeHandler struct {
@@ -59,12 +61,6 @@ func (h *tokenExchangeHandler) HandleTokenEndpointRequest(ctx context.Context, r
 	managed, isManaged := request.GetClient().(*clients.Client)
 	if request.GetClient().IsPublic() || (isManaged && !managed.Enabled) || (!isManaged && (h.store.client == nil || request.GetClient().GetID() != h.store.client.GetID())) {
 		return fosite.ErrUnauthorizedClient
-	}
-	if clientUserTable(request.GetClient()) != AdminUserTableID {
-		return fosite.ErrInvalidGrant
-	}
-	if request.GetSession() != nil && isUserTableSubject(request.GetSession().GetSubject()) {
-		return fosite.ErrInvalidGrant
 	}
 	form := request.GetRequestForm()
 	if !onlyExchangeFields(form) {
@@ -112,7 +108,11 @@ func (h *tokenExchangeHandler) HandleTokenEndpointRequest(ctx context.Context, r
 	if err != nil {
 		return err
 	}
-	if isUserTableSubject(sourceSession.Subject) {
+	if sourceTable, _, tableSource := parseUserTableSubject(sourceSession.Subject); tableSource {
+		if clientUserTable(request.GetClient()) != sourceTable {
+			return fosite.ErrInvalidGrant
+		}
+	} else if clientUserTable(request.GetClient()) != AdminUserTableID {
 		return fosite.ErrInvalidGrant
 	}
 	if sourceExpiry, err = h.store.accessTokenExpiry(ctx, signature); err != nil {
@@ -186,7 +186,12 @@ func (h *tokenExchangeHandler) HandleTokenEndpointRequest(ctx context.Context, r
 			return actorErr
 		}
 		actorSignature, actorExpiry = actorSignatureValue, expiry
-		if isUserTableSubject(actorSession.Subject) {
+		if sourceTable, _, sourceIsTable := parseUserTableSubject(sourceSession.Subject); sourceIsTable {
+			actorTable, _, actorIsTable := parseUserTableSubject(actorSession.Subject)
+			if !actorIsTable || actorTable != sourceTable {
+				return fosite.ErrInvalidGrant
+			}
+		} else if isUserTableSubject(actorSession.Subject) {
 			return fosite.ErrInvalidGrant
 		}
 		priorActor, parseErr := accessSessionActor(actorSession.Extra)
@@ -303,6 +308,26 @@ func (h *tokenExchangeHandler) HandleTokenEndpointRequest(ctx context.Context, r
 			targetSession.Extra[deviceMFAVerifiedExtra] = true
 		}
 	}
+	if _, _, tableSubject := parseUserTableSubject(sourceSession.Subject); tableSubject {
+		if h.server == nil {
+			return fosite.ErrServerError
+		}
+		sourceSID, _ := sourceSession.Extra[oidcSessionIDExtra].(string)
+		if !validOIDCSessionID(sourceSID) {
+			return fosite.ErrInvalidGrant
+		}
+		targetSID, createErr := h.server.createExchangedUserTableOIDCSession(ctx, request.GetClient(), sourceSession.Subject, sourceSID, source.GetClient().GetID())
+		if createErr != nil {
+			return fosite.ErrInvalidGrant
+		}
+		assurance, assuranceErr := h.server.userTableSessionAssurance(ctx, sourceSession.Subject, targetSID, request.GetClient().GetID())
+		if assuranceErr != nil {
+			return fosite.ErrInvalidGrant
+		}
+		targetSession.Extra[oidcSessionIDExtra] = targetSID
+		targetSession.Extra[oidcAuthMethodExtra] = assurance.Method
+		targetSession.Extra[oidcAuthTimeExtra] = strconv.FormatInt(assurance.AuthTime.Unix(), 10)
+	}
 	form.Set(exchangeSourceSignatureForm, signature)
 	form.Set(exchangeSourceExpiryForm, strconv.FormatInt(sourceExpiry.UnixMilli(), 10))
 	if actorSignature != "" {
@@ -310,6 +335,12 @@ func (h *tokenExchangeHandler) HandleTokenEndpointRequest(ctx context.Context, r
 		form.Set(exchangeActorExpiryForm, strconv.FormatInt(actorExpiry.UnixMilli(), 10))
 		targetSession.Extra["act"] = actorClaimsExtra(actorClaims)
 		targetSession.Extra[actorMachineExtra] = actorFlags
+	}
+	// Signatures are non-bearer database keys. Persist them privately so online
+	// acceptance can reject descendants after either parent is revoked.
+	targetSession.Extra[exchangeParentSourceExtra] = signature
+	if actorSignature != "" {
+		targetSession.Extra[exchangeParentActorExtra] = actorSignature
 	}
 	lifespan := min(fosite.GetEffectiveLifespan(request.GetClient(), fosite.GrantType(TokenExchangeGrantType), fosite.AccessToken, h.config.GetAccessTokenLifespan(ctx)), remaining)
 	if lifespan <= 0 {
@@ -349,12 +380,24 @@ func (h *tokenExchangeHandler) PopulateTokenEndpointResponse(ctx context.Context
 	if remaining <= 0 {
 		return fosite.ErrInvalidGrant
 	}
-	var txCtx context.Context
+	txSource := ctx
 	var err error
 	if hasActor {
-		txCtx, err = h.store.BeginTokenExchangeActorTX(ctx, sourceSignature, sourceExpiry, actorSignature, actorExpiry)
+		txSource, err = h.store.withExchangeParentFinalGuards(ctx, sourceSignature, actorSignature)
 	} else {
-		txCtx, err = h.store.BeginTokenExchangeTX(ctx, sourceSignature, sourceExpiry)
+		txSource, err = h.store.withExchangeParentFinalGuards(ctx, sourceSignature)
+	}
+	if err != nil {
+		if isUnavailableErr(err) {
+			return err
+		}
+		return fosite.ErrInvalidGrant
+	}
+	var txCtx context.Context
+	if hasActor {
+		txCtx, err = h.store.BeginTokenExchangeActorTX(txSource, sourceSignature, sourceExpiry, actorSignature, actorExpiry)
+	} else {
+		txCtx, err = h.store.BeginTokenExchangeTX(txSource, sourceSignature, sourceExpiry)
 	}
 	if err != nil {
 		if isUnavailableErr(err) {

@@ -295,16 +295,32 @@ func (h *Handler) oidcConsentNeeded(ctx context.Context, request oauth.Authoriza
 }
 
 func (h *Handler) completeOIDCAuthorization(w http.ResponseWriter, original *http.Request, tableID, token, binding string, session OIDCTableSession) bool {
-	consumed, err := h.oidcRequests.ConsumeOIDCAuthorization(original.Context(), token, tableID, binding)
-	if err != nil || consumed.TableID != tableID {
+	auth, err := h.oidcRequests.LoadOIDCAuthorization(original.Context(), token, tableID, binding)
+	if err != nil || auth.TableID != tableID {
+		return false
+	}
+	request, err := h.oidcAuthorization.ValidateAuthorizationRequest(original)
+	if err != nil || oidcReauthenticate(request, auth, session, time.Now()) {
+		return false
+	}
+	d, err := h.store.PublicDefinition(original.Context(), tableID)
+	if err != nil {
+		return false
+	}
+	authTime, authMethod := session.CreatedAt, session.Method
+	if d.ForceMFA || request.ForceMFA {
+		evidence, evidenceErr := h.store.CurrentMFAAuthentication(original.Context(), tableID, session.UserID, session.ID, request.ClientID, "oidc_authorize", d.Revision)
+		if evidenceErr != nil {
+			h.redirect(w, original, h.basePath(tableID)+"/authorize/mfa?request="+url.QueryEscape(token))
+			return true
+		}
+		authTime, authMethod = evidence.VerifiedAt, "mfa"
+	}
+	if _, err := h.oidcRequests.ConsumeOIDCAuthorization(original.Context(), token, tableID, binding); err != nil {
 		return false
 	}
 	h.clearOIDCAuthorizationCookie(w, tableID, token)
-	request, err := h.oidcAuthorization.ValidateAuthorizationRequest(original)
-	if err != nil || oidcReauthenticate(request, consumed, session, time.Now()) {
-		return false
-	}
-	h.oidcAuthorization.CompleteUserTableAuthorization(w, original, tableID, session.UserID, request.RequestedScopes, session.CreatedAt, session.ID, session.Method)
+	h.oidcAuthorization.CompleteUserTableAuthorization(w, original, tableID, session.UserID, request.RequestedScopes, authTime, session.ID, authMethod)
 	return true
 }
 
@@ -544,7 +560,7 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	oidcRequest := r.URL.Query().Get("request")
-	forceProviderAuthentication := false
+	forceProviderAuthentication := mode == "reauth" || r.URL.Query().Get("mfa") == "1"
 	if oidcRequest != "" {
 		if mode != "" {
 			s.fail(w, r, http.StatusBadRequest, "Invalid provider sign-in request", &d)
@@ -565,7 +581,7 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, http.StatusBadRequest, "Invalid provider sign-in request", &d)
 			return
 		}
-		forceProviderAuthentication = oidcProviderFreshnessRequired(request)
+		forceProviderAuthentication = forceProviderAuthentication || oidcProviderFreshnessRequired(request)
 		if forceProviderAuthentication && provider.Config.NormalizedKind() != upstreamprovider.ProviderKindOIDC {
 			s.fail(w, r, http.StatusBadRequest, "Provider cannot prove fresh authentication", &d)
 			return
@@ -736,7 +752,7 @@ func (s *OIDCService) Callback(w http.ResponseWriter, r *http.Request) {
 	}
 	externalKey := identity.ExternalKey()
 	if tx.UserTableReauth {
-		s.completeReauth(w, r, d, tx, providerID, externalKey, claims)
+		s.completeReauth(w, r, d, tx, provider, providerID, externalKey, claims)
 		return
 	}
 	if tx.UserTableLinkUserID != "" {
@@ -744,6 +760,7 @@ func (s *OIDCService) Callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var authorization OIDCAuthorization
+	var authorizationClientID string
 	var forcedProviderAuthentication bool
 	if tx.UserTableOIDCRequest != "" {
 		binding, ok := s.handler.oidcAuthorizationBinding(r, d.ID, tx.UserTableOIDCRequest)
@@ -761,6 +778,7 @@ func (s *OIDCService) Callback(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
 			return
 		}
+		authorizationClientID = request.ClientID
 		forcedProviderAuthentication = oidcProviderFreshnessRequired(request)
 		if forcedProviderAuthentication && (provider.Config.NormalizedKind() != upstreamprovider.ProviderKindOIDC || claims == nil || claims.AuthenticationTime == 0 || time.Unix(claims.AuthenticationTime, 0).Before(tx.CreatedAt.Truncate(time.Second))) {
 			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
@@ -793,16 +811,80 @@ func (s *OIDCService) Callback(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, http.StatusServiceUnavailable, "Unable to create a session", &d)
 		return
 	}
-	s.handler.setSessionCookie(w, d.ID, session.Token, session.ExpiresAt)
+	snapshot, mfaPassed, snapshotErr := TrustedProviderMFASnapshot(d, provider, claims)
+	if snapshotErr != nil {
+		s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+		return
+	}
+	sessionDigest := ""
+	if mfaPassed {
+		// Resolve once more at the proof commit boundary. The ID token was
+		// verified under provider above; a managed-provider edit between that
+		// verification and evidence creation must fail rather than mint proof
+		// under a different MFA-claim policy.
+		currentProvider, currentErr := s.source.ResolveProvider(r.Context(), providerID)
+		if currentErr != nil || !sameProviderMFAConfiguration(provider, currentProvider) {
+			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+			return
+		}
+		var digestErr error
+		sessionDigest, digestErr = tokenDigest(session.Token)
+		if digestErr != nil {
+			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+			return
+		}
+		verifiedAt, validAuthenticationTime := trustedProviderMFAVerifiedAt(claims, s.now().UTC())
+		if !validAuthenticationTime {
+			mfaPassed = false
+		} else {
+			if _, evidenceErr := s.store.RecordTrustedProviderMFASourceEvent(r.Context(), d.ID, user.ID, sessionDigest, providerID, snapshot, verifiedAt, d.Revision); evidenceErr != nil {
+				s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+				return
+			}
+			if tx.UserTableOIDCRequest == "" && d.ForceMFA {
+				if _, evidenceErr := s.store.BindTrustedProviderMFAEvidence(r.Context(), d.ID, user.ID, sessionDigest, directSessionMFAClientID, directSessionMFAPurpose, d.Revision); evidenceErr != nil || s.store.ActivateDirectSessionMFAFromBinding(r.Context(), d.ID, user.ID, sessionDigest, directSessionMFAClientID, directSessionMFAPurpose, d.Revision) != nil {
+					s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+					return
+				}
+			}
+		}
+	}
 	if tx.UserTableOIDCRequest != "" {
+		if mfaPassed {
+			if _, evidenceErr := s.store.BindTrustedProviderMFAEvidence(r.Context(), d.ID, user.ID, sessionDigest, authorizationClientID, "oidc_authorize", d.Revision); evidenceErr != nil {
+				s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
+				return
+			}
+		}
 		if err := s.store.MarkOIDCAuthorizationAuthenticated(r.Context(), tx.UserTableOIDCRequest, d.ID, authorization.BrowserBinding, session.Token); err != nil {
 			s.fail(w, r, http.StatusUnauthorized, "Provider sign-in failed", &d)
 			return
 		}
+		s.handler.setSessionCookie(w, d.ID, session.Token, session.ExpiresAt)
 		s.handler.redirect(w, r, s.handler.basePath(d.ID)+"/authorize?request="+url.QueryEscape(tx.UserTableOIDCRequest))
 		return
 	}
+	s.handler.setSessionCookie(w, d.ID, session.Token, session.ExpiresAt)
 	s.handler.redirect(w, r, s.handler.basePath(d.ID)+"/account")
+}
+
+func sameProviderMFAConfiguration(before, after OIDCProviderConfig) bool {
+	return before.Info.ID == after.Info.ID &&
+		before.Config.NormalizedKind() == after.Config.NormalizedKind() &&
+		before.Config.ProviderSource == after.Config.ProviderSource &&
+		before.Config.RuntimeVersion == after.Config.RuntimeVersion &&
+		before.Config.Issuer == after.Config.Issuer &&
+		before.Config.ClientID == after.Config.ClientID &&
+		optionalString(before.Config.MFAClaimPath) == optionalString(after.Config.MFAClaimPath) &&
+		optionalString(before.Config.MFAClaimValue) == optionalString(after.Config.MFAClaimValue)
+}
+
+func trustedProviderMFAVerifiedAt(claims *upstreamprovider.IDTokenClaims, now time.Time) (time.Time, bool) {
+	if claims == nil || claims.AuthenticationTime <= 0 {
+		return time.Time{}, false
+	}
+	verified := time.Unix(claims.AuthenticationTime, 0).UTC()
+	return verified, !verified.After(now) && verified.Add(tableMFAEvidenceTTL).After(now)
 }
 
 func (s *OIDCService) completeLink(w http.ResponseWriter, r *http.Request, d Definition, tx upstreamprovider.Transaction, providerID, externalKey string) {
@@ -823,7 +905,7 @@ func (s *OIDCService) completeLink(w http.ResponseWriter, r *http.Request, d Def
 	s.handler.redirect(w, r, s.handler.basePath(d.ID)+"/account")
 }
 
-func (s *OIDCService) completeReauth(w http.ResponseWriter, r *http.Request, d Definition, tx upstreamprovider.Transaction, providerID, externalKey string, claims *upstreamprovider.IDTokenClaims) {
+func (s *OIDCService) completeReauth(w http.ResponseWriter, r *http.Request, d Definition, tx upstreamprovider.Transaction, provider OIDCProviderConfig, providerID, externalKey string, claims *upstreamprovider.IDTokenClaims) {
 	cookie, err := r.Cookie(oidcLinkSessionCookie)
 	if err != nil || cookie.Value == "" || subtle.ConstantTimeCompare([]byte(cookie.Value), []byte(tx.UserTableLinkSessionDigest)) != 1 {
 		s.fail(w, r, http.StatusUnauthorized, "Sign in before reauthenticating", &d)
@@ -837,6 +919,24 @@ func (s *OIDCService) completeReauth(w http.ResponseWriter, r *http.Request, d D
 	if err != nil || !found || user.ID != tx.UserTableLinkUserID {
 		s.fail(w, r, http.StatusUnauthorized, "Provider reauthentication failed", &d)
 		return
+	}
+	if snapshot, passed, snapshotErr := TrustedProviderMFASnapshot(d, provider, claims); snapshotErr != nil {
+		s.fail(w, r, http.StatusUnauthorized, "Provider reauthentication failed", &d)
+		return
+	} else if passed {
+		verifiedAt, validAuthenticationTime := trustedProviderMFAVerifiedAt(claims, s.now().UTC())
+		if !validAuthenticationTime {
+			s.fail(w, r, http.StatusUnauthorized, "Provider reauthentication failed", &d)
+			return
+		}
+		if _, err := s.store.RecordTrustedProviderMFASourceEvent(r.Context(), d.ID, user.ID, tx.UserTableLinkSessionDigest, providerID, snapshot, verifiedAt, d.Revision); err != nil {
+			s.fail(w, r, http.StatusUnauthorized, "Provider reauthentication failed", &d)
+			return
+		}
+		if _, err := s.store.BindTrustedProviderMFAEvidence(r.Context(), d.ID, user.ID, tx.UserTableLinkSessionDigest, accountManagementMFAClientID, accountManagementMFAPurpose, d.Revision); err != nil {
+			s.fail(w, r, http.StatusUnauthorized, "Provider reauthentication failed", &d)
+			return
+		}
 	}
 	if err := s.store.grantReauth(r.Context(), d.ID, user.ID, tx.UserTableLinkSessionDigest); err != nil {
 		s.fail(w, r, http.StatusUnauthorized, "Provider reauthentication failed", &d)

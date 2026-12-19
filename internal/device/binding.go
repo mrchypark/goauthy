@@ -8,9 +8,9 @@ import (
 type bindingKey struct{}
 
 type ClientBinding struct {
-	ID, Generation string
-	Revision       int64
-	Resource       string
+	ID, Generation, UserTableID string
+	Revision                    int64
+	Resource                    string
 }
 
 func SetResource(r *http.Request, resource string) {
@@ -25,9 +25,12 @@ func WithClientBinding(r *http.Request) *http.Request {
 	return r.WithContext(context.WithValue(r.Context(), bindingKey{}, new(ClientBinding)))
 }
 
-func SetManagedClient(r *http.Request, id, generation string, revision int64) {
+func SetManagedClient(r *http.Request, id, generation string, revision int64, userTableID ...string) {
 	if value, ok := r.Context().Value(bindingKey{}).(*ClientBinding); ok {
 		value.ID, value.Generation, value.Revision = id, generation, revision
+		if len(userTableID) == 1 {
+			value.UserTableID = userTableID[0]
+		}
 	}
 }
 
