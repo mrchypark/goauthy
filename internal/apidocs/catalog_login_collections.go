@@ -20,7 +20,7 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	definition := func(includeID, includeRevision bool, required ...string) *openapi3.Schema {
 		props := map[string]*openapi3.Schema{
 			"name": str, "identifier": openapi3.NewStringSchema().WithEnum("email", "username"),
-			"registration_enabled": openapi3.NewBoolSchema(), "oidc_enabled": openapi3.NewBoolSchema(), "auth_methods": methods, "provider_ids": providerIDs, "fields": fields,
+			"registration_enabled": openapi3.NewBoolSchema(), "oidc_enabled": openapi3.NewBoolSchema(), "force_mfa": openapi3.NewBoolSchema(), "auth_methods": methods, "provider_ids": providerIDs, "trusted_mfa_provider_ids": providerIDs, "fields": fields,
 		}
 		if includeID {
 			props["id"] = str
@@ -44,7 +44,9 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 	login.Description = "Supply password for password login, api_key for API-key login, or code for email_otp login."
 	session := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"access_token": str, "token_type": str, "expires_at": openapi3.NewDateTimeSchema(), "user": user,
+		"method": str, "mfa_required": openapi3.NewBoolSchema(), "pending_mfa": openapi3.NewBoolSchema(),
 	})
+	session.Description = "A pending_mfa session can only complete enrollment, reauthentication, and step-up, or sign out. Its login response omits user; ordinary account APIs require successful MFA."
 	public := &openapi3.SecurityRequirements{}
 	adminRead := &openapi3.SecurityRequirements{{"browserSession": {}}}
 	adminWrite := &openapi3.SecurityRequirements{{"browserSession": {}, "csrfToken": {}}}
@@ -282,5 +284,28 @@ func addLoginCollectionOperations(doc *openapi3.T) error {
 		formPost.AddResponse(code, openapi3.NewResponse().WithDescription(http.StatusText(code)).WithContent(openapi3.Content{"text/html": {Schema: &openapi3.SchemaRef{Value: str}}}))
 	}
 	doc.AddOperation("/auth/user-tables/{collection}/{mode}", "POST", formPost)
+
+	mfaBinding := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{"client_id": str, "purpose": str}).WithRequired([]string{"client_id", "purpose"})
+	for _, prefix := range []string{"/auth/v1/user-tables/{collection}/webauthn", "/auth/user-tables/{collection}/webauthn"} {
+		add("POST", prefix+"/mfa/start", "startTableMFA"+prefix, "Begin a session-bound WebAuthn MFA assertion", mfaBinding, openapi3.NewObjectSchema(), bearer, 200)
+		add("POST", prefix+"/mfa/finish", "finishTableMFA"+prefix, "Verify a session-bound WebAuthn MFA assertion", openapi3.NewObjectSchema(), openapi3.NewObjectSchema(), bearer, 200)
+		finish := doc.Paths.Value(prefix + "/mfa/finish").Post
+		finish.AddParameter(openapi3.NewHeaderParameter("GoAuthy-WebAuthn-Ceremony").WithRequired(true).WithSchema(str))
+		finish.AddParameter(openapi3.NewQueryParameter("client_id").WithRequired(true).WithSchema(str))
+		finish.AddParameter(openapi3.NewQueryParameter("purpose").WithRequired(true).WithSchema(str))
+	}
+	for _, method := range []string{"GET", "POST"} {
+		path := "/auth/user-tables/{collection}/authorize/mfa"
+		add(method, path, method+"TableOIDCMFA", "Complete additional authentication for a pending authorization", nil, openapi3.NewObjectSchema(), public, 200)
+		op := doc.Paths.Value(path).GetOperation(method)
+		op.AddParameter(openapi3.NewQueryParameter("request").WithRequired(true).WithSchema(str))
+		op.Description = "Requires the selected table's session and the pending authorization's browser-binding cookie. POST additionally requires the table CSRF cookie and matching X-CSRF-Token."
+		if method == "POST" {
+			op.AddParameter(openapi3.NewQueryParameter("action").WithRequired(true).WithSchema(openapi3.NewStringSchema().WithEnum("start", "finish")))
+			op.AddParameter(openapi3.NewHeaderParameter("X-CSRF-Token").WithRequired(true).WithSchema(str))
+		}
+	}
+	addUserTableRBACOperations(doc)
+	addUserTableDeviceOperations(doc)
 	return nil
 }

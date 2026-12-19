@@ -183,9 +183,6 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 		}
 	}
 	clientID, subject := request.GetClient().GetID(), request.GetSession().GetSubject()
-	if isUserTableSubject(subject) {
-		return reject("table_subject", nil)
-	}
 	policy, policySet, err := s.clientGroupPolicy(r.Context(), clientID)
 	if err != nil {
 		return reject("client_group_policy", err)
@@ -203,6 +200,13 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 		if dpopErr := s.verifyDPoPResourceRequestWithOptions(r.Context(), r, request, raw, false); dpopErr != nil {
 			return reject("dpop_resource", dpopErr)
 		}
+	}
+	if isUserTableSubject(subject) {
+		authority, err := s.tableResourceAuthority(r.Context(), request, signature, requiredScope, requiredAudience)
+		if err != nil {
+			return reject("table_authority", err)
+		}
+		return subject, clientID, authority, nil, nil
 	}
 	managed, managedOK := request.GetClient().(*clients.Client)
 	guard := `EXISTS (SELECT 1 FROM oauth_access_tokens at JOIN oauth_token_requests tr ON tr.signature=at.signature
@@ -285,4 +289,37 @@ func (s *Server) hasConnectionUseMFA(ctx context.Context, request fosite.Request
 
 func resourceScopeAllowed(scope string) bool {
 	return scope == "goauthy.connections.read" || scope == "goauthy.connections.write" || scope == "goauthy.providers.read" || scope == "goauthy.providers.write"
+}
+
+// tableResourceAuthority preserves the source session and table-local permission
+// snapshot through the resource mutation, including changes after token lookup.
+func (s *Server) tableResourceAuthority(ctx context.Context, request fosite.Requester, signature, scope, audience string) (func() (string, []any), error) {
+	subject := request.GetSession().GetSubject()
+	tableID, userID, ok := parseUserTableSubject(subject)
+	client, managed := request.GetClient().(*clients.Client)
+	session, sessionOK := request.GetSession().(*fosite.DefaultSession)
+	if !ok || !managed || !sessionOK || client.UserTableID != tableID || client.Generation == "" {
+		return nil, ErrResourceAuthorization
+	}
+	sid, _ := session.Extra[oidcSessionIDExtra].(string)
+	if !validOIDCSessionID(sid) {
+		return nil, ErrResourceAuthorization
+	}
+	principal, err := s.currentPrincipal(ctx, subject)
+	if err != nil {
+		return nil, err
+	}
+	return func() (string, []any) {
+		now := s.store.now().UTC().UnixMilli()
+		sourceSQL, sourceArgs := userTableSessionGuard(subject, sid, client.ID, now)
+		guard := `EXISTS (SELECT 1 FROM oauth_access_tokens at JOIN oauth_token_requests tr ON tr.signature=at.signature
+            WHERE at.signature=? AND at.client_id=? AND at.expires_at_unix_ms>?
+            AND json_extract(tr.request_json,'$.subject')=? AND json_extract(tr.request_json,'$.extra.goauthy_oidc_session_id')=?
+            AND EXISTS(SELECT 1 FROM json_each(at.granted_scopes) WHERE value=?)
+            AND EXISTS(SELECT 1 FROM json_each(at.granted_audience) WHERE value=?))
+            AND EXISTS(SELECT 1 FROM managed_oauth_clients c WHERE c.id=? AND c.generation=? AND c.revision=? AND c.enabled=1 AND c.deleted=0 AND json_extract(c.metadata_json,'$.user_table_id')=?)
+            AND COALESCE((SELECT revision FROM user_table_rbac_principal_versions WHERE table_id=? AND user_id=?),1)=?`
+		args := []any{signature, client.ID, now, subject, sid, scope, audience, client.ID, client.Generation, client.Revision, tableID, tableID, userID, principal.Revision}
+		return guard + sourceSQL, append(args, sourceArgs...)
+	}, nil
 }

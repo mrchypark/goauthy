@@ -36,10 +36,12 @@ type Grant struct {
 	DeviceCode, UserCode string
 	ExpiresAt            time.Time
 	Interval             time.Duration
+	UserTableID          string
 }
 type PollResult struct {
 	MFAVerified                                          bool
 	Status, ClaimToken, Subject, ManagedClientGeneration string
+	UserTableID, SourceSessionDigest, TableOIDCSessionID string
 	Resource                                             string
 	Scopes                                               []string
 }
@@ -78,7 +80,7 @@ func (s *Store) CreateWithBinding(ctx context.Context, clientID string, scopes [
 }
 
 func (s *Store) create(ctx context.Context, clientID string, scopes []string, binding ClientBinding, now time.Time) (Grant, error) {
-	managed := binding.ID != "" || binding.Generation != "" || binding.Revision != 0
+	managed := binding.ID != "" || binding.Generation != "" || binding.Revision != 0 || binding.UserTableID != ""
 	if s == nil || s.db == nil || clientID == "" || len(scopes) > 32 || managed && (binding.ID != clientID || binding.Generation == "" || binding.Revision < 1) {
 		return Grant{}, ErrInvalid
 	}
@@ -88,6 +90,12 @@ func (s *Store) create(ctx context.Context, clientID string, scopes []string, bi
 	encodedScopes, err := json.Marshal(scopes)
 	if err != nil {
 		return Grant{}, err
+	}
+	// Admin grants use the existing global-session path. Only service tables
+	// need a captured table OIDC session. Keep the managed binding fence below.
+	storedTableID := binding.UserTableID
+	if storedTableID == "_admin" {
+		storedTableID = ""
 	}
 	now = now.UTC().Truncate(time.Millisecond)
 	for i := 0; i < 4; i++ {
@@ -100,14 +108,23 @@ func (s *Store) create(ctx context.Context, clientID string, scopes []string, bi
 			return Grant{}, err
 		}
 		deviceDigest, userDigest := digest(deviceCode), digest(NormalizeUserCode(userCode))
-		grant := Grant{DeviceCode: deviceCode, UserCode: userCode, ExpiresAt: now.Add(DefaultExpiry), Interval: DefaultInterval}
+		grant := Grant{DeviceCode: deviceCode, UserCode: userCode, ExpiresAt: now.Add(DefaultExpiry), Interval: DefaultInterval, UserTableID: storedTableID}
 		id := "device-create/" + deviceDigest[:24]
 		generation := nilIfEmpty(binding.Generation)
-		response, execErr := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: id, SQL: `INSERT INTO oauth_device_grants
-			(device_code_digest,user_code_digest,client_id,managed_client_generation,resource,scopes_json,state,expires_at_unix_ms,interval_seconds,next_poll_at_unix_ms,created_at_unix_ms)
-			SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ? WHERE
+		statement := rhiza.SQLStatement{SQL: `INSERT INTO oauth_device_grants
+			(device_code_digest,user_code_digest,client_id,managed_client_generation,table_id,resource,scopes_json,state,expires_at_unix_ms,interval_seconds,next_poll_at_unix_ms,created_at_unix_ms)
+			SELECT ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ? WHERE
 			((? IS NULL AND NOT EXISTS (SELECT 1 FROM managed_oauth_clients WHERE id=?)) OR
-			 (? IS NOT NULL AND EXISTS (SELECT 1 FROM managed_oauth_clients WHERE id=? AND generation=? AND revision=? AND enabled=1 AND deleted=0)))`, Args: []any{deviceDigest, userDigest, clientID, generation, nilIfEmpty(binding.Resource), string(encodedScopes), grant.ExpiresAt.UnixMilli(), int64(DefaultInterval / time.Second), now.UnixMilli(), now.UnixMilli(), generation, clientID, generation, clientID, binding.Generation, binding.Revision}})
+			 (? IS NOT NULL AND EXISTS (SELECT 1 FROM managed_oauth_clients WHERE id=? AND generation=? AND revision=? AND enabled=1 AND deleted=0
+				AND (?='' OR COALESCE(json_extract(metadata_json,'$.user_table_id'),'_admin')=?))))`, Args: []any{deviceDigest, userDigest, clientID, generation, nilIfEmpty(storedTableID), nilIfEmpty(binding.Resource), string(encodedScopes), grant.ExpiresAt.UnixMilli(), int64(DefaultInterval / time.Second), now.UnixMilli(), now.UnixMilli(), generation, clientID, generation, clientID, binding.Generation, binding.Revision, binding.UserTableID, binding.UserTableID}}
+		if binding.UserTableID == "" {
+			statement = rhiza.SQLStatement{SQL: `INSERT INTO oauth_device_grants
+				(device_code_digest,user_code_digest,client_id,managed_client_generation,resource,scopes_json,state,expires_at_unix_ms,interval_seconds,next_poll_at_unix_ms,created_at_unix_ms)
+				SELECT ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ? WHERE
+				((? IS NULL AND NOT EXISTS (SELECT 1 FROM managed_oauth_clients WHERE id=?)) OR
+				 (? IS NOT NULL AND EXISTS (SELECT 1 FROM managed_oauth_clients WHERE id=? AND generation=? AND revision=? AND enabled=1 AND deleted=0)))`, Args: []any{deviceDigest, userDigest, clientID, generation, nilIfEmpty(binding.Resource), string(encodedScopes), grant.ExpiresAt.UnixMilli(), int64(DefaultInterval / time.Second), now.UnixMilli(), now.UnixMilli(), generation, clientID, generation, clientID, binding.Generation, binding.Revision}}
+		}
+		response, execErr := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: id, SQL: statement.SQL, Args: statement.Args})
 		err = execErr
 		if err == nil && response.RowsAffected != 1 {
 			err = ErrInvalid
@@ -115,7 +132,7 @@ func (s *Store) create(ctx context.Context, clientID string, scopes []string, bi
 		if err == nil {
 			return grant, nil
 		}
-		recovered, collision, reconcileErr := s.recoverCreate(ctx, deviceDigest, userDigest, clientID, binding.Generation, binding.Resource, string(encodedScopes), grant)
+		recovered, collision, reconcileErr := s.recoverCreateBound(ctx, deviceDigest, userDigest, clientID, binding.Generation, binding.UserTableID, binding.Resource, string(encodedScopes), grant)
 		if reconcileErr != nil {
 			return Grant{}, err
 		}
@@ -133,7 +150,11 @@ func (s *Store) create(ctx context.Context, clientID string, scopes []string, bi
 // an actual digest collision. It never turns infrastructure failures into an
 // apparently harmless collision.
 func (s *Store) recoverCreate(ctx context.Context, deviceDigest, userDigest, clientID, generation, resource, scopes string, grant Grant) (recovered, collision bool, err error) {
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT device_code_digest,user_code_digest,client_id,managed_client_generation,resource,scopes_json,expires_at_unix_ms,interval_seconds
+	return s.recoverCreateBound(ctx, deviceDigest, userDigest, clientID, generation, "", resource, scopes, grant)
+}
+
+func (s *Store) recoverCreateBound(ctx context.Context, deviceDigest, userDigest, clientID, generation, tableID, resource, scopes string, grant Grant) (recovered, collision bool, err error) {
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT device_code_digest,user_code_digest,client_id,managed_client_generation,table_id,resource,scopes_json,expires_at_unix_ms,interval_seconds
 		FROM oauth_device_grants WHERE device_code_digest = ? OR user_code_digest = ?`, Args: []any{deviceDigest, userDigest}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return false, false, err
@@ -141,7 +162,7 @@ func (s *Store) recoverCreate(ctx context.Context, deviceDigest, userDigest, cli
 	if len(result.Rows) == 0 {
 		return false, false, nil
 	}
-	if len(result.Rows) != 1 || len(result.Rows[0]) != 8 {
+	if len(result.Rows) != 1 || len(result.Rows[0]) != 9 {
 		return false, true, nil
 	}
 	row := result.Rows[0]
@@ -149,14 +170,18 @@ func (s *Store) recoverCreate(ctx context.Context, deviceDigest, userDigest, cli
 	storedUser, userOK := row[1].(string)
 	storedClient, clientOK := row[2].(string)
 	storedGeneration, generationOK := row[3].(string)
-	storedResource, resourceOK := row[4].(string)
+	storedTable, tableOK := row[4].(string)
 	if row[4] == nil {
+		storedTable, tableOK = "", true
+	}
+	storedResource, resourceOK := row[5].(string)
+	if row[5] == nil {
 		storedResource, resourceOK = "", true
 	}
-	storedScopes, scopesOK := row[5].(string)
-	expires, expiresOK := row[6].(int64)
-	interval, intervalOK := row[7].(int64)
-	if (generationOK || row[3] == nil) && deviceOK && userOK && clientOK && resourceOK && scopesOK && expiresOK && intervalOK && storedDevice == deviceDigest && storedUser == userDigest && storedClient == clientID && (storedGeneration == generation || row[3] == nil && generation == "") && storedResource == resource && storedScopes == scopes && expires == grant.ExpiresAt.UnixMilli() && interval == int64(DefaultInterval/time.Second) {
+	storedScopes, scopesOK := row[6].(string)
+	expires, expiresOK := row[7].(int64)
+	interval, intervalOK := row[8].(int64)
+	if (generationOK || row[3] == nil) && deviceOK && userOK && clientOK && tableOK && resourceOK && scopesOK && expiresOK && intervalOK && storedDevice == deviceDigest && storedUser == userDigest && storedClient == clientID && (storedGeneration == generation || row[3] == nil && generation == "") && storedTable == tableID && storedResource == resource && storedScopes == scopes && expires == grant.ExpiresAt.UnixMilli() && interval == int64(DefaultInterval/time.Second) {
 		return true, false, nil
 	}
 	return false, true, nil
@@ -179,6 +204,16 @@ func (s *Store) ApproveWithMFAAndSessionGuard(ctx context.Context, userCode, sub
 		return ErrInvalid
 	}
 	return s.decide(ctx, userCode, subject, "approved", mfa, sessionID, guard, now)
+}
+
+// ApproveUserTableWithMFAAndSessionGuard ties a service-table approval to the
+// direct table session that authenticated it. The stored digest is later used
+// to create the OAuth session and to reject revocation races at token issue.
+func (s *Store) ApproveUserTableWithMFAAndSessionGuard(ctx context.Context, userCode, subject, tableID, sessionID string, mfa bool, guard func() (string, []any), now time.Time) error {
+	if tableID == "" || sessionID == "" || guard == nil {
+		return ErrInvalid
+	}
+	return s.decideTable(ctx, userCode, subject, tableID, sessionID, mfa, guard, now)
 }
 
 func (s *Store) Deny(ctx context.Context, userCode string, now time.Time) error {
@@ -224,6 +259,151 @@ func (s *Store) decide(ctx context.Context, userCode, subject, state string, mfa
 		return nil
 	}
 	return ErrInvalid
+}
+
+func (s *Store) decideTable(ctx context.Context, userCode, subject, tableID, sessionID string, mfa bool, sessionGuard func() (string, []any), now time.Time) error {
+	if s == nil || s.db == nil || NormalizeUserCode(userCode) == "" || subject == "" || tableID == "" || len(sessionID) != 43 {
+		return ErrInvalid
+	}
+	d := digest(NormalizeUserCode(userCode))
+	now = now.UTC().Truncate(time.Millisecond)
+	capture, err := s.tableApprovalCapture(ctx, d, subject, tableID, sessionID, mfa, now)
+	if err != nil {
+		return err
+	}
+	sid, err := randomCode(32)
+	if err != nil {
+		return err
+	}
+	id := "device-decide-table/" + digest(fmt.Sprint(d, "/", tableID, "/", subject, "/", sessionID, "/", now.UnixMilli(), "/", mfa))
+	guardSQL, guardArgs := sessionGuard()
+	if strings.TrimSpace(guardSQL) == "" {
+		return ErrInvalid
+	}
+	one := int64(1)
+	proofSQL, proofArgs := "", []any(nil)
+	if capture.reusedSID != "" {
+		capturedSQL, capturedArgs := storage.UserTableOIDCMFAEvidenceGuard(now.UnixMilli())
+		proofSQL = ` AND EXISTS(SELECT 1 FROM user_table_oidc_sessions os WHERE os.sid=? AND os.table_id=? AND os.user_id=? AND os.source_session_digest=? AND os.client_id=? AND os.mfa_purpose='device_approve' AND os.mfa_proof_digest=? AND os.authenticated_at_unix_ms=? AND ` + capturedSQL + `)`
+		proofArgs = append([]any{capture.reusedSID, tableID, capture.userID, sessionID, capture.clientID, capture.proof, capture.authenticatedAt}, capturedArgs...)
+	} else if capture.proof != "" {
+		proofSQL, proofArgs = storage.UserTableDeviceApprovalEvidenceGuard(tableID, capture.userID, sessionID, capture.clientID, "device_approve", capture.revision, now.UnixMilli(), capture.proof, capture.authenticatedAt)
+		proofSQL = " AND (" + proofSQL + ")"
+	}
+	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: id, Statements: []rhiza.SQLStatement{
+		{SQL: `INSERT INTO user_table_oidc_sessions(sid,client_id,table_id,user_id,source_session_digest,expires_at_unix_ms,mfa_proof_digest,mfa_purpose,authenticated_at_unix_ms)
+			SELECT ?,?,?,?,?,?,?,?,?
+			WHERE EXISTS (SELECT 1 FROM login_collection_sessions ls JOIN login_collection_users u ON u.collection_id=ls.collection_id AND u.id=ls.user_id JOIN login_collection_definitions d ON d.id=ls.collection_id
+				WHERE ls.token_digest=? AND ls.collection_id=? AND ls.user_id=? AND ls.revoked_at_unix_ms IS NULL AND ls.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1 AND d.revision=? AND d.force_mfa=? AND ?='ut:' || u.collection_id || ':' || u.id)
+			AND EXISTS (SELECT 1 FROM managed_oauth_clients c WHERE c.id=? AND c.generation=? AND c.revision=? AND c.enabled=1 AND c.deleted=0 AND json_extract(c.metadata_json,'$.user_table_id')=? AND c.force_mfa=?)
+			AND (` + guardSQL + `)` + proofSQL,
+			Args: append([]any{sid, capture.clientID, tableID, capture.userID, sessionID, capture.expires, nilIfEmpty(capture.proof), nilIfEmpty(capture.purpose), nilIfNoProof(capture.proof, capture.authenticatedAt), sessionID, tableID, capture.userID, now.UnixMilli(), capture.revision, capture.tableForce, subject, capture.clientID, capture.generation, capture.clientRevision, tableID, capture.clientForce}, append(guardArgs, proofArgs...)...), ExpectedRowsAffected: &one},
+		{SQL: `UPDATE oauth_device_grants SET state='approved',subject=?,source_session_digest=?,table_oidc_session_id=?,decision_attempt=?,mfa_verified=?,claim_token_digest=NULL,claim_until_unix_ms=NULL
+			WHERE user_code_digest=? AND state='pending' AND expires_at_unix_ms>? AND table_id=?
+			AND EXISTS (SELECT 1 FROM managed_oauth_clients c WHERE c.id=oauth_device_grants.client_id AND c.generation=oauth_device_grants.managed_client_generation AND c.generation=? AND c.revision=? AND c.enabled=1 AND c.deleted=0 AND json_extract(c.metadata_json,'$.user_table_id')=oauth_device_grants.table_id AND c.force_mfa=?)
+			AND EXISTS (SELECT 1 FROM user_table_oidc_sessions os WHERE os.sid=? AND os.client_id=oauth_device_grants.client_id AND os.table_id=oauth_device_grants.table_id AND os.user_id=? AND os.source_session_digest=? AND os.expires_at_unix_ms=?)`,
+			Args: []any{subject, sessionID, sid, id, mfa, d, now.UnixMilli(), tableID, capture.generation, capture.clientRevision, capture.clientForce, sid, capture.userID, sessionID, capture.expires}, ExpectedRowsAffected: &one},
+	}})
+	if err != nil {
+		return err
+	}
+	return nil
+}
+
+type tableApprovalCapture struct {
+	clientID, generation, userID, proof, purpose, reusedSID string
+	expires, revision, authenticatedAt, clientRevision      int64
+	tableForce, clientForce                                 int64
+}
+
+func (s *Store) tableApprovalCapture(ctx context.Context, userDigest, subject, tableID, sessionID string, mfa bool, now time.Time) (tableApprovalCapture, error) {
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT g.client_id,g.managed_client_generation,c.revision,u.id,ls.expires_at_unix_ms,d.revision,d.force_mfa,c.force_mfa
+		FROM oauth_device_grants g JOIN managed_oauth_clients c ON c.id=g.client_id AND c.generation=g.managed_client_generation
+		JOIN login_collection_sessions ls ON ls.token_digest=? AND ls.collection_id=g.table_id
+		JOIN login_collection_users u ON u.collection_id=ls.collection_id AND u.id=ls.user_id
+		JOIN login_collection_definitions d ON d.id=ls.collection_id
+		WHERE g.user_code_digest=? AND g.state='pending' AND g.expires_at_unix_ms>? AND g.table_id=? AND c.enabled=1 AND c.deleted=0
+		AND json_extract(c.metadata_json,'$.user_table_id')=g.table_id AND ls.revoked_at_unix_ms IS NULL AND ls.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1`, Args: []any{sessionID, userDigest, now.UnixMilli(), tableID, now.UnixMilli()}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(result.Rows) != 1 || len(result.Rows[0]) != 8 {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	v := result.Rows[0]
+	out := tableApprovalCapture{}
+	var ok bool
+	if out.clientID, ok = v[0].(string); !ok || out.clientID == "" {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	if out.generation, ok = v[1].(string); !ok || out.generation == "" {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	if out.clientRevision, ok = v[2].(int64); !ok || out.clientRevision < 1 {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	if out.userID, ok = v[3].(string); !ok || subject != "ut:"+tableID+":"+out.userID {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	for i, target := range []*int64{&out.expires, &out.revision, &out.tableForce, &out.clientForce} {
+		if *target, ok = v[i+4].(int64); !ok {
+			return tableApprovalCapture{}, ErrInvalid
+		}
+	}
+	if out.expires <= now.UnixMilli() || out.revision < 1 || (out.tableForce != 0 && out.tableForce != 1) || (out.clientForce != 0 && out.clientForce != 1) || (out.tableForce == 1 || out.clientForce == 1) && !mfa {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	if !mfa {
+		return out, nil
+	}
+	query, args := storage.UserTableMFAEvidenceQuery(tableID, out.userID, sessionID, out.clientID, "device_approve", out.revision, now.UnixMilli())
+	proof, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: query + " ORDER BY e.verified_at_unix_ms DESC,e.proof_digest LIMIT 1", Args: args, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return tableApprovalCapture{}, err
+	}
+	if len(proof.Rows) == 1 && len(proof.Rows[0]) == 3 {
+		if out.proof, ok = proof.Rows[0][0].(string); !ok || len(out.proof) != 43 {
+			return tableApprovalCapture{}, ErrInvalid
+		}
+		if out.authenticatedAt, ok = proof.Rows[0][1].(int64); !ok || out.authenticatedAt < 0 {
+			return tableApprovalCapture{}, ErrInvalid
+		}
+		out.purpose = "device_approve"
+		return out, nil
+	}
+	capturedSQL, capturedArgs := storage.UserTableOIDCMFAEvidenceGuard(now.UnixMilli())
+	captured, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT os.sid,os.mfa_proof_digest,os.authenticated_at_unix_ms FROM user_table_oidc_sessions os
+		WHERE os.table_id=? AND os.user_id=? AND os.source_session_digest=? AND os.client_id=? AND os.mfa_purpose='device_approve' AND os.mfa_proof_digest IS NOT NULL AND os.revoked_at_unix_ms IS NULL AND os.expires_at_unix_ms>? AND ` + capturedSQL + ` ORDER BY os.authenticated_at_unix_ms DESC,os.sid LIMIT 1`, Args: append([]any{tableID, out.userID, sessionID, out.clientID, now.UnixMilli()}, capturedArgs...), Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(captured.Rows) != 1 || len(captured.Rows[0]) != 3 {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	if out.reusedSID, ok = captured.Rows[0][0].(string); !ok || len(out.reusedSID) != 43 {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	if out.proof, ok = captured.Rows[0][1].(string); !ok || len(out.proof) != 43 {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	if out.authenticatedAt, ok = captured.Rows[0][2].(int64); !ok || out.authenticatedAt < 0 {
+		return tableApprovalCapture{}, ErrInvalid
+	}
+	out.purpose = "device_approve"
+	return out, nil
+}
+
+func (s *Store) validTableApproval(ctx context.Context, deviceDigest, clientID string, now time.Time) (bool, error) {
+	evidenceSQL, evidenceArgs := storage.UserTableOIDCMFAEvidenceGuard(now.UnixMilli())
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT 1 FROM oauth_device_grants g
+		JOIN managed_oauth_clients c ON c.id=g.client_id AND c.generation=g.managed_client_generation
+		JOIN user_table_oidc_sessions os ON os.sid=g.table_oidc_session_id AND os.client_id=g.client_id AND os.table_id=g.table_id AND os.source_session_digest=g.source_session_digest
+		JOIN login_collection_sessions ls ON ls.token_digest=os.source_session_digest AND ls.collection_id=os.table_id AND ls.user_id=os.user_id
+		JOIN login_collection_users u ON u.collection_id=os.table_id AND u.id=os.user_id
+		JOIN login_collection_definitions d ON d.id=os.table_id
+		WHERE g.device_code_digest=? AND g.client_id=? AND g.table_id IS NOT NULL AND g.table_oidc_session_id IS NOT NULL
+		AND g.subject='ut:' || os.table_id || ':' || os.user_id AND c.enabled=1 AND c.deleted=0 AND json_extract(c.metadata_json,'$.user_table_id')=g.table_id
+		AND os.revoked_at_unix_ms IS NULL AND os.expires_at_unix_ms>? AND ls.revoked_at_unix_ms IS NULL AND ls.expires_at_unix_ms>?
+		AND u.disabled=0 AND d.enabled=1 AND ((g.mfa_verified=0 AND os.mfa_proof_digest IS NULL AND d.force_mfa=0 AND c.force_mfa=0)
+		OR (g.mfa_verified=1 AND os.mfa_proof_digest IS NOT NULL AND ` + evidenceSQL + `))`, Args: append([]any{deviceDigest, clientID, now.UnixMilli(), now.UnixMilli()}, evidenceArgs...), Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return false, err
+	}
+	return len(result.Rows) == 1 && len(result.Rows[0]) == 1, nil
 }
 
 func (s *Store) decisionApplied(ctx context.Context, userDigest, state, subject, attempt string, now time.Time) bool {
@@ -352,6 +532,15 @@ func (s *Store) Poll(ctx context.Context, deviceCode, clientID string, now time.
 		}
 		return PollResult{Status: StatusPending}, nil
 	case "approved":
+		if row.tableID != "" {
+			valid, err := s.validTableApproval(ctx, d, clientID, now)
+			if err != nil {
+				return PollResult{}, err
+			}
+			if !valid {
+				return PollResult{Status: StatusExpired}, nil
+			}
+		}
 		if row.claimUntil > now.UnixMilli() {
 			return PollResult{Status: StatusSlowDown}, nil
 		}
@@ -375,7 +564,7 @@ func (s *Store) Poll(ctx context.Context, deviceCode, clientID string, now time.
 		if !ok || fresh.claim != td {
 			return PollResult{Status: StatusSlowDown}, nil
 		}
-		return PollResult{Status: StatusClaimed, ClaimToken: token, Subject: fresh.subject, MFAVerified: fresh.mfa, Scopes: fresh.scopes, ManagedClientGeneration: fresh.generation, Resource: fresh.resource}, nil
+		return PollResult{Status: StatusClaimed, ClaimToken: token, Subject: fresh.subject, MFAVerified: fresh.mfa, Scopes: fresh.scopes, ManagedClientGeneration: fresh.generation, UserTableID: fresh.tableID, SourceSessionDigest: fresh.sourceSession, TableOIDCSessionID: fresh.tableOIDCSession, Resource: fresh.resource}, nil
 	}
 	return PollResult{Status: StatusExpired}, nil
 }
@@ -396,26 +585,26 @@ func (s *Store) Complete(ctx context.Context, claimToken string, success bool, n
 }
 
 type row struct {
-	mfa                                         bool
-	state, subject, claim, generation, resource string
-	scopes                                      []string
-	expires, nextPoll, claimUntil, interval     int64
+	mfa                                                                                   bool
+	state, subject, claim, generation, tableID, sourceSession, tableOIDCSession, resource string
+	scopes                                                                                []string
+	expires, nextPoll, claimUntil, interval                                               int64
 }
 
 func (s *Store) load(ctx context.Context, d, client string) (row, bool, error) {
-	r, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT state,subject,managed_client_generation,resource,scopes_json,expires_at_unix_ms,interval_seconds,next_poll_at_unix_ms,claim_token_digest,claim_until_unix_ms,mfa_verified FROM oauth_device_grants WHERE device_code_digest=? AND client_id=?`, Args: []any{d, client}, Consistency: rhiza.ConsistencyLinearizable})
+	r, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT state,subject,managed_client_generation,table_id,source_session_digest,table_oidc_session_id,resource,scopes_json,expires_at_unix_ms,interval_seconds,next_poll_at_unix_ms,claim_token_digest,claim_until_unix_ms,mfa_verified FROM oauth_device_grants WHERE device_code_digest=? AND client_id=?`, Args: []any{d, client}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return row{}, false, err
 	}
 	if len(r.Rows) == 0 {
 		return row{}, false, nil
 	}
-	if len(r.Rows) != 1 || len(r.Rows[0]) != 11 {
+	if len(r.Rows) != 1 || len(r.Rows[0]) != 14 {
 		return row{}, false, ErrInvalid
 	}
 	v := r.Rows[0]
 	out := row{}
-	mfa, validMFA := v[10].(int64)
+	mfa, validMFA := v[13].(int64)
 	if !validMFA || (mfa != 0 && mfa != 1) {
 		return out, false, ErrInvalid
 	}
@@ -437,28 +626,46 @@ func (s *Store) load(ctx context.Context, d, client string) (row, bool, error) {
 		}
 	}
 	if v[3] != nil {
-		out.resource, ok = v[3].(string)
+		out.tableID, ok = v[3].(string)
+		if !ok || out.tableID == "" {
+			return out, false, ErrInvalid
+		}
+	}
+	if v[4] != nil {
+		out.sourceSession, ok = v[4].(string)
+		if !ok || len(out.sourceSession) != 43 {
+			return out, false, ErrInvalid
+		}
+	}
+	if v[5] != nil {
+		out.tableOIDCSession, ok = v[5].(string)
+		if !ok || len(out.tableOIDCSession) != 43 {
+			return out, false, ErrInvalid
+		}
+	}
+	if v[6] != nil {
+		out.resource, ok = v[6].(string)
 		if !ok || !validResource(out.resource) {
 			return out, false, ErrInvalid
 		}
 	}
-	raw, ok := v[4].(string)
+	raw, ok := v[7].(string)
 	if !ok || json.Unmarshal([]byte(raw), &out.scopes) != nil {
 		return out, false, ErrInvalid
 	}
 	for i, p := range [](*int64){&out.expires, &out.interval, &out.nextPoll} {
-		x, ok := v[i+5].(int64)
+		x, ok := v[i+8].(int64)
 		if !ok {
 			return out, false, ErrInvalid
 		}
 		*p = x
 	}
-	if v[8] != nil {
-		out.claim, ok = v[8].(string)
+	if v[11] != nil {
+		out.claim, ok = v[11].(string)
 		if !ok {
 			return out, false, ErrInvalid
 		}
-		out.claimUntil, ok = v[9].(int64)
+		out.claimUntil, ok = v[12].(int64)
 		if !ok {
 			return out, false, ErrInvalid
 		}
@@ -507,4 +714,11 @@ func nilIfEmpty(v string) any {
 		return nil
 	}
 	return v
+}
+
+func nilIfNoProof(proof string, value int64) any {
+	if proof == "" {
+		return nil
+	}
+	return value
 }

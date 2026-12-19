@@ -196,6 +196,7 @@ func (s *Store) DeleteUser(ctx context.Context, collectionID, userID string, gua
 	}
 	statements := append(revocations, []rhiza.SQLStatement{
 		{SQL: "DELETE FROM login_collection_webauthn_credentials WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
+		{SQL: "DELETE FROM login_collection_mfa_evidence WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
 		{SQL: "DELETE FROM login_collection_webauthn_ceremonies WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
 		{SQL: "DELETE FROM login_collection_webauthn_users WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
 		{SQL: "DELETE FROM login_collection_external_links WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
@@ -265,8 +266,8 @@ func (s *Store) ChangePassword(ctx context.Context, collectionID, userID, sessio
 			"JOIN login_collection_users u ON u.id=s.user_id AND u.collection_id=s.collection_id " +
 			"JOIN login_collection_definitions d ON d.id=s.collection_id " +
 			"WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL " +
-			"AND s.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1",
-		Args:        []any{sessionDigest, collectionID, userID, now.UnixMilli()},
+			"AND s.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1 AND " + freshAccountManagementMFAGuard(),
+		Args:        []any{sessionDigest, collectionID, userID, now.UnixMilli(), now.UnixMilli()},
 		Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -300,10 +301,11 @@ func (s *Store) ChangePassword(ctx context.Context, collectionID, userID, sessio
 				WHERE id=? AND collection_id=? AND password_phc=? AND disabled=0 AND EXISTS (
 				SELECT 1 FROM login_collection_sessions s JOIN login_collection_definitions d ON d.id=s.collection_id
 				WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL
-				AND s.expires_at_unix_ms>? AND d.enabled=1 AND (?=0 OR s.reauth_until_unix_ms>?))`,
-			Args: []any{hashed, commitNow, userID, collectionID, phc, sessionDigest, collectionID, userID, commitNow, boolInt(needsReauth), commitNow}, ExpectedRowsAffected: &one},
+				AND s.expires_at_unix_ms>? AND d.enabled=1 AND (?=0 OR s.reauth_until_unix_ms>?) AND ` + freshAccountManagementMFAGuard() + `)`,
+			Args: []any{hashed, commitNow, userID, collectionID, phc, sessionDigest, collectionID, userID, commitNow, boolInt(needsReauth), commitNow, commitNow}, ExpectedRowsAffected: &one},
 		{SQL: "UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE collection_id=? AND user_id=? AND token_digest<>? AND revoked_at_unix_ms IS NULL", Args: []any{commitNow, collectionID, userID, sessionDigest}},
 		{SQL: "UPDATE login_collection_sessions SET reauth_until_unix_ms=0 WHERE token_digest=? AND collection_id=? AND user_id=? AND revoked_at_unix_ms IS NULL", Args: []any{sessionDigest, collectionID, userID}, ExpectedRowsAffected: &one},
+		{SQL: "DELETE FROM login_collection_mfa_evidence WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
 	}
 	revocations, err := oauth.UserTableSessionRevocationStatements(collectionID, userID, "", sessionDigest, time.UnixMilli(commitNow))
 	if err != nil {

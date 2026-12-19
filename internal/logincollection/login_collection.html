@@ -6,6 +6,7 @@
 {{if .Error}}<p class="auth-error" role="alert">{{.Error}}</p>{{end}}
 {{if .Notice}}<p role="status">{{.Notice}}</p>{{end}}
 {{if eq .Mode "account"}}
+{{if .PendingMFA}}<h1>{{.PendingMFATitle}}</h1>{{else}}
 <h1 class="auth-account-identifier">{{.User.Identifier}}</h1>
 <dl>{{range $field := .Collection.Fields}}<dt>{{if $field.Label}}{{$field.Label}}{{else}}{{$field.Name}}{{end}}</dt><dd>{{loginCollectionValue $.User.Fields $field.Name}}</dd>{{end}}</dl>
 {{if .PasswordEnabled}}
@@ -33,6 +34,7 @@
 <p role="status" id="table-email-status"></p>
 </section>
 {{end}}
+{{end}}
 {{if or .AccountPasskeys .Providers}}
 <section aria-labelledby="table-reauth-title">
 <h2 id="table-reauth-title">Confirm your identity</h2>
@@ -53,7 +55,8 @@
 {{if .AccountPasskeys}}
 <section aria-labelledby="table-passkeys-title">
 <h2 id="table-passkeys-title">Passkeys</h2>
-{{if .Passkeys}}<ul>{{range .Passkeys}}<li>{{.Name}} <button type="button" data-passkey-remove="{{.Name}}" aria-label="Remove passkey {{.Name}}">Remove</button></li>{{end}}</ul>{{end}}
+{{if and (eq (len .Passkeys) 1) (eq (len .Collection.TrustedMFAProviderIDs) 0)}}<p>Keep at least one passkey. An administrator can reset local MFA if you lose access.</p>{{end}}
+{{if .Passkeys}}<ul>{{range .Passkeys}}<li>{{.Name}} <button type="button" data-passkey-remove="{{.Name}}" aria-label="Remove passkey {{.Name}}"{{if and (eq (len $.Passkeys) 1) (eq (len $.Collection.TrustedMFAProviderIDs) 0)}} disabled{{end}}>Remove</button></li>{{end}}</ul>{{end}}
 <form id="table-passkey-register">
 <label>Passkey name<input name="name" required maxlength="64"></label>
 <button type="submit">Add passkey</button>
@@ -152,7 +155,7 @@
   const reauth = document.getElementById("table-passkey-reauth");
   const proofStatus = document.getElementById("table-reauth-status");
   const removals = [...document.querySelectorAll("[data-passkey-remove]")];
-  const controls = [login, reauth, registration?.querySelector("button"), ...removals].filter(Boolean);
+  const controls = [login, reauth, registration?.querySelector("button"), ...removals.filter(button => !button.disabled)].filter(Boolean);
 
   async function request(path, method, body, ceremony) {
     const headers = {"X-CSRF-Token": csrf};

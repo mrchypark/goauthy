@@ -129,7 +129,7 @@ func TestExchangedAccessTokenLifecycleAfterActorForcedLogout(t *testing.T) {
 	}
 	_, actorAfter := introspect(actor)
 	_, targetAfter := introspect(exchanged.AccessToken)
-	if actorAfter.Active || !targetAfter.Active || targetAfter.Subject != "logout-owner" || targetAfter.Actor["sub"] != "logout-actor" {
+	if actorAfter.Active || targetAfter.Active {
 		t.Fatalf("after actor logout: actor_active=%t target_active=%t target_sub=%q target_act=%#v", actorAfter.Active, targetAfter.Active, targetAfter.Subject, targetAfter.Actor)
 	}
 	countTokens := func() int64 {

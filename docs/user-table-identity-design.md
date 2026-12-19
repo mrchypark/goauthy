@@ -10,7 +10,7 @@ Existing user-authenticating managed clients migrate to `_admin`. The bootstrap 
 
 A service table has its own accounts, credentials, providers, registration rules, and direct sign-in sessions. An administrator must enable OIDC on the table before selecting it for a managed client. Enabling OIDC only makes the table eligible for selection.
 
-A service-table binding supports the authorization-code flow with PKCE and can coexist with refresh or client credentials. The Admin namespace supports the existing authentication flows. GoAuthy rejects service-table bindings with forced MFA, administrator group restrictions, or unsupported user grants. An operator must first move any bound clients before turning off OIDC on their table.
+A service-table binding supports authorization code with PKCE, refresh, device authorization, password, and same-table token exchange. Client credentials remain a machine flow with no user account. A table or client can require MFA; password grants cannot satisfy that requirement. Required groups and group prefixes refer to the selected table. An operator must first move any bound clients before turning off OIDC on their table.
 
 ## Authorization and claims
 
@@ -21,7 +21,7 @@ A service-table binding supports the authorization-code flow with PKCE and can c
 
 The issuer is shared. Admin subjects retain their existing values. Service-table subjects use the reserved form `ut:<table-id>:<account-id>`. Account identifiers are unique inside their source, so the same email address or username in two tables can refer to different accounts.
 
-Table-local claims include `email` and `email_verified` with the `email` scope for an email table, or `preferred_username` with the `profile` scope for a username table. Custom fields and global roles or groups are outside the service-table claim set.
+Table-local claims include `email` and `email_verified` with the `email` scope for an email table, or `preferred_username` with the `profile` scope for a username table. Roles and groups come from the selected table and use the existing scope and claims policy. A service role named `admin` does not grant access to GoAuthy administration. Global roles and groups are never imported by matching an email, account ID, or role name. Custom fields require an explicit supported claims mapping.
 
 ## Session lifecycle
 
@@ -30,3 +30,21 @@ A service-table OIDC session records the digest of the direct table session that
 Services that validate a signed JWT offline cannot observe server-side revocation until they process back-channel logout or the token expires. Services requiring immediate revocation must check token or session status online.
 
 See [User tables](user-tables.md) for the operator setup.
+
+## MFA assurance
+
+A table can require MFA with `force_mfa`. A client can add the same requirement. WebAuthn evidence must include user verification and is bound to the table, account, direct session, client, purpose, definition revision, and factor epoch. A passkey registration or a primary login method string is not MFA evidence.
+
+Fresh evidence lasts five minutes. An OIDC session captures the exact proof and its original authentication time. Successful MFA does not reduce the normal source-session lifetime to five minutes. Refresh and SSO do not renew the authentication time or extend the original session expiry. Factor changes and local MFA reset advance the factor epoch and invalidate previous assurance.
+
+`trusted_mfa_provider_ids` is an explicit subset of `provider_ids`. Upstream MFA requires the provider's validated assertion and configured MFA claim; merely enabling a provider does not trust it for MFA. A trusted MFA assertion must include a fresh signed `auth_time`; a newly issued token cannot renew an older authentication event. MFA provider buttons request upstream reauthentication. Registry provider changes are checked against their runtime version. Static provider configuration is fixed for each process. When replacing static claim mappings, revoke existing sessions or update the table trust policy to withdraw earlier assertions.
+
+Administrator local MFA reset revokes sessions and opens a 15-minute, one-use enrollment recovery window after primary reauthentication. It does not assert successful MFA or reset factors at an external identity provider.
+
+## Device approval and token exchange
+
+Device approval creates the table OIDC session in the same transaction as the approval. Polling consumes the captured SID rather than finding a newer factor proof. Approval therefore survives the five-minute freshness window while retaining the original session expiry, proof, and authentication time. Revocation or a new factor epoch invalidates that captured session.
+
+A same-table token exchange creates a target-client OIDC session. Its evidence keeps the source's authentication time, factor epoch, and expiry. It cannot import an account from another table. Exchanged tokens retain private, non-bearer references to the source and actor token records. Online acceptance checks those dependencies, including nested delegation, so revoking a source or actor invalidates its descendants. These references are excluded from public token claims.
+
+A direct login to a table with forced MFA initially creates a pending session. It can complete enrollment, reauthentication, and step-up, or sign out. Ordinary profile and bearer APIs require the captured direct-session MFA proof. The setup page hides profile fields, password changes, and session administration until MFA succeeds.

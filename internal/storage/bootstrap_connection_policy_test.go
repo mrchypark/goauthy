@@ -189,6 +189,75 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v127 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := migrateSchemaV128(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v128 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := MigrateUserTableMFASchema(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v129 state must not satisfy current readiness")
+	}
+	// This reduced v112 fixture did not need device grants before v130.
+	// Install their original schema before testing the later ALTER migrations.
+	if err := migrateSchemaV10(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrateSchemaV130(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v130 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := MigrateUserTableMFALifecycleSchema(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v131 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := MigrateUserTableMFAProviderTrustSchema(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v132 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := MigrateUserTableOIDCAssuranceSchema(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v133 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := MigrateUserTableDirectMFASessionSchema(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v134 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := MigrateUserTableDeviceAssuranceSchema(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := Ready(ctx, db); err != nil {
 		t.Fatal(err)
 	}

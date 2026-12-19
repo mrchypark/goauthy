@@ -16,6 +16,8 @@ An administrator creates a user table with one identifier mode and an ordered li
 - `provider_ids` selects up to 16 enabled login providers. Provider order controls the order of buttons on the table login and account pages.
 - At least one local authentication method or provider is required.
 - `registration_enabled` controls the public signup endpoint and signup page.
+- `force_mfa` requires an additional verified factor. A client may also require MFA. Forced MFA requires an available passkey or explicitly trusted provider path. Trusted upstream MFA requires a configured claim mapping and a fresh signed `auth_time`. For an `amr` array, a mapping such as path `$.amr[*]` and value `mfa` checks the signed array elements.
+- `trusted_mfa_provider_ids` explicitly trusts MFA assertions from selected `provider_ids`; it defaults to an empty list.
 - `oidc_enabled` allows a managed OIDC client to select the table. The default for service tables is `false`.
 - `fields` accepts `string`, `email`, `url`, `number`, `boolean`, `date`, and `select`.
 - A field can be required and can define `max_length` or select `options`.
@@ -68,7 +70,7 @@ Example user table creation:
 2. Open **OAuth clients** and edit the client. Set **User table** to the service table.
 3. Start a new authorization-code request with PKCE from that client. GoAuthy displays the selected table's sign-in page when authentication is needed.
 
-To configure the same binding through the API, set `"oidc_enabled": true` on the table definition and send `"user_table_id": "members"` in the client configuration at `/auth/v1/clients`. Set `"user_table_id": "_admin"` to use global accounts. Existing managed clients keep their Admin binding until you change it. A binding change takes effect when the next authorization request starts.
+To configure the same binding through the API, set `"oidc_enabled": true` on the table definition and send `"user_table_id": "members"` in the client configuration at `/auth/v1/clients`. Set `"user_table_id": "_admin"` to use global accounts. Existing managed clients keep their Admin binding until you change it. A binding change rotates the client generation and invalidates its previous tokens and OIDC sessions. Pending authorizations must match the current binding when they complete.
 
 ## Account administration
 
@@ -270,3 +272,25 @@ The signup page asks for the configured identifier and dynamic fields. It also a
 - Field names, types, lengths, select options, unknown fields, and required values are validated before writes.
 - A user table and its users are limited to its own path used at account creation and login.
 - Dynamic fields are profile data. They do not grant roles or bypass the existing RBAC boundary.
+
+## Roles, groups, and MFA administration
+
+Service roles and groups are separate for each table. They can have the same names as roles and groups in another table. They do not grant GoAuthy administration privileges. Manage them in **Service users**, or use these administrator endpoints:
+
+```text
+GET/POST        /auth/v1/user-tables/{collection_id}/roles
+GET/PUT/DELETE  /auth/v1/user-tables/{collection_id}/roles/{role_id}
+GET/POST        /auth/v1/user-tables/{collection_id}/groups
+GET/PUT/DELETE  /auth/v1/user-tables/{collection_id}/groups/{group_id}
+GET/PATCH       /auth/v1/user-tables/{collection_id}/users/{user_id}/memberships
+GET             /auth/v1/user-tables/{collection_id}/users/{user_id}/mfa
+POST            /auth/v1/user-tables/{collection_id}/users/{user_id}/mfa/reset
+```
+
+Membership PATCH replaces each supplied list with `{"roles":["role-name"]}` or `{"groups":["group-name"]}`; an omitted list is preserved. Role, group, and membership writes check the current revision within the transaction. Browser writes require the administrator CSRF token. Account and membership ownership are checked in the final transaction.
+
+Self-service factor removal keeps at least one local passkey unless the user has freshly verified a trusted upstream MFA alternative. Use the administrator recovery flow when the last factor is lost.
+
+**Reset local MFA** clears local passkeys, revokes account sessions, and permits one enrollment recovery for 15 minutes after primary reauthentication. It cannot reset an external provider's factors. Fresh MFA evidence lasts five minutes for step-up and sensitive changes; a successful MFA session retains the normal original source-session expiry. A pending login response omits the account profile until MFA succeeds.
+
+For device authorization, open `/auth/user-tables/{collection}/device/verify?user_code=...`. Sign-in returns to that table's pending review. Approval requires a separate confirmation and any required MFA. The approval captures its authentication session; later polling uses that exact event and does not select a newer proof. Table sessions and device review CSRF cookies cannot approve a request bound to another table.

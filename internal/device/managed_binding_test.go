@@ -58,3 +58,16 @@ func TestCreateWithoutBindingRejectsManagedID(t *testing.T) {
 		t.Fatalf("unbound managed creation error=%v", err)
 	}
 }
+
+func TestCreateWithServiceTableBinding(t *testing.T) {
+	t.Parallel()
+	ctx, store, db := testStore(t)
+	_, err := storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "managed-table-device", SQL: `INSERT INTO managed_oauth_clients(id,generation,revision,enabled,deleted,metadata_json) VALUES('table-device','gen-a',1,1,0,'{"user_table_id":"members"}')`})
+	if err != nil {
+		t.Fatal(err)
+	}
+	grant, err := store.CreateWithBinding(ctx, "table-device", []string{"goauthy.read"}, ClientBinding{ID: "table-device", Generation: "gen-a", Revision: 1, UserTableID: "members"}, time.UnixMilli(1_700_000_000_000).UTC())
+	if err != nil || grant.UserTableID != "members" {
+		t.Fatalf("service binding grant=%+v err=%v", grant, err)
+	}
+}

@@ -26,6 +26,9 @@ import (
 
 const tableWebAuthnCeremonyTTL = time.Minute
 
+const accountManagementMFAClientID = "account_management"
+const accountManagementMFAPurpose = "account_management"
+
 type WebAuthnCredential struct {
 	Name         string    `json:"name"`
 	Registered   time.Time `json:"registered_at"`
@@ -355,11 +358,33 @@ func (s *Store) BeginWebAuthnRegistration(ctx context.Context, collectionID stri
 	if s.webauthn == nil || !validPasskeyName(name) || len(sessionDigest) != 43 {
 		return nil, "", time.Time{}, ErrInvalid
 	}
-	if _, err := s.webauthnDefinition(ctx, collectionID); err != nil {
+	definition, err := s.webauthnDefinition(ctx, collectionID)
+	if err != nil {
 		return nil, "", time.Time{}, ErrUnauthorized
 	}
 	if !s.hasReauth(ctx, collectionID, user.ID, sessionDigest) {
 		return nil, "", time.Time{}, ErrUnauthorized
+	}
+	lifecycle, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT ever_enrolled,recovery_pending,recovery_until_unix_ms FROM login_collection_mfa_lifecycle WHERE collection_id=? AND user_id=?`, Args: []any{collectionID, user.ID}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return nil, "", time.Time{}, err
+	}
+	if len(lifecycle.Rows) > 0 {
+		if len(lifecycle.Rows) != 1 || len(lifecycle.Rows[0]) != 3 {
+			return nil, "", time.Time{}, ErrInvalid
+		}
+		ever, ok1 := lifecycle.Rows[0][0].(int64)
+		recovery, ok2 := lifecycle.Rows[0][1].(int64)
+		until, ok3 := lifecycle.Rows[0][2].(int64)
+		if !ok1 || !ok2 || !ok3 {
+			return nil, "", time.Time{}, ErrInvalid
+		}
+		if ever == 1 && !(recovery == 1 && until > s.now().UTC().UnixMilli()) {
+			valid, err := s.MFAEvidenceValid(ctx, collectionID, user.ID, sessionDigest, accountManagementMFAClientID, accountManagementMFAPurpose, definition.Revision)
+			if err != nil || !valid {
+				return nil, "", time.Time{}, ErrUnauthorized
+			}
+		}
 	}
 	account, err := s.webAuthnAccount(ctx, collectionID, user.ID, user.Identifier, true)
 	if err != nil {
@@ -428,11 +453,14 @@ func (s *Store) FinishWebAuthnRegistration(ctx context.Context, collectionID, us
 		RequestID: "table-wa-register-" + attempt,
 		Statements: []rhiza.SQLStatement{
 			consumeReauth(collectionID, userID, sessionDigest, now),
-			{SQL: "UPDATE login_collection_webauthn_ceremonies SET consumed_attempt=?,consumed_at_unix_ms=? WHERE code_digest=? AND collection_id=? AND purpose='register' AND user_id=? AND passkey_name=? AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>? AND EXISTS (SELECT 1 FROM login_collection_sessions s WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>?) AND EXISTS (SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.id=? AND d.id=? AND u.disabled=0 AND d.enabled=1 AND d.revision=?) AND NOT EXISTS (SELECT 1 FROM login_collection_webauthn_credentials c WHERE c.collection_id=? AND c.user_id=? AND (c.credential_id=? OR c.name=?))", Args: []any{attempt, now.UnixMilli(), ceremony.digest, collectionID, userID, name, sessionDigest, now.UnixMilli(), sessionDigest, collectionID, userID, now.UnixMilli(), userID, collectionID, definition.Revision, collectionID, userID, credentialID, name}, ExpectedRowsAffected: &one},
+			{SQL: "UPDATE login_collection_webauthn_ceremonies SET consumed_attempt=?,consumed_at_unix_ms=? WHERE code_digest=? AND collection_id=? AND purpose='register' AND user_id=? AND passkey_name=? AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>? AND EXISTS (SELECT 1 FROM login_collection_sessions s WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>?) AND EXISTS (SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id WHERE u.id=? AND d.id=? AND u.disabled=0 AND d.enabled=1 AND d.revision=?) AND (NOT EXISTS(SELECT 1 FROM login_collection_mfa_lifecycle l WHERE l.collection_id=? AND l.user_id=?) OR EXISTS(SELECT 1 FROM login_collection_mfa_lifecycle l WHERE l.collection_id=? AND l.user_id=? AND (l.ever_enrolled=0 OR (l.recovery_pending=1 AND l.recovery_until_unix_ms>?) OR EXISTS(SELECT 1 FROM login_collection_mfa_evidence e JOIN login_collection_definitions d ON d.id=e.collection_id WHERE e.collection_id=? AND e.user_id=? AND e.session_digest=? AND e.client_id=? AND e.purpose=? AND e.policy_revision=? AND e.mfa_epoch=l.epoch AND e.consumed_attempt IS NULL AND e.expires_at_unix_ms>? AND (" + storage.UserTableMFASourceGuard() + "))))) AND NOT EXISTS (SELECT 1 FROM login_collection_webauthn_credentials c WHERE c.collection_id=? AND c.user_id=? AND (c.credential_id=? OR c.name=?))", Args: []any{attempt, now.UnixMilli(), ceremony.digest, collectionID, userID, name, sessionDigest, now.UnixMilli(), sessionDigest, collectionID, userID, now.UnixMilli(), userID, collectionID, definition.Revision, collectionID, userID, collectionID, userID, now.UnixMilli(), collectionID, userID, sessionDigest, accountManagementMFAClientID, accountManagementMFAPurpose, definition.Revision, now.UnixMilli(), collectionID, userID, credentialID, name}, ExpectedRowsAffected: &one},
 			{SQL: "INSERT INTO login_collection_webauthn_credentials(collection_id,user_id,credential_id,name,credential_json,sign_count,user_verified,credential_version,registered_at_unix_ms,last_used_at_unix_ms) SELECT ?,?,?,?,?,?,?,0,?,? WHERE EXISTS (SELECT 1 FROM login_collection_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=? AND collection_id=? AND user_id=?)", Args: []any{collectionID, userID, credentialID, name, base64.RawURLEncoding.EncodeToString(sealed), int64(credential.Authenticator.SignCount), boolInt(credential.Flags.UserVerified), now.UnixMilli(), now.UnixMilli(), ceremony.digest, attempt, collectionID, userID}, ExpectedRowsAffected: &one},
+			{SQL: `INSERT OR REPLACE INTO login_collection_mfa_lifecycle(collection_id,user_id,epoch,ever_enrolled,recovery_pending,recovery_until_unix_ms,updated_at_unix_ms)
+				SELECT ?,?,COALESCE((SELECT epoch+1 FROM login_collection_mfa_lifecycle WHERE collection_id=? AND user_id=?),1),1,0,0,?
+				WHERE EXISTS(SELECT 1 FROM login_collection_webauthn_credentials WHERE collection_id=? AND user_id=? AND credential_id=?)`, Args: []any{collectionID, userID, collectionID, userID, now.UnixMilli(), collectionID, userID, credentialID}},
 		},
 	})
-	if err != nil || result.RowsAffected < 3 {
+	if err != nil || result.RowsAffected < 2 {
 		return ErrConflict
 	}
 	return nil
@@ -524,7 +552,15 @@ func (s *Store) finishWebAuthnAssertion(ctx context.Context, collectionID, flowD
 		{SQL: "UPDATE login_collection_webauthn_credentials SET credential_json=?,sign_count=?,credential_version=credential_version+1,last_used_at_unix_ms=? WHERE collection_id=? AND user_id=? AND credential_id=? AND sign_count=? AND credential_version=? AND EXISTS (SELECT 1 FROM login_collection_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=?)", Args: []any{base64.RawURLEncoding.EncodeToString(sealed), int64(credential.Authenticator.SignCount), now.UnixMilli(), collectionID, user.ID, credentialID, old, version, ceremony.digest, attempt}, ExpectedRowsAffected: &one},
 	}
 	if reauthDigest != "" {
+		_, managementProofDigest, proofErr := newToken()
+		if proofErr != nil {
+			return LoginSession{}, ErrInvalid
+		}
 		statements = append(statements, reauthGrant(collectionID, user.ID, reauthDigest, now))
+		statements = append(statements, rhiza.SQLStatement{SQL: `INSERT INTO login_collection_mfa_evidence(proof_digest,collection_id,user_id,session_digest,client_id,purpose,policy_revision,verified_at_unix_ms,expires_at_unix_ms,mfa_epoch)
+			SELECT ?,?,?,?,?,?,?,?, ?,l.epoch FROM login_collection_mfa_lifecycle l JOIN login_collection_definitions d ON d.id=l.collection_id
+			WHERE l.collection_id=? AND l.user_id=? AND d.revision=? AND d.enabled=1
+			AND EXISTS(SELECT 1 FROM login_collection_webauthn_ceremonies c WHERE c.code_digest=? AND c.consumed_attempt=?)`, Args: []any{managementProofDigest, collectionID, user.ID, reauthDigest, accountManagementMFAClientID, accountManagementMFAPurpose, definition.Revision, now.UnixMilli(), now.Add(tableMFAEvidenceTTL).UnixMilli(), collectionID, user.ID, definition.Revision, ceremony.digest, attempt}, ExpectedRowsAffected: &one})
 	} else {
 		statements = append(statements, rhiza.SQLStatement{SQL: "INSERT INTO login_collection_sessions(token_digest,collection_id,user_id,created_at_unix_ms,expires_at_unix_ms,auth_method) SELECT ?,?,?,?,?,'webauthn' WHERE EXISTS (SELECT 1 FROM login_collection_webauthn_ceremonies WHERE code_digest=? AND consumed_attempt=?)", Args: []any{tokenDigestValue, collectionID, user.ID, now.UnixMilli(), expires.UnixMilli(), ceremony.digest, attempt}, ExpectedRowsAffected: &one})
 	}
@@ -532,7 +568,7 @@ func (s *Store) finishWebAuthnAssertion(ctx context.Context, collectionID, flowD
 		RequestID:  "table-wa-login-" + attempt,
 		Statements: statements,
 	})
-	if err != nil || result.RowsAffected < 3 {
+	if err != nil || result.RowsAffected < 3+boolInt(reauthDigest != "") {
 		return LoginSession{}, ErrConflict
 	}
 	if reauthDigest != "" {
@@ -601,8 +637,23 @@ func (s *Store) DeleteWebAuthnCredential(ctx context.Context, collectionID, user
 		RequestID: "login-collection-webauthn-delete-" + randomID(),
 		Statements: []rhiza.SQLStatement{
 			consumeReauth(collectionID, userID, sessionDigest, s.now().UTC()),
-			{SQL: "DELETE FROM login_collection_webauthn_credentials WHERE collection_id=? AND user_id=? AND name=?",
-				Args: []any{collectionID, userID, name}, ExpectedRowsAffected: &one},
+			{SQL: `DELETE FROM login_collection_webauthn_credentials WHERE collection_id=? AND user_id=? AND name=?
+				AND (
+					EXISTS(SELECT 1 FROM login_collection_webauthn_credentials other WHERE other.collection_id=? AND other.user_id=? AND other.name<>?)
+					OR EXISTS(
+						SELECT 1 FROM login_collection_mfa_evidence e
+						JOIN login_collection_mfa_lifecycle l ON l.collection_id=e.collection_id AND l.user_id=e.user_id
+						JOIN login_collection_definitions d ON d.id=e.collection_id
+						WHERE e.collection_id=? AND e.user_id=? AND e.session_digest=?
+							AND e.client_id=? AND e.purpose=? AND e.source='upstream_provider'
+							AND e.policy_revision=d.revision AND e.mfa_epoch=l.epoch
+							AND e.consumed_attempt IS NULL AND e.expires_at_unix_ms>?
+							AND (` + storage.UserTableMFASourceGuard() + `)
+					)
+				)`,
+				Args: []any{collectionID, userID, name, collectionID, userID, name, collectionID, userID, sessionDigest, accountManagementMFAClientID, accountManagementMFAPurpose, s.now().UTC().UnixMilli()}, ExpectedRowsAffected: &one},
+			{SQL: "UPDATE login_collection_mfa_lifecycle SET epoch=epoch+1,ever_enrolled=1,updated_at_unix_ms=? WHERE collection_id=? AND user_id=? AND EXISTS(SELECT 1 FROM login_collection_mfa_evidence e JOIN login_collection_definitions d ON d.id=e.collection_id WHERE e.collection_id=? AND e.user_id=? AND e.session_digest=? AND e.client_id=? AND e.purpose=? AND e.policy_revision=d.revision AND e.mfa_epoch=login_collection_mfa_lifecycle.epoch AND e.consumed_attempt IS NULL AND e.expires_at_unix_ms>? AND (" + storage.UserTableMFASourceGuard() + "))", Args: []any{s.now().UTC().UnixMilli(), collectionID, userID, collectionID, userID, sessionDigest, accountManagementMFAClientID, accountManagementMFAPurpose, s.now().UTC().UnixMilli()}, ExpectedRowsAffected: &one},
+			{SQL: "DELETE FROM login_collection_mfa_evidence WHERE collection_id=? AND user_id=?", Args: []any{collectionID, userID}},
 		},
 	})
 	if err != nil {
