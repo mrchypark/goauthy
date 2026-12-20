@@ -78,16 +78,40 @@ func (h *Handler) LoginCollections(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	actor, ok := h.actor(w, r, r.Method == http.MethodPost)
+	if r.Method == http.MethodGet {
+		actor, guard, ok := h.userTableActor(w, r, "", false)
+		if !ok {
+			return
+		}
+		items, err := h.loginCollections.ListDefinitions(r.Context(), guard)
+		if err != nil {
+			h.loginCollectionResponse(w, nil, 0, http.StatusOK, err)
+			return
+		}
+		if _, hasAuth := r.Header["Authorization"]; !hasAuth {
+			isGlobal, allowed, mgErr := h.store.managedUserTables(r.Context(), actor)
+			if mgErr != nil {
+				h.unavailable(w)
+				return
+			}
+			if !isGlobal {
+				filtered := items[:0]
+				for _, item := range items {
+					if allowed[item.ID] {
+						filtered = append(filtered, item)
+					}
+				}
+				items = filtered
+			}
+		}
+		h.loginCollectionResponse(w, items, 0, http.StatusOK, nil)
+		return
+	}
+	actor, ok := h.actor(w, r, true)
 	if !ok {
 		return
 	}
 	guard := h.clientAuthority(r, actor, nil, "", apikey.Read)
-	if r.Method == http.MethodGet {
-		items, err := h.loginCollections.ListDefinitions(r.Context(), guard)
-		h.loginCollectionResponse(w, items, 0, http.StatusOK, err)
-		return
-	}
 	in, err := decodeLoginCollection(r, true)
 	if err != nil {
 		h.badRequest(w)
@@ -109,17 +133,21 @@ func (h *Handler) LoginCollection(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	actor, ok := h.actor(w, r, r.Method != http.MethodGet)
-	if !ok {
-		return
-	}
-	guard := h.clientAuthority(r, actor, nil, "", apikey.Read)
 	id := r.PathValue("collection_id")
 	if r.Method == http.MethodGet {
+		_, guard, ok := h.userTableActor(w, r, id, false)
+		if !ok {
+			return
+		}
 		item, err := h.loginCollections.GetDefinition(r.Context(), id, guard)
 		h.loginCollectionResponse(w, item, item.Revision, http.StatusOK, err)
 		return
 	}
+	actor, ok := h.actor(w, r, true)
+	if !ok {
+		return
+	}
+	guard := h.clientAuthority(r, actor, nil, "", apikey.Read)
 	revision, err := clientRevision(r)
 	if err != nil {
 		h.error(w, http.StatusPreconditionRequired, "If-Match revision required")

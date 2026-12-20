@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 )
 
 // UserTableRoles handles GET and POST table-local roles.
@@ -105,14 +106,23 @@ func (h *Handler) userTableEntity(w http.ResponseWriter, r *http.Request, group 
 	case http.MethodGet:
 		h.writeUserTableEntity(w, item)
 	case http.MethodDelete:
+		revision, revErr := clientRevision(r)
+		if revErr != nil {
+			h.error(w, http.StatusPreconditionRequired, "If-Match revision required")
+			return
+		}
+		if revision != item.Revision {
+			h.error(w, http.StatusConflict, "revision conflict")
+			return
+		}
 		if !emptyBody(r) {
 			h.badRequest(w)
 			return
 		}
 		if group {
-			err = h.store.DeleteUserTableGroup(r.Context(), tableID, id, item.Revision, guard)
+			err = h.store.DeleteUserTableGroup(r.Context(), tableID, id, revision, guard)
 		} else {
-			err = h.store.DeleteUserTableRole(r.Context(), tableID, id, item.Revision, guard)
+			err = h.store.DeleteUserTableRole(r.Context(), tableID, id, revision, guard)
 		}
 		if err != nil {
 			h.writeStoreError(w, err)
@@ -120,15 +130,24 @@ func (h *Handler) userTableEntity(w http.ResponseWriter, r *http.Request, group 
 		}
 		w.WriteHeader(http.StatusOK)
 	default:
+		revision, revErr := clientRevision(r)
+		if revErr != nil {
+			h.error(w, http.StatusPreconditionRequired, "If-Match revision required")
+			return
+		}
+		if revision != item.Revision {
+			h.error(w, http.StatusConflict, "revision conflict")
+			return
+		}
 		in, decodeErr := decodeRequest(w, r, !group)
 		if decodeErr != nil {
 			h.badRequest(w)
 			return
 		}
 		if group {
-			item, err = h.store.UpdateUserTableGroup(r.Context(), tableID, id, item.Revision, in.Name, in.Meta, guard)
+			item, err = h.store.UpdateUserTableGroup(r.Context(), tableID, id, revision, in.Name, in.Meta, guard)
 		} else {
-			item, err = h.store.UpdateUserTableRole(r.Context(), tableID, id, item.Revision, in.Name, in.Meta, guard)
+			item, err = h.store.UpdateUserTableRole(r.Context(), tableID, id, revision, in.Name, in.Meta, guard)
 		}
 		if err != nil {
 			h.writeStoreError(w, err)
@@ -219,6 +238,7 @@ func (h *Handler) writeUserTableEntities(w http.ResponseWriter, items []Entity) 
 	_ = json.NewEncoder(w).Encode(out)
 }
 func (h *Handler) writeUserTableEntity(w http.ResponseWriter, item Entity) {
+	w.Header().Set("ETag", `"`+strconv.FormatInt(item.Revision, 10)+`"`)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(userTableEntityResponse{item.ID, item.Name, item.Meta, item.Revision})
 }

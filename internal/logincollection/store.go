@@ -581,10 +581,14 @@ func (s *Store) DeleteDefinition(ctx context.Context, id string, revision int64,
 		Args: append([]any{id, revision}, append(args, id, id)...), ExpectedRowsAffected: &one,
 	}}
 	statements = append(statements, storage.UserTableRBACDefinitionDeleteStatements(id)...)
+	delegatedRole := "goauthy_admin:user_table:" + id
 	statements = append(statements,
 		rhiza.SQLStatement{SQL: "DELETE FROM login_collection_mfa_evidence WHERE collection_id=?", Args: []any{id}},
 		rhiza.SQLStatement{SQL: "DELETE FROM login_collection_webauthn_mfa_ceremonies WHERE collection_id=?", Args: []any{id}},
 		rhiza.SQLStatement{SQL: "DELETE FROM login_collection_mfa_lifecycle WHERE collection_id=?", Args: []any{id}},
+		rhiza.SQLStatement{SQL: "DELETE FROM login_collection_totp_credentials WHERE collection_id=?", Args: []any{id}},
+		rhiza.SQLStatement{SQL: "DELETE FROM rbac_user_roles WHERE role_id IN (SELECT id FROM rbac_roles WHERE name=?)", Args: []any{delegatedRole}},
+		rhiza.SQLStatement{SQL: "DELETE FROM rbac_roles WHERE name=?", Args: []any{delegatedRole}},
 	)
 	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-definition-delete-" + randomID(), Statements: statements})
 	if err != nil {

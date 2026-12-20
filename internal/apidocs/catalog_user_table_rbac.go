@@ -17,7 +17,7 @@ func addUserTableRBACOperations(doc *openapi3.T) {
 		if method != http.MethodGet {
 			security = &openapi3.SecurityRequirements{{"browserSession": {}, "csrfToken": {}}}
 		}
-		op := &openapi3.Operation{OperationID: id, Summary: summary, Description: "Requires a GoAuthy administrator browser session. All accounts, roles, groups, and memberships belong to the selected service table. Service roles do not grant GoAuthy management authority.", Tags: []string{"User tables"}, Security: security, Responses: openapi3.NewResponses()}
+		op := &openapi3.Operation{OperationID: id, Summary: summary, Description: "Requires a global GoAuthy administrator (goauthy_admin) or a table-scoped delegated _admin role (goauthy_admin:user_table:{collection_id}). All accounts, roles, groups, and memberships belong to the selected service table. Service roles do not grant GoAuthy management authority. Role and group PUT/DELETE require an If-Match revision header (428 when missing, 409 when stale).", Tags: []string{"User tables"}, Security: security, Responses: openapi3.NewResponses()}
 		for _, parameter := range []string{"collection_id", "id", "user_id"} {
 			if strings.Contains(path, "{"+parameter+"}") {
 				op.AddParameter(openapi3.NewPathParameter(parameter).WithSchema(str))
@@ -31,7 +31,7 @@ func addUserTableRBACOperations(doc *openapi3.T) {
 			result.WithJSONSchema(response)
 		}
 		op.AddResponse(http.StatusOK, result)
-		for _, status := range []int{400, 401, 404, 409, 503} {
+		for _, status := range []int{400, 401, 404, 409, 428, 503} {
 			op.AddResponse(status, openapi3.NewResponse().WithDescription(http.StatusText(status)))
 		}
 		doc.AddOperation(path, method, op)
