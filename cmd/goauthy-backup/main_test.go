@@ -382,21 +382,33 @@ func TestOperatorS3Roundtrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer sourceBucket.Close()
 			checkpointCurrent := path.Join(sourcePrefix, config.ClusterID, "checkpoint/CURRENT")
 			deadline := time.Now().Add(30 * time.Second)
+			ticker := time.NewTicker(100 * time.Millisecond)
 			for {
 				exists, err := sourceBucket.Exists(ctx, checkpointCurrent)
 				if err != nil {
+					ticker.Stop()
+					_ = sourceBucket.Close()
 					t.Fatal(err)
 				}
 				if exists {
+					ticker.Stop()
+					_ = sourceBucket.Close()
 					break
 				}
 				if time.Now().After(deadline) {
+					ticker.Stop()
+					_ = sourceBucket.Close()
 					t.Fatalf("timed out waiting for certified checkpoint at %s", checkpointCurrent)
 				}
-				time.Sleep(100 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					ticker.Stop()
+					_ = sourceBucket.Close()
+					t.Fatal(ctx.Err())
+				case <-ticker.C:
+				}
 			}
 			execute("suffix", `INSERT INTO backup_markers VALUES ('suffix')`)
 		}

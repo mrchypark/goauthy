@@ -157,7 +157,7 @@ func (h *deviceGrantHandler) HandleTokenEndpointRequest(ctx context.Context, req
 	session.Subject, session.Username = result.Subject, result.Subject
 	priorExtra := session.Extra
 	session.Extra = map[string]interface{}{deviceCodeExtra: deviceCode, deviceClaimExtra: result.ClaimToken, deviceMFAVerifiedExtra: result.MFAVerified}
-	for _, key := range []string{oidcSessionIDExtra, oidcAuthMethodExtra} {
+	for _, key := range []string{oidcSessionIDExtra, oidcAuthMethodExtra, oidcAuthTimeExtra} {
 		if value, exists := priorExtra[key]; exists {
 			session.Extra[key] = value
 		}

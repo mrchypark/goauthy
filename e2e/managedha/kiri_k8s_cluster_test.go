@@ -640,12 +640,20 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	chart := filepath.Join(moduleDir, "deploy", "helm", "rhiza-operator")
 	k.operatorInstalled = true
 	install := k.helmArgs("install", "rhiza", chart, "--wait", "--timeout", "2m")
+	const pinnedRhizaOperatorImage = "ghcr.io/mrchypark/rhiza-operator@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375"
+	opImg := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_OPERATOR_IMAGE"))
 	if k.guarded {
-		if opImg := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_OPERATOR_IMAGE")); opImg != "" {
-			if repo, digest, ok := strings.Cut(opImg, "@"); ok {
-				install = append(install, "--set-string", "image.repository="+repo, "--set-string", "image.tag=local@"+digest)
+		if opImg != "" {
+			name, digest, hasDigest := strings.Cut(opImg, "@")
+			repo, tag := name, "local"
+			if slash := strings.LastIndex(name, "/"); slash < strings.LastIndex(name, ":") {
+				idx := strings.LastIndex(name, ":")
+				repo, tag = name[:idx], name[idx+1:]
+			}
+			if hasDigest {
+				install = append(install, "--set-string", "image.repository="+repo, "--set-string", "image.tag="+tag+"@"+digest)
 			} else {
-				install = append(install, "--set-string", "image.tag="+opImg)
+				install = append(install, "--set-string", "image.repository="+repo, "--set-string", "image.tag="+tag)
 			}
 		} else {
 			install = append(install, "--set-string", "image.tag=v0.48.5@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375")
@@ -708,8 +716,8 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	rendered = strings.ReplaceAll(rendered, `node-role.kubernetes.io/control-plane: ""`, `node-role.kubernetes.io/control-plane: "true"`)
 	rendered = replaceBoundedToken(rendered, "/var/lib/goauthy-versity-data", k.hostDataDir, nil, func(next byte) bool { return !isTokenIdentChar(next) })
 	rendered = replaceBoundedToken(rendered, "goauthy:e2e", k.image, nil, func(next byte) bool { return !isTokenIdentChar(next) })
-	if opImg := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_OPERATOR_IMAGE")); opImg != "" {
-		rendered = strings.ReplaceAll(rendered, "ghcr.io/mrchypark/rhiza-operator@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375", opImg)
+	if k.guarded && opImg != "" {
+		rendered = strings.ReplaceAll(rendered, pinnedRhizaOperatorImage, opImg)
 	}
 	rendered = replaceBoundedToken(rendered, "http://127.0.0.1:18080", fmt.Sprintf("http://127.0.0.1:%d", k.basePort), nil, func(next byte) bool { return next < '0' || next > '9' })
 

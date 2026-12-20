@@ -25,7 +25,10 @@ func (s *Store) ActivateDirectSessionMFA(ctx context.Context, tableID, userID, s
 		WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>?
 		AND EXISTS(SELECT 1 FROM login_collection_mfa_evidence e JOIN login_collection_definitions d ON d.id=e.collection_id JOIN login_collection_mfa_lifecycle l ON l.collection_id=e.collection_id AND l.user_id=e.user_id AND l.epoch=e.mfa_epoch
 		WHERE e.proof_digest=? AND e.collection_id=s.collection_id AND e.user_id=s.user_id AND e.session_digest=s.token_digest AND e.client_id=? AND e.purpose=? AND e.policy_revision=? AND e.consumed_attempt IS NULL AND e.expires_at_unix_ms>? AND d.revision=? AND (` + storage.UserTableMFASourceGuard() + `))`, Args: []any{proofDigest, proofDigest, revision, proofDigest, proofDigest, sessionDigest, tableID, userID, now, proofDigest, directSessionMFAClientID, directSessionMFAPurpose, revision, now, revision}, ExpectedRowsAffected: &one}}})
-	if err != nil || result.RowsAffected != 1 {
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected != 1 {
 		return ErrUnauthorized
 	}
 	return nil
@@ -39,14 +42,27 @@ func (s *Store) ActivateDirectSessionMFAFromBinding(ctx context.Context, tableID
 	}
 	now := s.now().UTC().UnixMilli()
 	one := int64(1)
+	validEvidence := `SELECT e.proof_digest FROM login_collection_mfa_evidence e JOIN login_collection_definitions d ON d.id=e.collection_id JOIN login_collection_mfa_lifecycle l ON l.collection_id=e.collection_id AND l.user_id=e.user_id AND l.epoch=e.mfa_epoch WHERE e.collection_id=s.collection_id AND e.user_id=s.user_id AND e.session_digest=s.token_digest AND e.client_id=? AND e.purpose=? AND e.policy_revision=? AND e.consumed_attempt IS NULL AND e.expires_at_unix_ms>? AND d.revision=? AND (` + storage.UserTableMFASourceGuard() + `) ORDER BY e.verified_at_unix_ms DESC, e.proof_digest DESC LIMIT 1`
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "table-direct-bind-" + randomID(), Statements: []rhiza.SQLStatement{{SQL: `UPDATE login_collection_sessions AS s SET
-		mfa_proof_digest=(SELECT e.proof_digest FROM login_collection_mfa_evidence e WHERE e.collection_id=s.collection_id AND e.user_id=s.user_id AND e.session_digest=s.token_digest AND e.client_id=? AND e.purpose=? AND e.policy_revision=? ORDER BY e.verified_at_unix_ms DESC LIMIT 1),
-		mfa_epoch=(SELECT e.mfa_epoch FROM login_collection_mfa_evidence e WHERE e.collection_id=s.collection_id AND e.user_id=s.user_id AND e.session_digest=s.token_digest AND e.client_id=? AND e.purpose=? AND e.policy_revision=? ORDER BY e.verified_at_unix_ms DESC LIMIT 1),
-		mfa_policy_revision=?,mfa_authenticated_at_unix_ms=(SELECT e.verified_at_unix_ms FROM login_collection_mfa_evidence e WHERE e.collection_id=s.collection_id AND e.user_id=s.user_id AND e.session_digest=s.token_digest AND e.client_id=? AND e.purpose=? AND e.policy_revision=? ORDER BY e.verified_at_unix_ms DESC LIMIT 1),
-		mfa_source=(SELECT e.source FROM login_collection_mfa_evidence e WHERE e.collection_id=s.collection_id AND e.user_id=s.user_id AND e.session_digest=s.token_digest AND e.client_id=? AND e.purpose=? AND e.policy_revision=? ORDER BY e.verified_at_unix_ms DESC LIMIT 1)
+		mfa_proof_digest=(` + validEvidence + `),
+		mfa_epoch=(SELECT e.mfa_epoch FROM login_collection_mfa_evidence e WHERE e.proof_digest=(` + validEvidence + `)),
+		mfa_policy_revision=?,
+		mfa_authenticated_at_unix_ms=(SELECT e.verified_at_unix_ms FROM login_collection_mfa_evidence e WHERE e.proof_digest=(` + validEvidence + `)),
+		mfa_source=(SELECT e.source FROM login_collection_mfa_evidence e WHERE e.proof_digest=(` + validEvidence + `))
 		WHERE s.token_digest=? AND s.collection_id=? AND s.user_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>?
-		AND EXISTS(SELECT 1 FROM login_collection_mfa_evidence e JOIN login_collection_definitions d ON d.id=e.collection_id JOIN login_collection_mfa_lifecycle l ON l.collection_id=e.collection_id AND l.user_id=e.user_id AND l.epoch=e.mfa_epoch WHERE e.collection_id=s.collection_id AND e.user_id=s.user_id AND e.session_digest=s.token_digest AND e.client_id=? AND e.purpose=? AND e.policy_revision=? AND e.consumed_attempt IS NULL AND e.expires_at_unix_ms>? AND d.revision=? AND (` + storage.UserTableMFASourceGuard() + `))`, Args: []any{clientID, purpose, revision, clientID, purpose, revision, revision, clientID, purpose, revision, clientID, purpose, revision, sessionDigest, tableID, userID, now, clientID, purpose, revision, now, revision}, ExpectedRowsAffected: &one}}})
-	if err != nil || result.RowsAffected != 1 {
+		AND EXISTS(` + validEvidence + `)`, Args: []any{
+		clientID, purpose, revision, now, revision,
+		clientID, purpose, revision, now, revision,
+		revision,
+		clientID, purpose, revision, now, revision,
+		clientID, purpose, revision, now, revision,
+		sessionDigest, tableID, userID, now,
+		clientID, purpose, revision, now, revision,
+	}, ExpectedRowsAffected: &one}}})
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected != 1 {
 		return ErrUnauthorized
 	}
 	return nil
