@@ -373,9 +373,30 @@ func TestOperatorS3Roundtrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			db = nil
+			config.CheckpointInterval = time.Second
 			db, err = rhiza.Open(ctx, config)
 			if err != nil {
 				t.Fatal(err)
+			}
+			sourceBucket, err := storage.OpenObjectStore(ctx, config)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer sourceBucket.Close()
+			checkpointCurrent := path.Join(sourcePrefix, config.ClusterID, "checkpoint/CURRENT")
+			deadline := time.Now().Add(30 * time.Second)
+			for {
+				exists, err := sourceBucket.Exists(ctx, checkpointCurrent)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if exists {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("timed out waiting for certified checkpoint at %s", checkpointCurrent)
+				}
+				time.Sleep(100 * time.Millisecond)
 			}
 			execute("suffix", `INSERT INTO backup_markers VALUES ('suffix')`)
 		}

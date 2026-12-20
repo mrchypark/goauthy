@@ -641,7 +641,15 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	k.operatorInstalled = true
 	install := k.helmArgs("install", "rhiza", chart, "--wait", "--timeout", "2m")
 	if k.guarded {
-		install = append(install, "--set-string", "image.tag=v0.42.0@sha256:9bd976284b827b1f0936fd530de37df9c6df350e21dfbbe6664705e2ff1a5888")
+		if opImg := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_OPERATOR_IMAGE")); opImg != "" {
+			if repo, digest, ok := strings.Cut(opImg, "@"); ok {
+				install = append(install, "--set-string", "image.repository="+repo, "--set-string", "image.tag=local@"+digest)
+			} else {
+				install = append(install, "--set-string", "image.tag="+opImg)
+			}
+		} else {
+			install = append(install, "--set-string", "image.tag=v0.48.5@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375")
+		}
 	}
 	runCmdOut(k.t, 150*time.Second, k.root, "helm", install...)
 	k.waitForCRDEstablished("rhizaclusters.rhiza.mrchypark.dev", 60*time.Second)
@@ -700,6 +708,9 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	rendered = strings.ReplaceAll(rendered, `node-role.kubernetes.io/control-plane: ""`, `node-role.kubernetes.io/control-plane: "true"`)
 	rendered = replaceBoundedToken(rendered, "/var/lib/goauthy-versity-data", k.hostDataDir, nil, func(next byte) bool { return !isTokenIdentChar(next) })
 	rendered = replaceBoundedToken(rendered, "goauthy:e2e", k.image, nil, func(next byte) bool { return !isTokenIdentChar(next) })
+	if opImg := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_OPERATOR_IMAGE")); opImg != "" {
+		rendered = strings.ReplaceAll(rendered, "ghcr.io/mrchypark/rhiza-operator@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375", opImg)
+	}
 	rendered = replaceBoundedToken(rendered, "http://127.0.0.1:18080", fmt.Sprintf("http://127.0.0.1:%d", k.basePort), nil, func(next byte) bool { return next < '0' || next > '9' })
 
 	manifestFile := filepath.Join(k.tempDir, "rendered-managed-ha.yaml")

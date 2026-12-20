@@ -228,8 +228,12 @@ func TestScheduledBackupRuntimeS3(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if runtime, err := newScheduledBackupRuntime(ctx, denied); err == nil {
-		_ = runtime.Close()
+	deniedRuntime, err := newScheduledBackupRuntime(ctx, denied)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := deniedRuntime.ensureReady(ctx); err == nil {
+		_ = deniedRuntime.Close()
 		t.Fatal("accepted old catalog record without old trusted key")
 	}
 

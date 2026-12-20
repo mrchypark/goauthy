@@ -9,16 +9,12 @@ stringData:
     {
       "ApplicationProtocol": "rhiza-managed-request-append-only/v1",
       "EvidenceFormat": "rhiza-managed-request-append-only/v1",
-      "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:9bd976284b827b1f0936fd530de37df9c6df350e21dfbbe6664705e2ff1a5888",
-      "EmbeddedRuntime": true,
+      "InitImage": "ghcr.io/mrchypark/rhiza-operator@sha256:d7328d03c64590e9d8c15055c9beb7468194fa51955aae0ca0ff35282991c375",
+      "WriterImage": "goauthy:e2e",
+      "Service": "goauthy-client",
+      "Policy": {"failureGraceSeconds": 120, "cooldownSeconds": 600, "maxRecoveriesPerDay": 1},
       "PeerPort": 8444,
       "ProfileSecretName": "runtime",
-      "GuardOnly": {
-        "Version": "before-ack-guard-v1",
-        "WriterImage": "goauthy:e2e",
-        "Service": "goauthy-client",
-        "Policy": {"failureGraceSeconds": 120, "cooldownSeconds": 600, "maxRecoveriesPerDay": 1}
-      },
       "Storage": {
         "enable_reconfiguration": true,
         "admin_token": "GUARD_ADMIN_TOKEN",

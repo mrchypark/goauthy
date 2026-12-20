@@ -26,7 +26,7 @@ import (
 )
 
 const legacy = "v0.30.3"
-const current = "v0.42.0"
+const current = "v0.48.5"
 const header = "GoAuthy logical migration v1\nschema=127\nsource=rhiza-v0.30.3\n"
 const usage = "goauthy-migrate inspect | export --output FILE --key-file RECIPIENTS | {import|verify} --input FILE --key-file IDENTITIES --sha256 HEX"
 

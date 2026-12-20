@@ -82,8 +82,8 @@ func TestEmbeddedGuardProfile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !profile.EmbeddedRuntime || profile.GuardOnly == nil || profile.GuardOnly.WriterImage != image {
-		t.Fatal("missing guarded embedded writer")
+	if !profile.HasGuardProfile() || profile.WriterImage != image {
+		t.Fatal("missing guarded writer profile")
 	}
 	for _, invalid := range []string{strings.Replace(raw, image, "goauthy:latest", 1), strings.Replace(raw, "\"before-ack\"", "\"async\"", 1)} {
 		if _, err := operator.DecodeV1Alpha2RuntimeProfile(strings.NewReader(invalid)); err == nil {
