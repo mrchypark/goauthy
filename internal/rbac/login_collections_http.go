@@ -78,16 +78,33 @@ func (h *Handler) LoginCollections(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	actor, ok := h.actor(w, r, r.Method == http.MethodPost)
+	if r.Method == http.MethodGet {
+		access, ok := h.userTableActor(w, r, "", false)
+		if !ok {
+			return
+		}
+		items, err := h.loginCollections.ListDefinitions(r.Context(), access.guard)
+		if err != nil {
+			h.loginCollectionResponse(w, nil, 0, http.StatusOK, err)
+			return
+		}
+		if !access.isGlobal {
+			filtered := items[:0]
+			for _, item := range items {
+				if access.allowed[item.ID] {
+					filtered = append(filtered, item)
+				}
+			}
+			items = filtered
+		}
+		h.loginCollectionResponse(w, items, 0, http.StatusOK, nil)
+		return
+	}
+	actor, ok := h.actor(w, r, true)
 	if !ok {
 		return
 	}
 	guard := h.clientAuthority(r, actor, nil, "", apikey.Read)
-	if r.Method == http.MethodGet {
-		items, err := h.loginCollections.ListDefinitions(r.Context(), guard)
-		h.loginCollectionResponse(w, items, 0, http.StatusOK, err)
-		return
-	}
 	in, err := decodeLoginCollection(r, true)
 	if err != nil {
 		h.badRequest(w)
@@ -109,17 +126,21 @@ func (h *Handler) LoginCollection(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	actor, ok := h.actor(w, r, r.Method != http.MethodGet)
+	id := r.PathValue("collection_id")
+	if r.Method == http.MethodGet {
+		access, ok := h.userTableActor(w, r, id, false)
+		if !ok {
+			return
+		}
+		item, err := h.loginCollections.GetDefinition(r.Context(), id, access.guard)
+		h.loginCollectionResponse(w, item, item.Revision, http.StatusOK, err)
+		return
+	}
+	actor, ok := h.actor(w, r, true)
 	if !ok {
 		return
 	}
 	guard := h.clientAuthority(r, actor, nil, "", apikey.Read)
-	id := r.PathValue("collection_id")
-	if r.Method == http.MethodGet {
-		item, err := h.loginCollections.GetDefinition(r.Context(), id, guard)
-		h.loginCollectionResponse(w, item, item.Revision, http.StatusOK, err)
-		return
-	}
 	revision, err := clientRevision(r)
 	if err != nil {
 		h.error(w, http.StatusPreconditionRequired, "If-Match revision required")
@@ -177,11 +198,10 @@ func (h *Handler) LoginCollectionUsers(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	actor, ok := h.actor(w, r, false)
+	guard, ok := h.loginCollectionUserGuard(w, r)
 	if !ok {
 		return
 	}
-	guard := h.clientAuthority(r, actor, nil, "", apikey.Read)
 	users, err := h.loginCollections.ListUsers(r.Context(), r.PathValue("collection_id"), guard)
 	h.loginCollectionResponse(w, users, 0, http.StatusOK, err)
 }

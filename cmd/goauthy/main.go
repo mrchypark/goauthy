@@ -62,6 +62,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/securefile"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/goauthy/internal/tlsconfig"
+	"github.com/mrchypark/goauthy/internal/totp"
 	"github.com/mrchypark/goauthy/internal/tracing"
 	"github.com/mrchypark/goauthy/internal/ui"
 	"github.com/mrchypark/goauthy/internal/upstreamprovider"
@@ -1613,6 +1614,107 @@ func run() (err error) {
 		handler.HandleFunc("POST "+prefix+"/email/verify", loginCollectionHandler.VerifyEmailAPI)
 	}
 	loginCollectionHandler.MountWebAuthnRoutes(handler)
+	totpStore := totp.NewStore(db, keyring)
+	loginCollectionHandler.MountTOTPRoutes(handler, totpStore, issuer)
+	adminTOTP := &totp.HTTPHandler{
+		Store:      totpStore,
+		IssuerPath: issuerBasePath,
+		BasePath:   func(totp.Scope) string { return issuerBasePath + "/account/totp" },
+		ReturnURL:  func(totp.Scope) string { return issuerBasePath + "/account" },
+		Resolve: func(r *http.Request) (totp.SessionIdentity, error) {
+			cookieName, err := browser.CookieName(issuer)
+			if err != nil {
+				return totp.SessionIdentity{}, err
+			}
+			cookie, err := r.Cookie(cookieName)
+			if err != nil || cookie.Value == "" {
+				return totp.SessionIdentity{}, errors.New("missing session")
+			}
+			session, err := browserStore.LoadSessionForPeer(r.Context(), cookie.Value, browser.PeerIPFromContext(r.Context()))
+			if err != nil || !session.Authenticated() || identityStore.ValidateSubject(r.Context(), session.Subject) != nil {
+				return totp.SessionIdentity{}, errors.New("invalid session")
+			}
+			csrf, err := browser.DeriveCSRFToken(cookie.Value)
+			if err != nil {
+				return totp.SessionIdentity{}, err
+			}
+			return totp.SessionIdentity{
+				Scope:            totp.AdminScope,
+				UserID:           session.Subject,
+				AccountLabel:     session.Subject,
+				Issuer:           issuer,
+				SessionDigest:    session.ID,
+				CSRF:             csrf,
+				MFAAuthenticated: session.AuthenticationMethod == "mfa",
+			}, nil
+		},
+		VerifyCSRF: func(r *http.Request, _ totp.SessionIdentity) bool {
+			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+				return false
+			}
+			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+				expected := ""
+				if issuerURL != nil && issuerURL.Scheme != "" && issuerURL.Host != "" {
+					expected = issuerURL.Scheme + "://" + issuerURL.Host
+				}
+				if expected == "" || !strings.EqualFold(strings.TrimRight(origin, "/"), expected) {
+					return false
+				}
+			}
+			cookieName, err := browser.CookieName(issuer)
+			if err != nil {
+				return false
+			}
+			cookie, err := r.Cookie(cookieName)
+			if err != nil || cookie.Value == "" {
+				return false
+			}
+			token := r.Header.Get("X-CSRF-Token")
+			if token == "" {
+				_ = r.ParseForm()
+				token = r.PostFormValue("csrf_token")
+			}
+			return browser.ValidateCSRFToken(cookie.Value, token) == nil
+		},
+		AllowAttempt: func(r *http.Request, _ totp.SessionIdentity) bool {
+			peer := browser.PeerIPFromContext(r.Context())
+			if peer == "" {
+				var ok bool
+				peer, ok = loginpolicy.PeerIP(r.RemoteAddr)
+				if !ok {
+					return false
+				}
+			}
+			allowed, err := loginPolicyStore.Allow(r.Context(), peer, time.Now().UTC())
+			return err == nil && allowed
+		},
+		RequireStepUpForEnroll: func(r *http.Request, id totp.SessionIdentity) bool {
+			if id.MFAAuthenticated {
+				return true
+			}
+			if passkeyService != nil {
+				creds, err := passkeyService.List(r.Context(), id.UserID)
+				if err != nil || len(creds) > 0 {
+					return false
+				}
+			}
+			return true
+		},
+		OnVerified: func(ctx context.Context, id totp.SessionIdentity, _ int64) error {
+			return browserStore.PromoteSessionToMFA(ctx, id.SessionDigest, id.UserID)
+		},
+		OnDisabled: func(ctx context.Context, id totp.SessionIdentity) error {
+			return browserStore.RevokeMFASessionsForSubject(ctx, id.UserID)
+		},
+	}
+	for _, prefix := range []string{"/account/totp", "/auth/v1/account/totp"} {
+		handler.HandleFunc("GET "+prefix, adminTOTP.ServeStatus)
+		handler.HandleFunc("DELETE "+prefix, adminTOTP.ServeDisable)
+		handler.HandleFunc("POST "+prefix+"/enroll", adminTOTP.ServeEnroll)
+		handler.HandleFunc("POST "+prefix+"/confirm", adminTOTP.ServeConfirm)
+		handler.HandleFunc("POST "+prefix+"/verify", adminTOTP.ServeVerify)
+		handler.HandleFunc("POST "+prefix+"/disable", adminTOTP.ServeDisable)
+	}
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection}/me", loginCollectionHandler.MeAPI)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/logout", loginCollectionHandler.LogoutAPI)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/signup", loginCollectionHandler.SignupPage)
@@ -1627,6 +1729,7 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/user-tables/{collection}/device/verify", loginCollectionHandler.DeviceVerificationHandler(deviceStore, deviceHandler))
 	handler.HandleFunc("POST /auth/user-tables/{collection}/device/mfa/start", loginCollectionHandler.DeviceMFAAction(deviceStore, "start"))
 	handler.HandleFunc("POST /auth/user-tables/{collection}/device/mfa/finish", loginCollectionHandler.DeviceMFAAction(deviceStore, "finish"))
+	handler.HandleFunc("POST /auth/user-tables/{collection}/device/mfa/totp", loginCollectionHandler.DeviceMFAAction(deviceStore, "totp"))
 	handler.HandleFunc("GET /auth/user-tables/{collection}/device/provider/{provider}/start", loginCollectionHandler.DeviceProviderStart(deviceStore))
 	handler.HandleFunc("POST /auth/user-tables/{collection}/{mode}", loginCollectionHandler.SubmitForm)
 	handler.HandleFunc("POST /auth/user-tables/{collection}/sessions/{session_id}", loginCollectionHandler.RevokeSessionPage)

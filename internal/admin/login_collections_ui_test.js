@@ -25,7 +25,7 @@ const ctx = {
   location: {href: ''},
   GoAuthyI18n: {t: (key, values = {}) => key.replace(/\{(\w+)\}/g, (_, name) => Object.hasOwn(values, name) ? String(values[name]) : `{${name}}`)},
   document: {getElementById: element, createElement: () => (createdPanel = {id: '', innerHTML: ''}), querySelectorAll: selector => {
-    if (selector.includes('login-collection-method')) return ['password', 'api-key', 'passkey', 'email-otp'].map(name => element('login-collection-method-' + name)).filter(box => box.checked && !box.disabled);
+    if (selector.includes('login-collection-method')) return ['password', 'api-key', 'passkey', 'email-otp', 'totp'].map(name => element('login-collection-method-' + name)).filter(box => box.checked && !box.disabled);
     if (selector.includes('data-login-provider-mfa-trust')) {
       const box = element('login-provider-mfa-trust-google');
       return selector.includes(':checked') ? (box.checked && !box.disabled ? [box] : []) : [box];

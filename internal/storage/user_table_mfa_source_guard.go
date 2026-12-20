@@ -5,7 +5,7 @@ package storage
 // Upstream evidence requires current table trust and the immutable, non-secret
 // provider configuration snapshot captured during signed ID-token validation.
 func UserTableMFASourceGuard() string {
-	return `(e.source='webauthn' OR (
+	return `(e.source IN ('webauthn','totp') OR (
 		e.source='upstream_provider'
 		AND e.provider_id IS NOT NULL
 		AND e.provider_snapshot_json IS NOT NULL

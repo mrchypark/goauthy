@@ -69,11 +69,25 @@ func TestUserTableRBACHTTPCRUDMembershipAndGlobalIsolation(t *testing.T) {
 		t.Fatalf("membership=%d %s", membershipRes.Code, membershipRes.Body.String())
 	}
 	paths["id"] = role.ID
+	noIfMatchReq := authCollectionRequestWithPath(http.MethodPut, "/auth/v1/user-tables/members/roles/"+role.ID, `{"role":"writer"}`, cookie, csrf, paths)
+	noIfMatchRes := httptest.NewRecorder()
+	h.UserTableRole(noIfMatchRes, noIfMatchReq)
+	if noIfMatchRes.Code != http.StatusPreconditionRequired {
+		t.Fatalf("rename missing If-Match=%d body=%s", noIfMatchRes.Code, noIfMatchRes.Body.String())
+	}
 	renameReq := authCollectionRequestWithPath(http.MethodPut, "/auth/v1/user-tables/members/roles/"+role.ID, `{"role":"writer"}`, cookie, csrf, paths)
+	renameReq.Header.Set("If-Match", `"1"`)
 	renameRes := httptest.NewRecorder()
 	h.UserTableRole(renameRes, renameReq)
 	if renameRes.Code != http.StatusOK || !strings.Contains(renameRes.Body.String(), `"revision":2`) {
 		t.Fatalf("rename=%d %s", renameRes.Code, renameRes.Body.String())
+	}
+	staleReq := authCollectionRequestWithPath(http.MethodPut, "/auth/v1/user-tables/members/roles/"+role.ID, `{"role":"stale"}`, cookie, csrf, paths)
+	staleReq.Header.Set("If-Match", `"1"`)
+	staleRes := httptest.NewRecorder()
+	h.UserTableRole(staleRes, staleReq)
+	if staleRes.Code != http.StatusConflict {
+		t.Fatalf("rename stale If-Match=%d body=%s", staleRes.Code, staleRes.Body.String())
 	}
 	readReq := authCollectionRequestWithPath(http.MethodGet, "/auth/v1/user-tables/members/users/"+user.ID+"/memberships", "", cookie, "", paths)
 	readRes := httptest.NewRecorder()
@@ -83,6 +97,7 @@ func TestUserTableRBACHTTPCRUDMembershipAndGlobalIsolation(t *testing.T) {
 	}
 	paths["id"] = group.ID
 	deleteReq := authCollectionRequestWithPath(http.MethodDelete, "/auth/v1/user-tables/members/groups/"+group.ID, "", cookie, csrf, paths)
+	deleteReq.Header.Set("If-Match", `"1"`)
 	deleteRes := httptest.NewRecorder()
 	h.UserTableGroup(deleteRes, deleteReq)
 	if deleteRes.Code != http.StatusOK {

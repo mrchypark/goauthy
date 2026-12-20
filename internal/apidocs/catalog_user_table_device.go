@@ -14,6 +14,7 @@ func addUserTableDeviceOperations(doc *openapi3.T) {
 		{"POST", prefix + "/verify", "Approve or deny a reviewed device request"},
 		{"POST", prefix + "/mfa/start", "Begin table device MFA"},
 		{"POST", prefix + "/mfa/finish", "Finish table device MFA"},
+		{"POST", prefix + "/mfa/totp", "Verify table device TOTP MFA"},
 		{"GET", prefix + "/provider/{provider}/start", "Verify table device MFA with a trusted provider"},
 	} {
 		op := &openapi3.Operation{OperationID: operation.method + operation.path, Summary: operation.summary, Description: "Uses the selected table's browser session cookie. Login returns to the same table's device review. Approval requires the code-bound review CSRF token. MFA requires the table CSRF cookie and matching X-CSRF-Token, an active table session, and a pending device request bound to the same table.", Tags: []string{"User tables"}, Responses: openapi3.NewResponses()}

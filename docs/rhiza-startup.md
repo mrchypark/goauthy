@@ -1,6 +1,6 @@
 # Rhiza startup close guard
 
-The current integration candidate pins Rhiza `v0.48.5`, resolving to upstream
+The current integration candidate pins Rhiza `v0.48.7`, resolving to upstream
 commit
 [`a7b053f3ecfde8d86f273a6bd9c55921a737bd5d`](https://github.com/mrchypark/rhiza/commit/a7b053f3ecfde8d86f273a6bd9c55921a737bd5d).
 
@@ -9,7 +9,7 @@ commit
 The [GuardOnly test overlay](../deploy/managed-ha-guard) uses a fresh
 namespace and archive prefix. Existing clusters stay on the ordinary
 managed profile. Do not enable this option in place. See the upstream
-[recovery protocol](https://github.com/mrchypark/rhiza/blob/v0.48.5/docs/guarded-before-ack-recovery.md).
+[recovery protocol](https://github.com/mrchypark/rhiza/blob/v0.48.7/docs/guarded-before-ack-recovery.md).
 
 Use three ephemeral voters, BeforeAck and an archive that supports
 conditional HEAD updates. Pin the writer, initializer and operator by
@@ -51,7 +51,7 @@ This run did not exercise generation replacement or cloud storage.
 ## Operator-managed embedded SQL
 
 The [managed HA overlay](../deploy/managed-ha) uses the official
-[Rhiza Helm chart](https://github.com/mrchypark/rhiza/tree/v0.48.5/deploy/helm/rhiza-operator)
+[Rhiza Helm chart](https://github.com/mrchypark/rhiza/tree/v0.48.7/deploy/helm/rhiza-operator)
 from the pinned Go module. Install it in a dedicated namespace before
 applying the workload. The E2E runner handles installation and cleanup.
 Helm preserves shared CRDs. Check existing CRDs for the required

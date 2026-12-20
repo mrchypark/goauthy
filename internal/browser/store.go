@@ -638,6 +638,46 @@ func (s *Store) RevokeSession(ctx context.Context, token string) error {
 	return s.RevokeSessionID(ctx, digest)
 }
 
+// PromoteSessionToMFA upgrades an active browser session for subject to auth_method='mfa'.
+func (s *Store) PromoteSessionToMFA(ctx context.Context, sessionID, subject string) error {
+	if !validSessionID(sessionID) || subject == "" {
+		return ErrNotFound
+	}
+	now := s.timeNow().UnixMilli()
+	one := int64(1)
+	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+		RequestID: mutationID("session-promote-mfa", sessionID, fmt.Sprint(now)),
+		Statements: []rhiza.SQLStatement{{
+			SQL: `UPDATE browser_sessions SET auth_method = 'mfa', last_seen_at_unix_ms = ?
+				WHERE token_digest = ? AND subject = ? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms > ? AND ` + activeSessionSubjectSQL,
+			Args:                 []any{now, sessionID, subject, now, now},
+			ExpectedRowsAffected: &one,
+		}},
+	})
+	if err != nil {
+		return err
+	}
+	if response.RowsAffected != 1 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RevokeMFASessionsForSubject revokes active MFA-authenticated browser sessions for subject
+// (e.g. after TOTP is disabled so previously verified sessions cannot satisfy adminForceMFA).
+func (s *Store) RevokeMFASessionsForSubject(ctx context.Context, subject string) error {
+	if subject == "" {
+		return ErrNotFound
+	}
+	now := s.timeNow().UnixMilli()
+	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+		RequestID: mutationID("session-revoke-mfa-subject", subject, fmt.Sprint(now)),
+		SQL:       `UPDATE browser_sessions SET revoked_at_unix_ms = ? WHERE subject = ? AND auth_method = 'mfa' AND revoked_at_unix_ms IS NULL`,
+		Args:      []any{now, subject},
+	})
+	return err
+}
+
 // RevokeSessionID revokes the session identified by Session.ID. ID is the
 // persisted SHA-256 digest, never the browser cookie bearer token.
 func (s *Store) RevokeSessionID(ctx context.Context, id string) error {

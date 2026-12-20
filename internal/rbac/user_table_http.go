@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 )
 
 // UserTableRoles handles GET and POST table-local roles.
@@ -81,14 +82,26 @@ func (h *Handler) userTableEntity(w http.ResponseWriter, r *http.Request, group 
 		h.methodNotAllowed(w)
 		return
 	}
-	guard, ok := h.loginCollectionUserGuard(w, r)
+	tableID := r.PathValue("collection_id")
+	access, ok := h.userTableActor(w, r, tableID, r.Method != http.MethodGet)
 	if !ok {
 		return
 	}
-	tableID, id := r.PathValue("collection_id"), r.PathValue("id")
+	guard := access.guard
+	id := r.PathValue("id")
 	if !validID(id) {
 		h.notFound(w)
 		return
+	}
+	var revision int64
+	if r.Method == http.MethodPut || r.Method == http.MethodDelete {
+		var revErr error
+		revision, revErr = clientRevision(r)
+		if revErr != nil {
+			access.logMutation(tableID, r.Method, r.URL.Path, "precondition_required")
+			h.error(w, http.StatusPreconditionRequired, "If-Match revision required")
+			return
+		}
 	}
 	var item Entity
 	var err error
@@ -98,6 +111,9 @@ func (h *Handler) userTableEntity(w http.ResponseWriter, r *http.Request, group 
 		item, err = h.store.GetUserTableRole(r.Context(), tableID, id, guard)
 	}
 	if err != nil {
+		if r.Method != http.MethodGet {
+			access.logMutation(tableID, r.Method, r.URL.Path, "not_found")
+		}
 		h.writeStoreError(w, err)
 		return
 	}
@@ -105,35 +121,51 @@ func (h *Handler) userTableEntity(w http.ResponseWriter, r *http.Request, group 
 	case http.MethodGet:
 		h.writeUserTableEntity(w, item)
 	case http.MethodDelete:
+		if revision != item.Revision {
+			access.logMutation(tableID, r.Method, r.URL.Path, "conflict")
+			h.error(w, http.StatusConflict, "revision conflict")
+			return
+		}
 		if !emptyBody(r) {
+			access.logMutation(tableID, r.Method, r.URL.Path, "bad_request")
 			h.badRequest(w)
 			return
 		}
 		if group {
-			err = h.store.DeleteUserTableGroup(r.Context(), tableID, id, item.Revision, guard)
+			err = h.store.DeleteUserTableGroup(r.Context(), tableID, id, revision, guard)
 		} else {
-			err = h.store.DeleteUserTableRole(r.Context(), tableID, id, item.Revision, guard)
+			err = h.store.DeleteUserTableRole(r.Context(), tableID, id, revision, guard)
 		}
 		if err != nil {
+			access.logMutation(tableID, r.Method, r.URL.Path, "error")
 			h.writeStoreError(w, err)
 			return
 		}
+		access.logMutation(tableID, r.Method, r.URL.Path, "ok")
 		w.WriteHeader(http.StatusOK)
 	default:
+		if revision != item.Revision {
+			access.logMutation(tableID, r.Method, r.URL.Path, "conflict")
+			h.error(w, http.StatusConflict, "revision conflict")
+			return
+		}
 		in, decodeErr := decodeRequest(w, r, !group)
 		if decodeErr != nil {
+			access.logMutation(tableID, r.Method, r.URL.Path, "bad_request")
 			h.badRequest(w)
 			return
 		}
 		if group {
-			item, err = h.store.UpdateUserTableGroup(r.Context(), tableID, id, item.Revision, in.Name, in.Meta, guard)
+			item, err = h.store.UpdateUserTableGroup(r.Context(), tableID, id, revision, in.Name, in.Meta, guard)
 		} else {
-			item, err = h.store.UpdateUserTableRole(r.Context(), tableID, id, item.Revision, in.Name, in.Meta, guard)
+			item, err = h.store.UpdateUserTableRole(r.Context(), tableID, id, revision, in.Name, in.Meta, guard)
 		}
 		if err != nil {
+			access.logMutation(tableID, r.Method, r.URL.Path, "error")
 			h.writeStoreError(w, err)
 			return
 		}
+		access.logMutation(tableID, r.Method, r.URL.Path, "ok")
 		h.writeUserTableEntity(w, item)
 	}
 }
@@ -148,11 +180,12 @@ func (h *Handler) UserTableMembership(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	guard, ok := h.loginCollectionUserGuard(w, r)
+	tableID, userID := r.PathValue("collection_id"), r.PathValue("user_id")
+	access, ok := h.userTableActor(w, r, tableID, r.Method != http.MethodGet)
 	if !ok {
 		return
 	}
-	tableID, userID := r.PathValue("collection_id"), r.PathValue("user_id")
+	guard := access.guard
 	if !validID(userID) {
 		h.notFound(w)
 		return
@@ -172,6 +205,7 @@ func (h *Handler) UserTableMembership(w http.ResponseWriter, r *http.Request) {
 	}
 	patch, err := decodeUserTableMembershipPatch(r)
 	if err != nil {
+		access.logMutation(tableID, r.Method, r.URL.Path, "bad_request")
 		h.badRequest(w)
 		return
 	}
@@ -185,12 +219,15 @@ func (h *Handler) UserTableMembership(w http.ResponseWriter, r *http.Request) {
 	principal, err := h.store.PatchUserTablePrincipal(r.Context(), tableID, userID, roles, groups, patch.Roles != nil, patch.Groups != nil, guard)
 	if err != nil {
 		if errors.Is(err, ErrInactiveSubject) {
+			access.logMutation(tableID, r.Method, r.URL.Path, "not_found")
 			h.notFound(w)
 		} else {
+			access.logMutation(tableID, r.Method, r.URL.Path, "error")
 			h.writeStoreError(w, err)
 		}
 		return
 	}
+	access.logMutation(tableID, r.Method, r.URL.Path, "ok")
 	h.writeUserTableMembership(w, userID, principal)
 }
 
@@ -219,6 +256,7 @@ func (h *Handler) writeUserTableEntities(w http.ResponseWriter, items []Entity) 
 	_ = json.NewEncoder(w).Encode(out)
 }
 func (h *Handler) writeUserTableEntity(w http.ResponseWriter, item Entity) {
+	w.Header().Set("ETag", `"`+strconv.FormatInt(item.Revision, 10)+`"`)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(userTableEntityResponse{item.ID, item.Name, item.Meta, item.Revision})
 }

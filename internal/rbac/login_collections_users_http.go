@@ -3,7 +3,6 @@ package rbac
 import (
 	"net/http"
 
-	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/logincollection"
 )
 
@@ -23,11 +22,11 @@ type adminUserUpdateRequest struct {
 }
 
 func (h *Handler) loginCollectionUserGuard(w http.ResponseWriter, r *http.Request) (func() (string, []any), bool) {
-	actor, ok := h.actor(w, r, r.Method != http.MethodGet)
+	access, ok := h.userTableActor(w, r, r.PathValue("collection_id"), r.Method != http.MethodGet)
 	if !ok {
 		return nil, false
 	}
-	return h.clientAuthority(r, actor, nil, "", apikey.Read), true
+	return access.guard, true
 }
 
 // LoginCollectionUserCreate adds an account without the public registration
@@ -41,18 +40,21 @@ func (h *Handler) LoginCollectionUserCreate(w http.ResponseWriter, r *http.Reque
 		h.methodNotAllowed(w)
 		return
 	}
-	guard, ok := h.loginCollectionUserGuard(w, r)
+	collectionID := r.PathValue("collection_id")
+	access, ok := h.userTableActor(w, r, collectionID, true)
 	if !ok {
 		return
 	}
 	var in adminUserRequest
 	if err := decodeJSON(r, &in, map[string]bool{"identifier": true, "password": true, "fields": true, "disabled": true, "email_verified": true}, []string{"identifier"}, nil); err != nil {
+		access.logMutation(collectionID, r.Method, r.URL.Path, "bad_request")
 		h.badRequest(w)
 		return
 	}
-	user, err := h.loginCollections.CreateUser(r.Context(), r.PathValue("collection_id"), logincollection.AdminUserInput{
+	user, err := h.loginCollections.CreateUser(r.Context(), collectionID, logincollection.AdminUserInput{
 		Identifier: in.Identifier, Password: in.Password, Fields: in.Fields, Disabled: in.Disabled, EmailVerified: in.EmailVerified,
-	}, guard)
+	}, access.guard)
+	access.logMutation(collectionID, r.Method, r.URL.Path, outcomeLabel(err))
 	h.loginCollectionResponse(w, user, 0, http.StatusCreated, err)
 }
 
@@ -66,11 +68,12 @@ func (h *Handler) LoginCollectionUser(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	guard, ok := h.loginCollectionUserGuard(w, r)
+	collectionID, userID := r.PathValue("collection_id"), r.PathValue("user_id")
+	access, ok := h.userTableActor(w, r, collectionID, r.Method != http.MethodGet)
 	if !ok {
 		return
 	}
-	collectionID, userID := r.PathValue("collection_id"), r.PathValue("user_id")
+	guard := access.guard
 	switch r.Method {
 	case http.MethodGet:
 		user, err := h.loginCollections.AdminUser(r.Context(), collectionID, userID, guard)
@@ -78,19 +81,23 @@ func (h *Handler) LoginCollectionUser(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		var in adminUserUpdateRequest
 		if err := decodeJSON(r, &in, map[string]bool{"identifier": true, "fields": true, "disabled": true, "email_verified": true}, nil, nil); err != nil {
+			access.logMutation(collectionID, r.Method, r.URL.Path, "bad_request")
 			h.badRequest(w)
 			return
 		}
 		user, err := h.loginCollections.UpdateUser(r.Context(), collectionID, userID, logincollection.AdminUserUpdate{
 			Identifier: in.Identifier, Fields: in.Fields, Disabled: in.Disabled, EmailVerified: in.EmailVerified,
 		}, guard)
+		access.logMutation(collectionID, r.Method, r.URL.Path, outcomeLabel(err))
 		h.loginCollectionResponse(w, user, 0, http.StatusOK, err)
 	default:
 		if !emptyBody(r) {
+			access.logMutation(collectionID, r.Method, r.URL.Path, "bad_request")
 			h.badRequest(w)
 			return
 		}
 		err := h.loginCollections.DeleteUser(r.Context(), collectionID, userID, guard)
+		access.logMutation(collectionID, r.Method, r.URL.Path, outcomeLabel(err))
 		h.loginCollectionResponse(w, nil, 0, http.StatusNoContent, err)
 	}
 }
@@ -106,7 +113,8 @@ func (h *Handler) LoginCollectionUserPassword(w http.ResponseWriter, r *http.Req
 		h.methodNotAllowed(w)
 		return
 	}
-	guard, ok := h.loginCollectionUserGuard(w, r)
+	collectionID, userID := r.PathValue("collection_id"), r.PathValue("user_id")
+	access, ok := h.userTableActor(w, r, collectionID, true)
 	if !ok {
 		return
 	}
@@ -115,10 +123,12 @@ func (h *Handler) LoginCollectionUserPassword(w http.ResponseWriter, r *http.Req
 		PasswordConfirmation string `json:"password_confirmation"`
 	}
 	if err := decodeJSON(r, &in, map[string]bool{"password": true, "password_confirmation": true}, []string{"password", "password_confirmation"}, nil); err != nil || in.Password != in.PasswordConfirmation {
+		access.logMutation(collectionID, r.Method, r.URL.Path, "bad_request")
 		h.badRequest(w)
 		return
 	}
-	err := h.loginCollections.ResetPassword(r.Context(), r.PathValue("collection_id"), r.PathValue("user_id"), in.Password, guard)
+	err := h.loginCollections.ResetPassword(r.Context(), collectionID, userID, in.Password, access.guard)
+	access.logMutation(collectionID, r.Method, r.URL.Path, outcomeLabel(err))
 	h.loginCollectionResponse(w, nil, 0, http.StatusNoContent, err)
 }
 
@@ -133,25 +143,24 @@ func (h *Handler) LoginCollectionUserSessions(w http.ResponseWriter, r *http.Req
 		h.methodNotAllowed(w)
 		return
 	}
-	guard, ok := h.loginCollectionUserGuard(w, r)
+	collectionID, userID := r.PathValue("collection_id"), r.PathValue("user_id")
+	access, ok := h.userTableActor(w, r, collectionID, r.Method != http.MethodGet)
 	if !ok {
 		return
 	}
-	collectionID, userID := r.PathValue("collection_id"), r.PathValue("user_id")
 	if r.Method == http.MethodGet {
-		sessions, err := h.loginCollections.ListUserSessions(r.Context(), collectionID, userID, guard)
+		sessions, err := h.loginCollections.ListUserSessions(r.Context(), collectionID, userID, access.guard)
 		h.loginCollectionResponse(w, sessions, 0, http.StatusOK, err)
 		return
 	}
 	if !emptyBody(r) {
+		access.logMutation(collectionID, r.Method, r.URL.Path, "bad_request")
 		h.badRequest(w)
 		return
 	}
-	if _, err := h.loginCollections.RevokeUserSessions(r.Context(), collectionID, userID, "", guard); err != nil {
-		h.loginCollectionResponse(w, nil, 0, http.StatusNoContent, err)
-		return
-	}
-	h.loginCollectionResponse(w, nil, 0, http.StatusNoContent, nil)
+	_, err := h.loginCollections.RevokeUserSessions(r.Context(), collectionID, userID, "", access.guard)
+	access.logMutation(collectionID, r.Method, r.URL.Path, outcomeLabel(err))
+	h.loginCollectionResponse(w, nil, 0, http.StatusNoContent, err)
 }
 
 // LoginCollectionUserSession revokes one session by its opaque identifier.
@@ -164,14 +173,24 @@ func (h *Handler) LoginCollectionUserSession(w http.ResponseWriter, r *http.Requ
 		h.methodNotAllowed(w)
 		return
 	}
-	guard, ok := h.loginCollectionUserGuard(w, r)
+	collectionID, userID, sessionID := r.PathValue("collection_id"), r.PathValue("user_id"), r.PathValue("session_id")
+	access, ok := h.userTableActor(w, r, collectionID, true)
 	if !ok {
 		return
 	}
 	if !emptyBody(r) {
+		access.logMutation(collectionID, r.Method, r.URL.Path, "bad_request")
 		h.badRequest(w)
 		return
 	}
-	err := h.loginCollections.RevokeUserSession(r.Context(), r.PathValue("collection_id"), r.PathValue("user_id"), r.PathValue("session_id"), guard)
+	err := h.loginCollections.RevokeUserSession(r.Context(), collectionID, userID, sessionID, access.guard)
+	access.logMutation(collectionID, r.Method, r.URL.Path, outcomeLabel(err))
 	h.loginCollectionResponse(w, nil, 0, http.StatusNoContent, err)
+}
+
+func outcomeLabel(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return "error"
 }
