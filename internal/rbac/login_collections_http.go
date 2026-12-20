@@ -79,30 +79,23 @@ func (h *Handler) LoginCollections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet {
-		actor, guard, ok := h.userTableActor(w, r, "", false)
+		access, ok := h.userTableActor(w, r, "", false)
 		if !ok {
 			return
 		}
-		items, err := h.loginCollections.ListDefinitions(r.Context(), guard)
+		items, err := h.loginCollections.ListDefinitions(r.Context(), access.guard)
 		if err != nil {
 			h.loginCollectionResponse(w, nil, 0, http.StatusOK, err)
 			return
 		}
-		if _, hasAuth := r.Header["Authorization"]; !hasAuth {
-			isGlobal, allowed, mgErr := h.store.managedUserTables(r.Context(), actor)
-			if mgErr != nil {
-				h.unavailable(w)
-				return
-			}
-			if !isGlobal {
-				filtered := items[:0]
-				for _, item := range items {
-					if allowed[item.ID] {
-						filtered = append(filtered, item)
-					}
+		if !access.isGlobal {
+			filtered := items[:0]
+			for _, item := range items {
+				if access.allowed[item.ID] {
+					filtered = append(filtered, item)
 				}
-				items = filtered
 			}
+			items = filtered
 		}
 		h.loginCollectionResponse(w, items, 0, http.StatusOK, nil)
 		return
@@ -135,11 +128,11 @@ func (h *Handler) LoginCollection(w http.ResponseWriter, r *http.Request) {
 	}
 	id := r.PathValue("collection_id")
 	if r.Method == http.MethodGet {
-		_, guard, ok := h.userTableActor(w, r, id, false)
+		access, ok := h.userTableActor(w, r, id, false)
 		if !ok {
 			return
 		}
-		item, err := h.loginCollections.GetDefinition(r.Context(), id, guard)
+		item, err := h.loginCollections.GetDefinition(r.Context(), id, access.guard)
 		h.loginCollectionResponse(w, item, item.Revision, http.StatusOK, err)
 		return
 	}
@@ -205,11 +198,10 @@ func (h *Handler) LoginCollectionUsers(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	actor, ok := h.actor(w, r, false)
+	guard, ok := h.loginCollectionUserGuard(w, r)
 	if !ok {
 		return
 	}
-	guard := h.clientAuthority(r, actor, nil, "", apikey.Read)
 	users, err := h.loginCollections.ListUsers(r.Context(), r.PathValue("collection_id"), guard)
 	h.loginCollectionResponse(w, users, 0, http.StatusOK, err)
 }

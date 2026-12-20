@@ -327,6 +327,10 @@ func (h *Handler) AccountPage(w http.ResponseWriter, r *http.Request) {
 	data.Methods = d.AuthMethods
 	data.Nonce = newNonce()
 	data.AccountPasskeys = h.store.WebAuthnEnabled() && slices.Contains(d.AuthMethods, "passkey")
+	data.TOTPEnabled = h.totp != nil && slices.Contains(d.AuthMethods, "totp")
+	if data.TOTPEnabled {
+		data.TOTPURL = h.basePath(collectionID) + "/totp"
+	}
 	data.PasswordEnabled = slices.Contains(d.AuthMethods, "password")
 	switch r.URL.Query().Get("notice") {
 	case "password":
@@ -563,6 +567,8 @@ type pageData struct {
 	SignupEmailOTP    bool
 	EmailVerification bool
 	AccountPasskeys   bool
+	TOTPEnabled       bool
+	TOTPURL           string
 	OIDCRequest       string
 	OIDCConsent       bool
 	OIDCScopes        []string

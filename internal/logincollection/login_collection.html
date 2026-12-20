@@ -52,6 +52,12 @@
 <p role="status" id="table-reauth-status"></p>
 </section>
 {{end}}
+{{if .TOTPEnabled}}
+<section aria-labelledby="table-totp-title">
+<h2 id="table-totp-title">Authenticator app (TOTP)</h2>
+<p><a data-slot="button" data-variant="secondary" href="{{.TOTPURL}}">Manage authenticator app (TOTP)</a></p>
+</section>
+{{end}}
 {{if .AccountPasskeys}}
 <section aria-labelledby="table-passkeys-title">
 <h2 id="table-passkeys-title">Passkeys</h2>

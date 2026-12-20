@@ -49,21 +49,22 @@ func (sc Scope) envelopePurpose() string {
 	return "totp/table/v1"
 }
 
-func (sc Scope) bindPlaintext(userID string, secret []byte) []byte {
-	prefix := "_admin\x00" + userID + "\x00"
-	if !sc.isAdmin() {
-		prefix = sc.TableID + "\x00" + userID + "\x00"
+func (sc Scope) bindingPrefix(userID string) string {
+	if sc.isAdmin() {
+		return "_admin\x00" + userID + "\x00"
 	}
+	return sc.TableID + "\x00" + userID + "\x00"
+}
+
+func (sc Scope) bindPlaintext(userID string, secret []byte) []byte {
+	prefix := sc.bindingPrefix(userID)
 	out := make([]byte, 0, len(prefix)+len(secret))
 	out = append(out, prefix...)
 	return append(out, secret...)
 }
 
 func (sc Scope) unbindPlaintext(userID string, plaintext []byte) ([]byte, error) {
-	prefix := "_admin\x00" + userID + "\x00"
-	if !sc.isAdmin() {
-		prefix = sc.TableID + "\x00" + userID + "\x00"
-	}
+	prefix := sc.bindingPrefix(userID)
 	if len(plaintext) <= len(prefix) || string(plaintext[:len(prefix)]) != prefix {
 		return nil, ErrInvalidSecret
 	}
@@ -358,25 +359,49 @@ func (s *Store) Status(ctx context.Context, sc Scope, userID string) (Credential
 }
 
 // Disable removes the user's TOTP credential (pending or enabled).
+// For service user tables, it atomically bumps mfa_epoch, removes unconsumed
+// TOTP MFA evidence, and revokes active TOTP-verified sessions so disabled TOTP
+// can no longer satisfy force_mfa=1.
 func (s *Store) Disable(ctx context.Context, sc Scope, userID string) (bool, error) {
 	if err := s.validate(sc, userID); err != nil {
 		return false, err
 	}
-	var stmt rhiza.SQLStatement
 	if sc.isAdmin() {
-		stmt = rhiza.SQLStatement{
+		stmt := rhiza.SQLStatement{
 			SQL:  `DELETE FROM identity_totp_credentials WHERE subject=?`,
 			Args: []any{userID},
 		}
-	} else {
-		stmt = rhiza.SQLStatement{
-			SQL:  `DELETE FROM login_collection_totp_credentials WHERE collection_id=? AND user_id=?`,
-			Args: []any{sc.TableID, userID},
+		res, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: reqID("totp-disable"), Statements: []rhiza.SQLStatement{stmt}})
+		if err != nil {
+			return false, err
 		}
+		return res.RowsAffected > 0, nil
 	}
-	res, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: reqID("totp-disable"), Statements: []rhiza.SQLStatement{stmt}})
+	_, found, err := s.load(ctx, sc, userID)
 	if err != nil {
 		return false, err
 	}
-	return res.RowsAffected > 0, nil
+	nowMs := s.now().UTC().UnixMilli()
+	stmts := []rhiza.SQLStatement{
+		{
+			SQL:  `DELETE FROM login_collection_totp_credentials WHERE collection_id=? AND user_id=?`,
+			Args: []any{sc.TableID, userID},
+		},
+		{
+			SQL:  `UPDATE login_collection_mfa_lifecycle SET epoch=epoch+1,updated_at_unix_ms=? WHERE collection_id=? AND user_id=?`,
+			Args: []any{nowMs, sc.TableID, userID},
+		},
+		{
+			SQL:  `DELETE FROM login_collection_mfa_evidence WHERE collection_id=? AND user_id=? AND source='totp' AND consumed_attempt IS NULL`,
+			Args: []any{sc.TableID, userID},
+		},
+		{
+			SQL:  `UPDATE login_collection_sessions SET revoked_at_unix_ms=? WHERE collection_id=? AND user_id=? AND revoked_at_unix_ms IS NULL AND mfa_source='totp'`,
+			Args: []any{nowMs, sc.TableID, userID},
+		},
+	}
+	if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: reqID("totp-disable"), Statements: stmts}); err != nil {
+		return false, err
+	}
+	return found, nil
 }

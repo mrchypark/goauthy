@@ -37,8 +37,20 @@ func anyUserTableAdminGuard(actor string) (string, []any) {
 		JOIN rbac_user_roles m ON m.subject=u.subject
 		JOIN rbac_roles r ON r.id=m.role_id
 		WHERE u.subject=? AND u.disabled=0
-		AND (r.name=? OR substr(r.name,1,?)=?)
-	)`, []any{actor, AdminRole, len(UserTableAdminRolePrefix), UserTableAdminRolePrefix}
+		AND (r.name=? OR (substr(r.name,1,?)=? AND length(r.name)>?))
+	)`, []any{actor, AdminRole, len(UserTableAdminRolePrefix), UserTableAdminRolePrefix, len(UserTableAdminRolePrefix)}
+}
+
+type userTableAccess struct {
+	actor     string
+	isGlobal  bool
+	allowed   map[string]bool
+	authority string
+	guard     func() (string, []any)
+}
+
+func (a userTableAccess) logMutation(tableID, method, path, outcome string) {
+	slog.Info("user_table admin action", "actor", a.actor, "collection_id", tableID, "authority", a.authority, "method", method, "path", path, "outcome", outcome)
 }
 
 // managedUserTables returns (isGlobal, allowedTableIDs) for an _admin subject.
@@ -65,33 +77,41 @@ func (s *Store) managedUserTables(ctx context.Context, actor string) (bool, map[
 // adminForceMFA, CSRF, and active _admin status, then restricts delegated admins
 // to their exact goauthy_admin:user_table:<tableID> scope (or any assigned table
 // when tableID == "" for filtered GET /auth/v1/user-tables listing).
-func (h *Handler) userTableActor(w http.ResponseWriter, r *http.Request, tableID string, mutation bool) (string, func() (string, []any), bool) {
+func (h *Handler) userTableActor(w http.ResponseWriter, r *http.Request, tableID string, mutation bool) (userTableAccess, bool) {
 	actor, ok := h.actorFor(w, r, mutation, true)
 	if !ok {
-		return "", nil, false
+		return userTableAccess{}, false
 	}
 	isGlobal, allowed, err := h.store.managedUserTables(r.Context(), actor)
 	if err != nil {
 		h.unavailable(w)
-		return "", nil, false
+		return userTableAccess{}, false
 	}
 	if tableID == "" {
 		if !isGlobal && len(allowed) == 0 {
 			h.genericUnauthorized(w)
-			return "", nil, false
+			return userTableAccess{}, false
 		}
-		return actor, func() (string, []any) { return anyUserTableAdminGuard(actor) }, true
+		return userTableAccess{
+			actor:    actor,
+			isGlobal: isGlobal,
+			allowed:  allowed,
+			guard:    func() (string, []any) { return anyUserTableAdminGuard(actor) },
+		}, true
 	}
 	if !isGlobal && !allowed[tableID] {
 		h.genericUnauthorized(w)
-		return "", nil, false
+		return userTableAccess{}, false
 	}
-	if mutation {
-		authority := "global"
-		if !isGlobal {
-			authority = "delegated:" + tableID
-		}
-		slog.Info("user_table admin action", "actor", actor, "collection_id", tableID, "authority", authority, "method", r.Method, "path", r.URL.Path)
+	authority := "global"
+	if !isGlobal {
+		authority = "delegated:" + tableID
 	}
-	return actor, func() (string, []any) { return userTableAdminGuard(actor, tableID) }, true
+	return userTableAccess{
+		actor:     actor,
+		isGlobal:  isGlobal,
+		allowed:   allowed,
+		authority: authority,
+		guard:     func() (string, []any) { return userTableAdminGuard(actor, tableID) },
+	}, true
 }

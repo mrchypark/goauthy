@@ -4,9 +4,12 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/mrchypark/goauthy/internal/totp"
 )
+
+type totpCSRFContextKey struct{}
 
 // MountTOTPRoutes mounts both the HTML management page (/auth/user-tables/{collection}/totp*)
 // and JSON API endpoints (/auth/v1/user-tables/{collection}/totp*) for service user tables.
@@ -39,8 +42,10 @@ func (h *Handler) MountTOTPRoutes(mux *http.ServeMux, store *totp.Store, issuer 
 				return totp.SessionIdentity{}, ErrUnauthorized
 			}
 			csrf := ""
-			if c, err := r.Cookie(formCSRFCookie); err == nil {
+			if c, err := r.Cookie(h.csrfCookieName(tableID)); err == nil && c.Value != "" {
 				csrf = c.Value
+			} else if v, ok := r.Context().Value(totpCSRFContextKey{}).(string); ok {
+				csrf = v
 			}
 			return totp.SessionIdentity{
 				Scope:         totp.TableScope(tableID),
@@ -70,21 +75,39 @@ func (h *Handler) MountTOTPRoutes(mux *http.ServeMux, store *totp.Store, issuer 
 	wrapStatus := func(w http.ResponseWriter, r *http.Request) {
 		h.securityHeaders(w)
 		if tableID := r.PathValue("collection"); tableID != "" && r.Method == http.MethodGet {
-			if _, err := r.Cookie(formCSRFCookie); err != nil {
-				h.issueCSRF(w, tableID)
+			if c, err := r.Cookie(h.csrfCookieName(tableID)); err != nil || c.Value == "" {
+				token := h.issueCSRF(w, tableID)
+				r = r.WithContext(context.WithValue(r.Context(), totpCSRFContextKey{}, token))
 			}
 		}
 		th.ServeStatus(w, r)
+	}
+	wrapHeader := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			h.securityHeaders(w)
+			next(w, r)
+		}
+	}
+	wrapLimited := func(next http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			h.securityHeaders(w)
+			jsonResp := strings.Contains(r.Header.Get("Accept"), "application/json") || strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")
+			if !h.allowAttempt(w, r, false, jsonResp) {
+				return
+			}
+			next(w, r)
+		}
 	}
 	for _, prefix := range []string{
 		"/auth/user-tables/{collection}/totp",
 		"/auth/v1/user-tables/{collection}/totp",
 	} {
 		mux.HandleFunc("GET "+prefix, wrapStatus)
-		mux.HandleFunc("DELETE "+prefix, th.ServeDisable)
-		mux.HandleFunc("POST "+prefix+"/enroll", th.ServeEnroll)
-		mux.HandleFunc("POST "+prefix+"/confirm", th.ServeConfirm)
-		mux.HandleFunc("POST "+prefix+"/verify", th.ServeVerify)
-		mux.HandleFunc("POST "+prefix+"/disable", th.ServeDisable)
+		mux.HandleFunc("DELETE "+prefix, wrapLimited(th.ServeDisable))
+		mux.HandleFunc("POST "+prefix+"/enroll", wrapHeader(th.ServeEnroll))
+		mux.HandleFunc("POST "+prefix+"/confirm", wrapLimited(th.ServeConfirm))
+		mux.HandleFunc("POST "+prefix+"/verify", wrapLimited(th.ServeVerify))
+		mux.HandleFunc("POST "+prefix+"/disable", wrapLimited(th.ServeDisable))
+		mux.HandleFunc("POST "+prefix+"/mfa", h.DirectTOTPMFA)
 	}
 }

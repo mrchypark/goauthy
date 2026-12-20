@@ -18,24 +18,28 @@ const maxJSONBody = 4 << 10
 
 // SessionIdentity identifies the authenticated caller of a TOTP endpoint.
 type SessionIdentity struct {
-	Scope         Scope
-	UserID        string
-	AccountLabel  string
-	Issuer        string
-	SessionDigest string
-	CSRF          string
+	Scope            Scope
+	UserID           string
+	AccountLabel     string
+	Issuer           string
+	SessionDigest    string
+	CSRF             string
+	MFAAuthenticated bool
 }
 
 // HTTPHandler serves JSON API endpoints and a CSP-safe HTML management page
 // for RFC 6238 TOTP enrollment, confirmation, verification, and removal.
 type HTTPHandler struct {
-	Store       *Store
-	BasePath    func(Scope) string
-	Resolve     func(*http.Request) (SessionIdentity, error)
-	VerifyCSRF  func(*http.Request, SessionIdentity) bool
-	OnVerified  func(ctx context.Context, id SessionIdentity, step int64) error
-	ReturnURL   func(Scope) string
-	IssuerPath string
+	Store                  *Store
+	BasePath               func(Scope) string
+	Resolve                func(*http.Request) (SessionIdentity, error)
+	VerifyCSRF             func(*http.Request, SessionIdentity) bool
+	AllowAttempt           func(*http.Request, SessionIdentity) bool
+	RequireStepUpForEnroll func(*http.Request, SessionIdentity) bool
+	OnVerified             func(ctx context.Context, id SessionIdentity, step int64) error
+	OnDisabled             func(ctx context.Context, id SessionIdentity) error
+	ReturnURL              func(Scope) string
+	IssuerPath             string
 }
 
 var totpPageTemplate = template.Must(template.Must(ui.NewTemplates("totp-manage")).Parse(`<!doctype html>
@@ -79,6 +83,9 @@ var totpPageTemplate = template.Must(template.Must(ui.NewTemplates("totp-manage"
 </form>
 <form method="post" action="{{.Base}}/disable">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
+<label for="totp-disable-code">{{if eq .Language "ko"}}해제 확인용 6자리 코드{{else}}6-digit code to disable{{end}}
+<input data-slot="input" id="totp-disable-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+</label>
 <button type="submit" data-slot="button" data-variant="secondary">{{if eq .Language "ko"}}TOTP 해제{{else}}Disable TOTP{{end}}</button>
 </form>
 </section>
@@ -189,11 +196,19 @@ func (h *HTTPHandler) auth(w http.ResponseWriter, r *http.Request, requireCSRF b
 		writeHTTPError(w, r, http.StatusUnauthorized, "unauthorized")
 		return SessionIdentity{}, false
 	}
-	if requireCSRF && h.VerifyCSRF != nil && !h.VerifyCSRF(r, id) {
+	if requireCSRF && (h.VerifyCSRF == nil || !h.VerifyCSRF(r, id)) {
 		writeHTTPError(w, r, http.StatusForbidden, "invalid csrf token")
 		return SessionIdentity{}, false
 	}
 	return id, true
+}
+
+func (h *HTTPHandler) allowAttempt(w http.ResponseWriter, r *http.Request, id SessionIdentity) bool {
+	if h.AllowAttempt != nil && !h.AllowAttempt(r, id) {
+		writeHTTPError(w, r, http.StatusTooManyRequests, "too many attempts")
+		return false
+	}
+	return true
 }
 
 // ServeStatus handles GET (status JSON or HTML page) and DELETE (disable).
@@ -244,6 +259,10 @@ func (h *HTTPHandler) ServeEnroll(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if h.RequireStepUpForEnroll != nil && !h.RequireStepUpForEnroll(r, id) {
+		writeHTTPError(w, r, http.StatusForbidden, "recent authentication required")
+		return
+	}
 	enrollment, err := h.Store.StartEnrollment(r.Context(), id.Scope, id.UserID, id.Issuer, id.AccountLabel)
 	if err != nil {
 		code := http.StatusInternalServerError
@@ -282,6 +301,9 @@ func (h *HTTPHandler) ServeConfirm(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.allowAttempt(w, r, id) {
+		return
+	}
 	codeStr, err := readCode(r)
 	if err != nil {
 		writeHTTPError(w, r, http.StatusBadRequest, "invalid code")
@@ -307,7 +329,10 @@ func (h *HTTPHandler) ServeConfirm(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if h.OnVerified != nil {
-		_ = h.OnVerified(r.Context(), id, step)
+		if cbErr := h.OnVerified(r.Context(), id, step); cbErr != nil {
+			writeHTTPError(w, r, http.StatusInternalServerError, "failed to record mfa verification")
+			return
+		}
 	}
 	if wantsJSON(r) {
 		writeJSON(w, http.StatusOK, map[string]any{"enrolled": true, "step": step})
@@ -330,6 +355,9 @@ func (h *HTTPHandler) ServeVerify(w http.ResponseWriter, r *http.Request) {
 	}
 	id, ok := h.auth(w, r, true)
 	if !ok {
+		return
+	}
+	if !h.allowAttempt(w, r, id) {
 		return
 	}
 	codeStr, err := readCode(r)
@@ -383,16 +411,55 @@ func (h *HTTPHandler) ServeDisable(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	if !h.allowAttempt(w, r, id) {
+		return
+	}
+	st, err := h.Store.Status(r.Context(), id.Scope, id.UserID)
+	if err != nil {
+		writeHTTPError(w, r, http.StatusInternalServerError, "failed to load totp status")
+		return
+	}
+	if st.Enrolled {
+		codeStr, codeErr := readCode(r)
+		if codeErr != nil || codeStr == "" {
+			msg := "current totp code required to disable"
+			if wantsJSON(r) {
+				writeJSON(w, http.StatusForbidden, map[string]string{"error": msg})
+				return
+			}
+			h.renderHTML(w, r, id, st, nil, "", msg, http.StatusForbidden)
+			return
+		}
+		if _, verErr := h.Store.VerifyCode(r.Context(), id.Scope, id.UserID, codeStr); verErr != nil {
+			status := http.StatusUnauthorized
+			msg := "invalid or replayed code"
+			if !errors.Is(verErr, ErrInvalidCodeOrReplay) {
+				status, msg = http.StatusInternalServerError, "failed to verify totp"
+			}
+			if wantsJSON(r) {
+				writeJSON(w, status, map[string]string{"error": msg})
+				return
+			}
+			h.renderHTML(w, r, id, st, nil, "", msg, status)
+			return
+		}
+	}
 	removed, err := h.Store.Disable(r.Context(), id.Scope, id.UserID)
 	if err != nil {
 		writeHTTPError(w, r, http.StatusInternalServerError, "failed to disable totp")
 		return
 	}
+	if removed && h.OnDisabled != nil {
+		if cbErr := h.OnDisabled(r.Context(), id); cbErr != nil {
+			writeHTTPError(w, r, http.StatusInternalServerError, "failed to revoke sessions after totp disable")
+			return
+		}
+	}
 	if wantsJSON(r) {
 		writeJSON(w, http.StatusOK, map[string]any{"enrolled": false, "removed": removed})
 		return
 	}
-	st, _ := h.Store.Status(r.Context(), id.Scope, id.UserID)
+	st, _ = h.Store.Status(r.Context(), id.Scope, id.UserID)
 	notice := "Authenticator app disabled."
 	if i18n.UILanguageFromRequest(r) == "ko" {
 		notice = "인증 앱(TOTP)이 해제되었습니다."

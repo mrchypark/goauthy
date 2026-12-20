@@ -1619,8 +1619,8 @@ func run() (err error) {
 	adminTOTP := &totp.HTTPHandler{
 		Store:      totpStore,
 		IssuerPath: issuerBasePath,
-		BasePath:   func(totp.Scope) string { return "/account/totp" },
-		ReturnURL:  func(totp.Scope) string { return "/account" },
+		BasePath:   func(totp.Scope) string { return issuerBasePath + "/account/totp" },
+		ReturnURL:  func(totp.Scope) string { return issuerBasePath + "/account" },
 		Resolve: func(r *http.Request) (totp.SessionIdentity, error) {
 			cookieName, err := browser.CookieName(issuer)
 			if err != nil {
@@ -1639,14 +1639,28 @@ func run() (err error) {
 				return totp.SessionIdentity{}, err
 			}
 			return totp.SessionIdentity{
-				Scope:        totp.AdminScope,
-				UserID:       session.Subject,
-				AccountLabel: session.Subject,
-				Issuer:       issuer,
-				CSRF:         csrf,
+				Scope:            totp.AdminScope,
+				UserID:           session.Subject,
+				AccountLabel:     session.Subject,
+				Issuer:           issuer,
+				SessionDigest:    session.ID,
+				CSRF:             csrf,
+				MFAAuthenticated: session.AuthenticationMethod == "mfa",
 			}, nil
 		},
 		VerifyCSRF: func(r *http.Request, _ totp.SessionIdentity) bool {
+			if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+				return false
+			}
+			if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+				expected := ""
+				if issuerURL != nil && issuerURL.Scheme != "" && issuerURL.Host != "" {
+					expected = issuerURL.Scheme + "://" + issuerURL.Host
+				}
+				if expected == "" || !strings.EqualFold(strings.TrimRight(origin, "/"), expected) {
+					return false
+				}
+			}
 			cookieName, err := browser.CookieName(issuer)
 			if err != nil {
 				return false
@@ -1661,6 +1675,24 @@ func run() (err error) {
 				token = r.PostFormValue("csrf_token")
 			}
 			return browser.ValidateCSRFToken(cookie.Value, token) == nil
+		},
+		AllowAttempt: func(r *http.Request, _ totp.SessionIdentity) bool {
+			peer := browser.PeerIPFromContext(r.Context())
+			if peer == "" {
+				var ok bool
+				peer, ok = loginpolicy.PeerIP(r.RemoteAddr)
+				if !ok {
+					return false
+				}
+			}
+			allowed, err := loginPolicyStore.Allow(r.Context(), peer, time.Now().UTC())
+			return err == nil && allowed
+		},
+		OnVerified: func(ctx context.Context, id totp.SessionIdentity, _ int64) error {
+			return browserStore.PromoteSessionToMFA(ctx, id.SessionDigest, id.UserID)
+		},
+		OnDisabled: func(ctx context.Context, id totp.SessionIdentity) error {
+			return browserStore.RevokeMFASessionsForSubject(ctx, id.UserID)
 		},
 	}
 	for _, prefix := range []string{"/account/totp", "/auth/v1/account/totp"} {
@@ -1685,6 +1717,7 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/user-tables/{collection}/device/verify", loginCollectionHandler.DeviceVerificationHandler(deviceStore, deviceHandler))
 	handler.HandleFunc("POST /auth/user-tables/{collection}/device/mfa/start", loginCollectionHandler.DeviceMFAAction(deviceStore, "start"))
 	handler.HandleFunc("POST /auth/user-tables/{collection}/device/mfa/finish", loginCollectionHandler.DeviceMFAAction(deviceStore, "finish"))
+	handler.HandleFunc("POST /auth/user-tables/{collection}/device/mfa/totp", loginCollectionHandler.DeviceMFAAction(deviceStore, "totp"))
 	handler.HandleFunc("GET /auth/user-tables/{collection}/device/provider/{provider}/start", loginCollectionHandler.DeviceProviderStart(deviceStore))
 	handler.HandleFunc("POST /auth/user-tables/{collection}/{mode}", loginCollectionHandler.SubmitForm)
 	handler.HandleFunc("POST /auth/user-tables/{collection}/sessions/{session_id}", loginCollectionHandler.RevokeSessionPage)

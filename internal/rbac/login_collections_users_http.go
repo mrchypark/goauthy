@@ -22,11 +22,11 @@ type adminUserUpdateRequest struct {
 }
 
 func (h *Handler) loginCollectionUserGuard(w http.ResponseWriter, r *http.Request) (func() (string, []any), bool) {
-	_, guard, ok := h.userTableActor(w, r, r.PathValue("collection_id"), r.Method != http.MethodGet)
+	access, ok := h.userTableActor(w, r, r.PathValue("collection_id"), r.Method != http.MethodGet)
 	if !ok {
 		return nil, false
 	}
-	return guard, true
+	return access.guard, true
 }
 
 // LoginCollectionUserCreate adds an account without the public registration

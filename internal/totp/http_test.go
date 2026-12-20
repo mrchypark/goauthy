@@ -117,13 +117,40 @@ func TestHTTPHandlerFullLifecycle(t *testing.T) {
 		t.Fatalf("HTML page failed or leaked secret: code=%d", rec.Code)
 	}
 
-	// 7. Disable TOTP
+	// 7. Disable TOTP without current code must fail closed (403)
 	req = httptest.NewRequest(http.MethodDelete, "/auth/v1/account/totp", nil)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("X-CSRF-Token", "csrf-ok")
+	rec = httptest.NewRecorder()
+	h.ServeDisable(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 disabling without code, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 8. Disable TOTP with current valid code succeeds
+	*now = now.Add(30 * time.Second)
+	code2, _, _ := CodeAt(secret, *now)
+	body, _ = json.Marshal(map[string]string{"code": code2})
+	req = httptest.NewRequest(http.MethodDelete, "/auth/v1/account/totp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("X-CSRF-Token", "csrf-ok")
 	rec = httptest.NewRecorder()
 	h.ServeDisable(rec, req)
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"removed":true`) {
 		t.Fatalf("disable failed: code=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 9. nil VerifyCSRF must fail closed (403)
+	nilCSRF := &HTTPHandler{
+		Store:   store,
+		Resolve: h.Resolve,
+	}
+	req = httptest.NewRequest(http.MethodPost, "/auth/v1/account/totp/enroll", nil)
+	req.Header.Set("Accept", "application/json")
+	rec = httptest.NewRecorder()
+	nilCSRF.ServeEnroll(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 with nil VerifyCSRF, got %d", rec.Code)
 	}
 }

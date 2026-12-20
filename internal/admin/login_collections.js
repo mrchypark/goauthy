@@ -77,7 +77,9 @@ async function userTablesPanel() {
         renderAccess(collectionID);
         try {
           const current = accessEdit?.kind === kind ? accessEdit.item : null;
-          await api(accessURL(collectionID, kind, current?.id), {method: current ? 'PUT' : 'POST', body: JSON.stringify({[kind.slice(0, -1)]: name})});
+          const opts = {method: current ? 'PUT' : 'POST', body: JSON.stringify({[kind.slice(0, -1)]: name})};
+          if (current) opts.headers = {'If-Match': `"${current.revision}"`};
+          await api(accessURL(collectionID, kind, current?.id), opts);
           accessEdit = null;
           if (select?.value === collectionID) await loadAccess(collectionID);
         } catch (error) {
@@ -110,7 +112,7 @@ async function userTablesPanel() {
       accessPending = true;
       renderAccess(collectionID);
       try {
-        await api(accessURL(collectionID, kind, item.id), {method: 'DELETE'});
+        await api(accessURL(collectionID, kind, item.id), {method: 'DELETE', headers: {'If-Match': `"${item.revision}"`}});
         if (select?.value === collectionID) await loadAccess(collectionID);
       } catch (error) {
         accessError = {collectionID, kind, message: error.message};
