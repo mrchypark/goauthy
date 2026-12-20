@@ -295,6 +295,10 @@ func (h *Handler) AccountPage(w http.ResponseWriter, r *http.Request) {
 	}
 	user, err := h.store.UserForToken(r.Context(), collectionID, cookie.Value)
 	if err != nil {
+		if pending, _, pendingErr := h.store.PendingDirectSessionUser(r.Context(), collectionID, cookie.Value); d.ForceMFA && pendingErr == nil {
+			h.renderPendingDirectMFA(w, r, d, pending)
+			return
+		}
 		h.clearSessionCookie(w, collectionID)
 		h.redirect(w, r, h.basePath(collectionID)+"/login")
 		return
@@ -521,6 +525,8 @@ func (h *Handler) formPage(w http.ResponseWriter, r *http.Request, mode string) 
 }
 
 type pageData struct {
+	PendingMFA        bool
+	PendingMFATitle   string
 	Brand             branding.Brand
 	Collection        Definition
 	User              *User
@@ -750,7 +756,7 @@ func (h *Handler) limitedResponse(w http.ResponseWriter, r *http.Request, status
 }
 
 func publicDefinition(d Definition) map[string]any {
-	return map[string]any{"id": d.ID, "name": d.Name, "identifier": d.Identifier, "registration_enabled": d.RegistrationEnabled, "auth_methods": d.AuthMethods, "provider_ids": d.ProviderIDs, "fields": d.Fields}
+	return map[string]any{"id": d.ID, "name": d.Name, "identifier": d.Identifier, "registration_enabled": d.RegistrationEnabled, "auth_methods": d.AuthMethods, "provider_ids": d.ProviderIDs, "trusted_mfa_provider_ids": d.TrustedMFAProviderIDs, "fields": d.Fields, "force_mfa": d.ForceMFA}
 }
 
 func bearerToken(r *http.Request) string {

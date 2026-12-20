@@ -1,9 +1,11 @@
 # Offline Local migration from GoAuthy v0.4.0
 
 Use this procedure only for standalone-local, schema 127, Rhiza v0.30.3
-(format 2) to v0.42.0 (format 3). Never point a format 3 server or init
-container at a format 2 archive. This procedure does not migrate an HA
-cluster, an operator deployment, or a different application schema.
+(format 2) to v0.42.0 (format 3), using the `goauthy-migrate` binary shipped
+with the GoAuthy `v0.6.0` release (before schema v128–v135). Never point a
+format 3 server or init container at a format 2 archive. This procedure does
+not migrate an HA cluster, an operator deployment, or a different application
+schema.
 
 ## Prepare
 

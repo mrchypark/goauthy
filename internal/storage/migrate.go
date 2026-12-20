@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 127
+const schemaVersion = 135
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -498,6 +498,30 @@ func Migrate(ctx context.Context, db Database) error {
 	}
 	if err := migrateUserTableOIDCAuthentication(ctx, db); err != nil {
 		return fmt.Errorf("migrate schema v127: %w", err)
+	}
+	if err := migrateSchemaV128(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v128: %w", err)
+	}
+	if err := MigrateUserTableMFASchema(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v129: %w", err)
+	}
+	if err := migrateSchemaV130(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v130: %w", err)
+	}
+	if err := MigrateUserTableMFALifecycleSchema(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v131: %w", err)
+	}
+	if err := MigrateUserTableMFAProviderTrustSchema(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v132: %w", err)
+	}
+	if err := MigrateUserTableOIDCAssuranceSchema(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v133: %w", err)
+	}
+	if err := MigrateUserTableDirectMFASessionSchema(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v134: %w", err)
+	}
+	if err := MigrateUserTableDeviceAssuranceSchema(ctx, db); err != nil {
+		return fmt.Errorf("migrate schema v135: %w", err)
 	}
 	return nil
 }

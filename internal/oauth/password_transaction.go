@@ -30,6 +30,19 @@ func (s *Store) beginPasswordTX(ctx context.Context, subject string, passwordGen
 	return ctx, nil
 }
 
+func (s *Store) beginUserTablePasswordTX(ctx context.Context, subject, accountHash string) (context.Context, error) {
+	if !isUserTableSubject(subject) {
+		return ctx, errors.New("invalid user table password subject")
+	}
+	ctx, err := s.BeginTX(ctx)
+	if err != nil {
+		return ctx, err
+	}
+	tx := txFrom(ctx)
+	tx.kind, tx.principalSubject, tx.accountHash = "table_password", subject, accountHash
+	return ctx, nil
+}
+
 func (s *Store) verifyPasswordIssue(ctx context.Context, tx *transaction) error {
 	r, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL: `SELECT (SELECT COUNT(*) FROM oauth_access_tokens WHERE signature=?),

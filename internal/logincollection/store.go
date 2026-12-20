@@ -61,28 +61,32 @@ type Field struct {
 const AdminTableID = "_admin"
 
 type Definition struct {
-	OIDCEnabled         bool     `json:"oidc_enabled"`
-	ID                  string   `json:"id"`
-	Name                string   `json:"name"`
-	Identifier          string   `json:"identifier"`
-	RegistrationEnabled bool     `json:"registration_enabled"`
-	AuthMethods         []string `json:"auth_methods"`
-	ProviderIDs         []string `json:"provider_ids"`
-	Fields              []Field  `json:"fields"`
-	Enabled             bool     `json:"-"`
-	Revision            int64    `json:"revision"`
+	OIDCEnabled           bool     `json:"oidc_enabled"`
+	ForceMFA              bool     `json:"force_mfa"`
+	TrustedMFAProviderIDs []string `json:"trusted_mfa_provider_ids"`
+	ID                    string   `json:"id"`
+	Name                  string   `json:"name"`
+	Identifier            string   `json:"identifier"`
+	RegistrationEnabled   bool     `json:"registration_enabled"`
+	AuthMethods           []string `json:"auth_methods"`
+	ProviderIDs           []string `json:"provider_ids"`
+	Fields                []Field  `json:"fields"`
+	Enabled               bool     `json:"-"`
+	Revision              int64    `json:"revision"`
 }
 
 type DefinitionInput struct {
-	OIDCEnabled         *bool    `json:"oidc_enabled,omitempty"`
-	ID                  string   `json:"id"`
-	Name                string   `json:"name"`
-	Identifier          string   `json:"identifier"`
-	RegistrationEnabled bool     `json:"registration_enabled"`
-	AuthMethods         []string `json:"auth_methods"`
-	ProviderIDs         []string `json:"provider_ids"`
-	Fields              []Field  `json:"fields"`
-	LegacyEnabled       *bool    `json:"enabled,omitempty"`
+	OIDCEnabled           *bool    `json:"oidc_enabled,omitempty"`
+	ForceMFA              bool     `json:"force_mfa"`
+	TrustedMFAProviderIDs []string `json:"trusted_mfa_provider_ids"`
+	ID                    string   `json:"id"`
+	Name                  string   `json:"name"`
+	Identifier            string   `json:"identifier"`
+	RegistrationEnabled   bool     `json:"registration_enabled"`
+	AuthMethods           []string `json:"auth_methods"`
+	ProviderIDs           []string `json:"provider_ids"`
+	Fields                []Field  `json:"fields"`
+	LegacyEnabled         *bool    `json:"enabled,omitempty"`
 }
 
 type RegistrationInput struct {
@@ -104,11 +108,13 @@ type User struct {
 }
 
 type LoginSession struct {
-	Token     string    `json:"access_token"`
-	TokenType string    `json:"token_type"`
-	ExpiresAt time.Time `json:"expires_at"`
-	Method    string    `json:"method"`
-	User      User      `json:"user"`
+	Token       string    `json:"access_token"`
+	TokenType   string    `json:"token_type"`
+	ExpiresAt   time.Time `json:"expires_at"`
+	Method      string    `json:"method"`
+	MFARequired bool      `json:"mfa_required,omitempty"`
+	PendingMFA  bool      `json:"pending_mfa,omitempty"`
+	User        User      `json:"user"`
 }
 
 type ExternalLink struct {
@@ -170,7 +176,25 @@ func validateDefinition(in DefinitionInput, create bool) (DefinitionInput, error
 		in.ProviderIDs[i] = providerID
 		providerSeen[providerID] = true
 	}
+	if len(in.TrustedMFAProviderIDs) > 16 {
+		return DefinitionInput{}, ErrInvalid
+	}
+	if in.TrustedMFAProviderIDs == nil {
+		in.TrustedMFAProviderIDs = []string{}
+	}
+	trustedSeen := make(map[string]bool, len(in.TrustedMFAProviderIDs))
+	for i := range in.TrustedMFAProviderIDs {
+		providerID := strings.TrimSpace(in.TrustedMFAProviderIDs[i])
+		if !providerIDPattern.MatchString(providerID) || !providerSeen[providerID] || trustedSeen[providerID] {
+			return DefinitionInput{}, ErrInvalid
+		}
+		in.TrustedMFAProviderIDs[i] = providerID
+		trustedSeen[providerID] = true
+	}
 	if len(in.AuthMethods) == 0 && len(in.ProviderIDs) == 0 {
+		return DefinitionInput{}, ErrInvalid
+	}
+	if in.ForceMFA && !definitionMFAPathAvailable(in) {
 		return DefinitionInput{}, ErrInvalid
 	}
 	if len(in.Fields) > 32 {
@@ -221,6 +245,10 @@ func validateDefinition(in DefinitionInput, create bool) (DefinitionInput, error
 	return in, nil
 }
 
+func definitionMFAPathAvailable(in DefinitionInput) bool {
+	return slices.Contains(in.AuthMethods, "passkey") || len(in.TrustedMFAProviderIDs) > 0
+}
+
 func (s *Store) CreateDefinition(ctx context.Context, in DefinitionInput, guard func() (string, []any)) (Definition, error) {
 	in, err := validateDefinition(in, true)
 	if err != nil {
@@ -232,16 +260,17 @@ func (s *Store) CreateDefinition(ctx context.Context, in DefinitionInput, guard 
 	fields, _ := json.Marshal(in.Fields)
 	methods, _ := json.Marshal(in.AuthMethods)
 	providerIDs, _ := json.Marshal(in.ProviderIDs)
+	trustedMFAProviderIDs, _ := json.Marshal(in.TrustedMFAProviderIDs)
 	g, args := collectionGuard(guard)
 	now := s.now().UTC().UnixMilli()
 	oidcEnabled := in.OIDCEnabled != nil && *in.OIDCEnabled
-	requestArgs := []any{in.ID, in.Name, in.Identifier, boolInt(in.RegistrationEnabled), string(methods), string(providerIDs), string(fields), boolInt(oidcEnabled), now, now}
+	requestArgs := []any{in.ID, in.Name, in.Identifier, boolInt(in.RegistrationEnabled), string(methods), string(providerIDs), string(trustedMFAProviderIDs), string(fields), boolInt(oidcEnabled), boolInt(in.ForceMFA), now, now}
 	requestArgs = append(requestArgs, args...)
 	requestArgs = append(requestArgs, in.ID)
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-definition-create-" + randomID(),
-		SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,oidc_enabled,revision,created_at_unix_ms,updated_at_unix_ms)
-			SELECT ?,?,?,?,?,?,?,?,1,?,? WHERE (` + g + `) AND NOT EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=?)`,
+		SQL: `INSERT INTO login_collection_definitions(id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,trusted_mfa_provider_ids_json,fields_json,oidc_enabled,force_mfa,revision,created_at_unix_ms,updated_at_unix_ms)
+			SELECT ?,?,?,?,?,?,?,?,?,?,1,?,? WHERE (` + g + `) AND NOT EXISTS(SELECT 1 FROM login_collection_definitions d WHERE d.id=?)`,
 		Args: requestArgs,
 	})
 	if err != nil {
@@ -256,7 +285,7 @@ func (s *Store) CreateDefinition(ctx context.Context, in DefinitionInput, guard 
 		}
 		return Definition{}, ErrUnauthorized
 	}
-	return Definition{ID: in.ID, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, Fields: in.Fields, Enabled: true, OIDCEnabled: oidcEnabled, Revision: 1}, nil
+	return Definition{ID: in.ID, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, TrustedMFAProviderIDs: in.TrustedMFAProviderIDs, Fields: in.Fields, Enabled: true, OIDCEnabled: oidcEnabled, ForceMFA: in.ForceMFA, Revision: 1}, nil
 }
 
 func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64, in DefinitionInput, guard func() (string, []any)) (Definition, error) {
@@ -274,6 +303,16 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	if err != nil {
 		return Definition{}, err
 	}
+	if !definitionMFAPathAvailable(in) {
+		bound, queryErr := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM managed_oauth_clients c WHERE c.deleted=0 AND c.enabled=1 AND c.force_mfa=1 AND json_extract(c.metadata_json,'$.user_table_id')=?)`, Args: []any{id}, Consistency: rhiza.ConsistencyLinearizable})
+		if queryErr != nil || len(bound.Rows) != 1 || len(bound.Rows[0]) != 1 {
+			return Definition{}, ErrInvalid
+		}
+		clientRequiresMFA, ok := bound.Rows[0][0].(int64)
+		if !ok || clientRequiresMFA == 1 {
+			return Definition{}, ErrInvalid
+		}
+	}
 	for _, providerID := range old.ProviderIDs {
 		if slices.Contains(in.ProviderIDs, providerID) {
 			continue
@@ -289,6 +328,7 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	fields, _ := json.Marshal(in.Fields)
 	methods, _ := json.Marshal(in.AuthMethods)
 	providerIDs, _ := json.Marshal(in.ProviderIDs)
+	trustedMFAProviderIDs, _ := json.Marshal(in.TrustedMFAProviderIDs)
 	g, args := collectionGuard(guard)
 	now := s.now().UTC().UnixMilli()
 	enabled := old.Enabled
@@ -299,7 +339,7 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	if in.OIDCEnabled != nil {
 		oidcEnabled = *in.OIDCEnabled
 	}
-	params := []any{in.Name, in.Identifier, boolInt(in.RegistrationEnabled), string(methods), string(providerIDs), string(fields), boolInt(enabled), boolInt(oidcEnabled), now, id, revision}
+	params := []any{in.Name, in.Identifier, boolInt(in.RegistrationEnabled), string(methods), string(providerIDs), string(trustedMFAProviderIDs), string(fields), boolInt(enabled), boolInt(oidcEnabled), boolInt(in.ForceMFA), now, id, revision}
 	params = append(params, args...)
 	schemaChanged := old.Identifier != in.Identifier || !reflect.DeepEqual(old.Fields, in.Fields)
 	noUsers := ""
@@ -311,9 +351,13 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 		noUsers += " AND " + noOIDCClientBindings
 		params = append(params, id)
 	}
+	if !definitionMFAPathAvailable(in) {
+		noUsers += " AND NOT EXISTS(SELECT 1 FROM managed_oauth_clients c WHERE c.deleted=0 AND c.enabled=1 AND c.force_mfa=1 AND json_extract(c.metadata_json,'$.user_table_id')=?)"
+		params = append(params, id)
+	}
 	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID: "login-collection-definition-update-" + randomID(),
-		SQL:       `UPDATE login_collection_definitions SET name=?,identifier=?,registration_enabled=?,auth_methods_json=?,provider_ids_json=?,fields_json=?,enabled=?,oidc_enabled=?,revision=revision+1,updated_at_unix_ms=? WHERE id=? AND revision=? AND (` + g + `)` + noUsers,
+		SQL:       `UPDATE login_collection_definitions SET name=?,identifier=?,registration_enabled=?,auth_methods_json=?,provider_ids_json=?,trusted_mfa_provider_ids_json=?,fields_json=?,enabled=?,oidc_enabled=?,force_mfa=?,revision=revision+1,updated_at_unix_ms=? WHERE id=? AND revision=? AND (` + g + `)` + noUsers,
 		Args:      params,
 	})
 	if err != nil {
@@ -322,13 +366,13 @@ func (s *Store) UpdateDefinition(ctx context.Context, id string, revision int64,
 	if result.RowsAffected != 1 {
 		return Definition{}, ErrConflict
 	}
-	return Definition{ID: id, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, Fields: in.Fields, Enabled: enabled, OIDCEnabled: oidcEnabled, Revision: revision + 1}, nil
+	return Definition{ID: id, Name: in.Name, Identifier: in.Identifier, RegistrationEnabled: in.RegistrationEnabled, AuthMethods: in.AuthMethods, ProviderIDs: in.ProviderIDs, TrustedMFAProviderIDs: in.TrustedMFAProviderIDs, Fields: in.Fields, Enabled: enabled, OIDCEnabled: oidcEnabled, ForceMFA: in.ForceMFA, Revision: revision + 1}, nil
 }
 
 func (s *Store) GetDefinition(ctx context.Context, id string, guard func() (string, []any)) (Definition, error) {
 	g, args := collectionGuard(guard)
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,enabled,revision,oidc_enabled FROM login_collection_definitions WHERE id=? AND (` + g + `)`,
+		SQL:  `SELECT id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,trusted_mfa_provider_ids_json,fields_json,enabled,revision,oidc_enabled,force_mfa FROM login_collection_definitions WHERE id=? AND (` + g + `)`,
 		Args: append([]any{id}, args...), Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -343,7 +387,7 @@ func (s *Store) GetDefinition(ctx context.Context, id string, guard func() (stri
 func (s *Store) ListDefinitions(ctx context.Context, guard func() (string, []any)) ([]Definition, error) {
 	g, args := collectionGuard(guard)
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,fields_json,enabled,revision,oidc_enabled FROM login_collection_definitions WHERE (` + g + `) ORDER BY id`,
+		SQL:  `SELECT id,name,identifier,registration_enabled,auth_methods_json,provider_ids_json,trusted_mfa_provider_ids_json,fields_json,enabled,revision,oidc_enabled,force_mfa FROM login_collection_definitions WHERE (` + g + `) ORDER BY id`,
 		Args: args, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -463,10 +507,11 @@ func (s *Store) LinkExternal(ctx context.Context, collectionID, userID, sessionD
 		{SQL: `INSERT INTO login_collection_external_links(collection_id,provider_id,external_key,user_id,linked_at_unix_ms)
 		SELECT ?,?,?,?,? WHERE EXISTS(
 			SELECT 1 FROM login_collection_users u JOIN login_collection_definitions d ON d.id=u.collection_id
-			WHERE u.id=? AND u.collection_id=? AND u.disabled=0 AND d.enabled=1
-			AND EXISTS(SELECT 1 FROM json_each(d.provider_ids_json) j WHERE j.value=?))
+			JOIN login_collection_sessions s ON s.collection_id=u.collection_id AND s.user_id=u.id
+			WHERE u.id=? AND u.collection_id=? AND s.token_digest=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1
+			AND EXISTS(SELECT 1 FROM json_each(d.provider_ids_json) j WHERE j.value=?) AND ` + freshAccountManagementMFAGuard() + `)
 		AND NOT EXISTS(SELECT 1 FROM login_collection_external_links l WHERE l.collection_id=? AND l.user_id=? AND l.provider_id=?)`,
-			Args: []any{collectionID, providerID, externalKey, userID, now, userID, collectionID, providerID, collectionID, userID, providerID}, ExpectedRowsAffected: &one},
+			Args: []any{collectionID, providerID, externalKey, userID, now, userID, collectionID, sessionDigest, now, providerID, now, collectionID, userID, providerID}, ExpectedRowsAffected: &one},
 	}})
 	if err != nil {
 		if strings.Contains(strings.ToLower(err.Error()), "unique") {
@@ -529,17 +574,22 @@ func (s *Store) DeleteDefinition(ctx context.Context, id string, revision int64,
 		return ErrInvalid
 	}
 	g, args := collectionGuard(guard)
-	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-		RequestID: "login-collection-definition-delete-" + randomID(),
-		SQL:       `DELETE FROM login_collection_definitions WHERE id=? AND revision=? AND (` + g + `) AND NOT EXISTS(SELECT 1 FROM login_collection_users u WHERE u.collection_id=?) AND ` + noOIDCClientBindings,
-		Args:      append([]any{id, revision}, append(args, id, id)...),
-	})
+	one := int64(1)
+	statements := []rhiza.SQLStatement{{
+		SQL:  `DELETE FROM login_collection_definitions WHERE id=? AND revision=? AND (` + g + `) AND NOT EXISTS(SELECT 1 FROM login_collection_users u WHERE u.collection_id=?) AND ` + noOIDCClientBindings,
+		Args: append([]any{id, revision}, append(args, id, id)...), ExpectedRowsAffected: &one,
+	}}
+	statements = append(statements, storage.UserTableRBACDefinitionDeleteStatements(id)...)
+	statements = append(statements,
+		rhiza.SQLStatement{SQL: "DELETE FROM login_collection_mfa_evidence WHERE collection_id=?", Args: []any{id}},
+		rhiza.SQLStatement{SQL: "DELETE FROM login_collection_webauthn_mfa_ceremonies WHERE collection_id=?", Args: []any{id}},
+		rhiza.SQLStatement{SQL: "DELETE FROM login_collection_mfa_lifecycle WHERE collection_id=?", Args: []any{id}},
+	)
+	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "login-collection-definition-delete-" + randomID(), Statements: statements})
 	if err != nil {
-		return err
-	}
-	if result.RowsAffected != 1 {
 		return ErrConflict
 	}
+
 	return nil
 }
 
@@ -768,30 +818,49 @@ func (s *Store) newSessionForUser(ctx context.Context, collectionID string, user
 	if err != nil {
 		return LoginSession{}, err
 	}
-	return LoginSession{Token: token, TokenType: "Bearer", ExpiresAt: expires, Method: method, User: user}, nil
+	d, definitionErr := s.PublicDefinition(ctx, collectionID)
+	if definitionErr != nil {
+		return LoginSession{}, definitionErr
+	}
+	return LoginSession{Token: token, TokenType: "Bearer", ExpiresAt: expires, Method: method, MFARequired: d.ForceMFA, PendingMFA: d.ForceMFA, User: user}, nil
 }
 
 func (s *Store) UserForToken(ctx context.Context, collectionID, token string) (User, error) {
+	user, _, err := s.userForToken(ctx, collectionID, token, false)
+	return user, err
+}
+
+// PendingDirectSessionUser is limited to setup, reauthentication, and MFA
+// step-up handlers. It must never be used for profile or bearer APIs.
+func (s *Store) PendingDirectSessionUser(ctx context.Context, collectionID, token string) (User, string, error) {
+	return s.userForToken(ctx, collectionID, token, true)
+}
+
+func (s *Store) userForToken(ctx context.Context, collectionID, token string, allowPending bool) (User, string, error) {
 	digest, err := tokenDigest(token)
 	if err != nil {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	now := s.now().UTC().UnixMilli()
+	mfaGate := ""
+	if !allowPending {
+		mfaGate = ` AND (d.force_mfa=0 OR (d.revision=s.mfa_policy_revision AND EXISTS(SELECT 1 FROM login_collection_mfa_evidence e JOIN login_collection_mfa_lifecycle l ON l.collection_id=e.collection_id AND l.user_id=e.user_id AND l.epoch=e.mfa_epoch WHERE e.proof_digest=s.mfa_proof_digest AND e.collection_id=s.collection_id AND e.user_id=s.user_id AND e.session_digest=s.token_digest AND e.client_id='direct_session' AND e.purpose='direct_session' AND e.mfa_epoch=s.mfa_epoch AND e.source=s.mfa_source AND e.policy_revision=s.mfa_policy_revision AND e.verified_at_unix_ms=s.mfa_authenticated_at_unix_ms AND e.consumed_attempt IS NULL AND e.expires_at_unix_ms>s.mfa_authenticated_at_unix_ms AND (` + storage.UserTableMFASourceGuard() + `))))`
+	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT u.id,u.collection_id,u.identifier,'',COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_sessions s JOIN login_collection_users u ON u.id=s.user_id AND u.collection_id=s.collection_id JOIN login_collection_definitions d ON d.id=s.collection_id WHERE s.token_digest=? AND s.collection_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>? AND d.enabled=1`,
+		SQL:  `SELECT u.id,u.collection_id,u.identifier,'',COALESCE(u.fields_json,'{}'),u.disabled,u.created_at_unix_ms FROM login_collection_sessions s JOIN login_collection_users u ON u.id=s.user_id AND u.collection_id=s.collection_id JOIN login_collection_definitions d ON d.id=s.collection_id WHERE s.token_digest=? AND s.collection_id=? AND s.revoked_at_unix_ms IS NULL AND s.expires_at_unix_ms>? AND d.enabled=1` + mfaGate,
 		Args: []any{digest, collectionID, now}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
-		return User{}, err
+		return User{}, "", err
 	}
 	if len(result.Rows) != 1 {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
 	user, _, err := decodeUser(result.Rows[0])
 	if err != nil || user.Disabled {
-		return User{}, ErrUnauthorized
+		return User{}, "", ErrUnauthorized
 	}
-	return user, nil
+	return user, digest, nil
 }
 
 func (s *Store) RevokeToken(ctx context.Context, collectionID, token string) error {
@@ -799,7 +868,7 @@ func (s *Store) RevokeToken(ctx context.Context, collectionID, token string) err
 	if err != nil {
 		return ErrUnauthorized
 	}
-	user, err := s.UserForToken(ctx, collectionID, token)
+	user, _, err := s.PendingDirectSessionUser(ctx, collectionID, token)
 	if err != nil {
 		return err
 	}
@@ -909,7 +978,7 @@ func validateFieldValue(field Field, value any) (any, error) {
 }
 
 func decodeDefinition(row []any) (Definition, error) {
-	if len(row) != 10 {
+	if len(row) != 12 {
 		return Definition{}, ErrInvalid
 	}
 	id, ok1 := row[0].(string)
@@ -918,20 +987,23 @@ func decodeDefinition(row []any) (Definition, error) {
 	registration, ok4 := row[3].(int64)
 	methodsRaw, ok5 := row[4].(string)
 	providerIDsRaw, ok6 := row[5].(string)
-	fieldsRaw, ok7 := row[6].(string)
-	enabled, ok8 := row[7].(int64)
-	revision, ok9 := row[8].(int64)
-	oidcEnabled, ok10 := row[9].(int64)
-	if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10) {
+	trustedMFAProviderIDsRaw, ok7 := row[6].(string)
+	fieldsRaw, ok8 := row[7].(string)
+	enabled, ok9 := row[8].(int64)
+	revision, ok10 := row[9].(int64)
+	oidcEnabled, ok11 := row[10].(int64)
+	forceMFA, ok12 := row[11].(int64)
+	if !(ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 && ok9 && ok10 && ok11 && ok12) || (forceMFA != 0 && forceMFA != 1) {
 		return Definition{}, ErrInvalid
 	}
 	var methods []string
 	var providerIDs []string
+	var trustedMFAProviderIDs []string
 	var fields []Field
-	if json.Unmarshal([]byte(methodsRaw), &methods) != nil || json.Unmarshal([]byte(providerIDsRaw), &providerIDs) != nil || json.Unmarshal([]byte(fieldsRaw), &fields) != nil {
+	if json.Unmarshal([]byte(methodsRaw), &methods) != nil || json.Unmarshal([]byte(providerIDsRaw), &providerIDs) != nil || json.Unmarshal([]byte(trustedMFAProviderIDsRaw), &trustedMFAProviderIDs) != nil || json.Unmarshal([]byte(fieldsRaw), &fields) != nil {
 		return Definition{}, ErrInvalid
 	}
-	return Definition{ID: id, Name: name, Identifier: identifier, RegistrationEnabled: registration == 1, AuthMethods: methods, ProviderIDs: providerIDs, Fields: fields, Enabled: enabled == 1, OIDCEnabled: oidcEnabled == 1, Revision: revision}, nil
+	return Definition{ID: id, Name: name, Identifier: identifier, RegistrationEnabled: registration == 1, AuthMethods: methods, ProviderIDs: providerIDs, TrustedMFAProviderIDs: trustedMFAProviderIDs, Fields: fields, Enabled: enabled == 1, OIDCEnabled: oidcEnabled == 1, ForceMFA: forceMFA == 1, Revision: revision}, nil
 }
 
 func decodeUser(row []any) (User, string, error) {

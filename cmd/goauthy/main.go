@@ -712,11 +712,26 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	loginCollections := logincollection.NewStore(db)
 	oauthServer, err := oauth.NewServerWithOIDC(ctx, db, hmacSecret,
 		clientID, clientSecret,
 		env("GOAUTHY_BOOTSTRAP_REDIRECT_URI", "http://localhost:5555/callback"),
 		allowedResources,
-		oauth.OIDCConfig{Issuer: issuer, RFC9068ATJWT: rfc9068ATJWT, PasswordUsers: identityStore, PasswordPolicy: loginPolicyStore, PasswordExpired: expiredRecovery, ManagedClients: managedClients, DefaultAudiences: defaultAudiences, CIMDDangerAllowUnvalidatedResource: cimdDangerAllowUnvalidatedResource, LoadSigningKey: func(ctx context.Context) (oidc.SigningKey, error) {
+		oauth.OIDCConfig{Issuer: issuer, RFC9068ATJWT: rfc9068ATJWT, UserTablePasswordAuthenticate: func(ctx context.Context, tableID, username, password string) (oauth.UserTablePasswordAuthentication, error) {
+			definition, err := loginCollections.PublicDefinition(ctx, tableID)
+			if err != nil || !definition.OIDCEnabled || definition.ForceMFA {
+				return oauth.UserTablePasswordAuthentication{}, fosite.ErrNotFound
+			}
+			authenticated, err := loginCollections.Authenticate(ctx, tableID, username, password)
+			if err != nil {
+				return oauth.UserTablePasswordAuthentication{}, err
+			}
+			session, err := loginCollections.OIDCTableSession(ctx, tableID, authenticated.Token)
+			if err != nil {
+				return oauth.UserTablePasswordAuthentication{}, err
+			}
+			return oauth.UserTablePasswordAuthentication{UserID: session.UserID, SessionDigest: session.ID, AuthenticatedAt: session.CreatedAt}, nil
+		}, PasswordUsers: identityStore, PasswordPolicy: loginPolicyStore, PasswordExpired: expiredRecovery, ManagedClients: managedClients, DefaultAudiences: defaultAudiences, CIMDDangerAllowUnvalidatedResource: cimdDangerAllowUnvalidatedResource, LoadSigningKey: func(ctx context.Context) (oidc.SigningKey, error) {
 			return oidc.LoadActiveSigningKey(ctx, db, keyring, issuer)
 		}, LoadVerificationKeys: func(ctx context.Context) ([]jose.JSONWebKey, error) {
 			return oidc.LoadJWKSKeys(ctx, db, time.Now().UTC())
@@ -952,7 +967,6 @@ func run() (err error) {
 	if err := rbacHandler.BindAuthCollections(authcollection.NewStore(db)); err != nil {
 		return fmt.Errorf("configure authentication collections: %w", err)
 	}
-	loginCollections := logincollection.NewStore(db)
 	if err := rbacHandler.BindLoginCollections(loginCollections); err != nil {
 		return fmt.Errorf("configure user tables: %w", err)
 	}
@@ -1559,11 +1573,25 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/v1/user-tables", rbacHandler.LoginCollections)
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}", rbacHandler.LoginCollection)
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/users", rbacHandler.LoginCollectionUsers)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/roles", rbacHandler.UserTableRoles)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection_id}/roles", rbacHandler.UserTableRoles)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/roles/{id}", rbacHandler.UserTableRole)
+	handler.HandleFunc("PUT /auth/v1/user-tables/{collection_id}/roles/{id}", rbacHandler.UserTableRole)
+	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}/roles/{id}", rbacHandler.UserTableRole)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/groups", rbacHandler.UserTableGroups)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection_id}/groups", rbacHandler.UserTableGroups)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/groups/{id}", rbacHandler.UserTableGroup)
+	handler.HandleFunc("PUT /auth/v1/user-tables/{collection_id}/groups/{id}", rbacHandler.UserTableGroup)
+	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}/groups/{id}", rbacHandler.UserTableGroup)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/users/{user_id}/memberships", rbacHandler.UserTableMembership)
+	handler.HandleFunc("PATCH /auth/v1/user-tables/{collection_id}/users/{user_id}/memberships", rbacHandler.UserTableMembership)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection_id}/users", rbacHandler.LoginCollectionUserCreate)
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/users/{user_id}", rbacHandler.LoginCollectionUser)
 	handler.HandleFunc("PUT /auth/v1/user-tables/{collection_id}/users/{user_id}", rbacHandler.LoginCollectionUser)
 	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}", rbacHandler.LoginCollectionUser)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection_id}/users/{user_id}/password", rbacHandler.LoginCollectionUserPassword)
+	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/users/{user_id}/mfa", rbacHandler.UserTableUserMFA)
+	handler.HandleFunc("POST /auth/v1/user-tables/{collection_id}/users/{user_id}/mfa/reset", rbacHandler.UserTableUserMFAReset)
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions", rbacHandler.LoginCollectionUserSessions)
 	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions", rbacHandler.LoginCollectionUserSessions)
 	handler.HandleFunc("DELETE /auth/v1/user-tables/{collection_id}/users/{user_id}/sessions/{session_id}", rbacHandler.LoginCollectionUserSession)
@@ -1591,8 +1619,15 @@ func run() (err error) {
 	handler.HandleFunc("GET /auth/user-tables/{collection}/login", loginCollectionHandler.LoginPage)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/authorize", loginCollectionHandler.AuthorizeOIDC)
 	handler.HandleFunc("POST /auth/user-tables/{collection}/authorize", loginCollectionHandler.AuthorizeOIDC)
+	handler.HandleFunc("GET /auth/user-tables/{collection}/authorize/mfa", loginCollectionHandler.OIDCMFAPage)
+	handler.HandleFunc("POST /auth/user-tables/{collection}/authorize/mfa", loginCollectionHandler.OIDCMFAAction)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/oidc/{provider}/start", loginCollectionHandler.OIDCStart)
-	handler.HandleFunc("GET /auth/user-tables/{collection}/account", loginCollectionHandler.AccountPage)
+	handler.HandleFunc("GET /auth/user-tables/{collection}/account", loginCollectionHandler.DeviceAccountPage(deviceStore))
+	handler.HandleFunc("GET /auth/user-tables/{collection}/device/verify", loginCollectionHandler.DeviceVerificationHandler(deviceStore, deviceHandler))
+	handler.HandleFunc("POST /auth/user-tables/{collection}/device/verify", loginCollectionHandler.DeviceVerificationHandler(deviceStore, deviceHandler))
+	handler.HandleFunc("POST /auth/user-tables/{collection}/device/mfa/start", loginCollectionHandler.DeviceMFAAction(deviceStore, "start"))
+	handler.HandleFunc("POST /auth/user-tables/{collection}/device/mfa/finish", loginCollectionHandler.DeviceMFAAction(deviceStore, "finish"))
+	handler.HandleFunc("GET /auth/user-tables/{collection}/device/provider/{provider}/start", loginCollectionHandler.DeviceProviderStart(deviceStore))
 	handler.HandleFunc("POST /auth/user-tables/{collection}/{mode}", loginCollectionHandler.SubmitForm)
 	handler.HandleFunc("POST /auth/user-tables/{collection}/sessions/{session_id}", loginCollectionHandler.RevokeSessionPage)
 	handler.HandleFunc("GET /auth/v1/account/auth-collections", rbacHandler.AccountAuthCollections)

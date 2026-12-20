@@ -20,6 +20,18 @@ import (
 
 type transactionContextKey struct{}
 
+// exchangeParentGuardContext carries authority predicates prepared by the
+// token-exchange handler after it validates the presented source/actor tokens.
+// Keeping them on the transaction makes the final replicated writes fail if a
+// direct parent is revoked, its client is reincarnated, or its table session
+// loses current authority while the response is being prepared.
+type exchangeParentGuardContextKey struct{}
+
+type exchangeParentGuardSnapshot struct {
+	guard string
+	args  []any
+}
+
 type transaction struct {
 	passwordGeneration                  int64
 	authenticationGeneration            int64
@@ -38,6 +50,8 @@ type transaction struct {
 	sourceAccessExpiresAt               int64
 	actorAccessSignature                string
 	actorAccessExpiresAt                int64
+	exchangeParentGuard                 string
+	exchangeParentGuardArgs             []any
 	targetAccessSignature               string
 	principalSubject                    string
 	principalRevision                   int64
@@ -284,7 +298,7 @@ func (s *Store) Commit(ctx context.Context) error {
 		}
 		return err
 	}
-	if tx.kind == "password" {
+	if tx.kind == "password" || tx.kind == "table_password" {
 		return s.verifyPasswordIssue(ctx, tx)
 	}
 	if tx.kind == "exchange" {
@@ -383,6 +397,10 @@ func (s *Store) beginTokenExchangeTX(ctx context.Context, sourceAccessSignature 
 	tx.kind = "exchange"
 	tx.sourceAccessSignature = sourceAccessSignature
 	tx.sourceAccessExpiresAt = sourceExpiresAt.UTC().UnixMilli()
+	if parentGuard, ok := ctx.Value(exchangeParentGuardContextKey{}).(exchangeParentGuardSnapshot); ok {
+		tx.exchangeParentGuard = parentGuard.guard
+		tx.exchangeParentGuardArgs = append([]any(nil), parentGuard.args...)
+	}
 	if actorAccessSignature != "" {
 		tx.actorAccessSignature, tx.actorAccessExpiresAt = actorAccessSignature, actorExpiresAt.UTC().UnixMilli()
 	}
@@ -518,6 +536,14 @@ func (tx *transaction) principalGuard() (string, []any) {
 			args = append(args, tx.accountHash, tx.issueNowMillis())
 		}
 	}
+	if tx.kind == "table_password" {
+		guard += ` AND NOT EXISTS(SELECT 1 FROM system_lockdown WHERE id=1 AND enabled<>0 AND (until_unix_ms=0 OR until_unix_ms>?))`
+		args = append(args, accountExpiryCutoff{})
+	}
+	if tx.kind == "table_password" && tx.accountHash != "" {
+		guard += ` AND NOT EXISTS (SELECT 1 FROM login_account_locks WHERE account_hash=? AND locked_until_unix_ms>?)`
+		args = append(args, tx.accountHash, tx.issueNowMillis())
+	}
 	dpopGuard, dpopArgs := tx.dpopPolicy.guard()
 	guard += dpopGuard
 	args = append(args, dpopArgs...)
@@ -537,9 +563,14 @@ func (tx *transaction) principalGuard() (string, []any) {
 				AND (user_expires_at_unix_ms IS NULL OR user_expires_at_unix_ms > ?))`
 			args = append(args, tx.principalSubject, now)
 		}
-		if tx.principalRevision >= 1 && !isUserTableSubject(tx.principalSubject) {
-			guard += ` AND COALESCE((SELECT revision FROM rbac_principal_versions WHERE subject=?), 1)=?`
-			args = append(args, tx.principalSubject, tx.principalRevision)
+		if tx.principalRevision >= 1 {
+			if tableID, userID, tableSubject := parseUserTableSubject(tx.principalSubject); tableSubject {
+				guard += ` AND COALESCE((SELECT revision FROM user_table_rbac_principal_versions WHERE table_id=? AND user_id=?),1)=?`
+				args = append(args, tableID, userID, tx.principalRevision)
+			} else {
+				guard += ` AND COALESCE((SELECT revision FROM rbac_principal_versions WHERE subject=?), 1)=?`
+				args = append(args, tx.principalSubject, tx.principalRevision)
+			}
 		}
 	}
 	if !tx.clientPolicySet {
@@ -648,6 +679,141 @@ func (s *Store) exchangeInputClientGuard(signature string) (string, []any) {
 				AND json_extract(input.request_json, '$.managed_client.id') IS NULL
 				AND json_extract(input.request_json, '$.ephemeral_client.id') IS NULL)
 	)`, []any{signature, signature, signature, bootstrapID, signature}
+}
+
+// withExchangeParentFinalGuards snapshots every immutable source/actor parent
+// needed by the mutation.  Each ancestor remains an active access-token row
+// and retains its own current authority until the final replicated write.
+// This closes the interval where a nested actor/source is revoked after
+// request validation but before the target artifacts are committed.
+func (s *Store) withExchangeParentFinalGuards(ctx context.Context, signatures ...string) (context.Context, error) {
+	type pendingParent struct {
+		signature string
+		path      map[string]struct{}
+	}
+	queue := make([]pendingParent, 0, len(signatures))
+	for _, signature := range signatures {
+		if signature == "" {
+			continue
+		}
+		queue = append(queue, pendingParent{signature: signature, path: map[string]struct{}{signature: {}}})
+	}
+	seen := make(map[string]struct{}, len(queue))
+	snapshot := exchangeParentGuardSnapshot{}
+	for len(queue) != 0 {
+		if len(seen) >= 32 {
+			return ctx, fosite.ErrInvalidGrant
+		}
+		current := queue[0]
+		queue = queue[1:]
+		if _, duplicate := seen[current.signature]; duplicate {
+			continue
+		}
+		seen[current.signature] = struct{}{}
+		parent, err := s.GetAccessTokenSession(ctx, current.signature, &fosite.DefaultSession{})
+		if err != nil {
+			return ctx, err
+		}
+		guard, args, err := exchangeParentAuthorityGuard(parent)
+		if err != nil {
+			return ctx, err
+		}
+		snapshot.guard += guard
+		snapshot.args = append(snapshot.args, args...)
+		// GetAccessTokenSession reads only the request record.  Make the row
+		// itself a final predicate too, so revocation/expiry of any ancestor
+		// rejects this exact mutation.
+		snapshot.guard += ` AND EXISTS (SELECT 1 FROM oauth_access_tokens WHERE signature=? AND expires_at_unix_ms>?)
+			AND EXISTS (SELECT 1 FROM oauth_token_requests WHERE signature=?)`
+		snapshot.args = append(snapshot.args, current.signature, accountExpiryCutoff{}, current.signature)
+
+		session, ok := parent.GetSession().(*fosite.DefaultSession)
+		if !ok {
+			return ctx, fosite.ErrInvalidGrant
+		}
+		next, err := exchangeParentReferences(session)
+		if err != nil {
+			return ctx, err
+		}
+		for _, signature := range next {
+			if _, cycle := current.path[signature]; cycle {
+				return ctx, fosite.ErrInvalidGrant
+			}
+			path := make(map[string]struct{}, len(current.path)+1)
+			for visited := range current.path {
+				path[visited] = struct{}{}
+			}
+			path[signature] = struct{}{}
+			queue = append(queue, pendingParent{signature: signature, path: path})
+		}
+	}
+	return context.WithValue(ctx, exchangeParentGuardContextKey{}, snapshot), nil
+}
+
+func exchangeParentReferences(session *fosite.DefaultSession) ([]string, error) {
+	if session == nil || session.Extra == nil {
+		return nil, nil
+	}
+	source, sourceOK := session.Extra[exchangeParentSourceExtra].(string)
+	actor, actorOK := session.Extra[exchangeParentActorExtra].(string)
+	if _, present := session.Extra[exchangeParentSourceExtra]; present && (!sourceOK || source == "") {
+		return nil, fosite.ErrInvalidGrant
+	}
+	if _, present := session.Extra[exchangeParentActorExtra]; present && (!actorOK || actor == "") {
+		return nil, fosite.ErrInvalidGrant
+	}
+	if source == "" && actor == "" {
+		return nil, nil
+	}
+	if source == "" {
+		return nil, fosite.ErrInvalidGrant
+	}
+	refs := []string{source}
+	if actor != "" {
+		refs = append(refs, actor)
+	}
+	return refs, nil
+}
+
+func exchangeParentAuthorityGuard(parent fosite.Requester) (string, []any, error) {
+	if parent == nil || parent.GetClient() == nil || parent.GetSession() == nil {
+		return "", nil, fosite.ErrInvalidGrant
+	}
+	guard, args := "", []any{}
+	if managed, ok := parent.GetClient().(*clients.Client); ok {
+		if managed.ID == "" || managed.Generation == "" || managed.Revision < 0 {
+			return "", nil, fosite.ErrInvalidGrant
+		}
+		guard += ` AND EXISTS (SELECT 1 FROM managed_oauth_clients mc WHERE mc.id=? AND mc.generation=? AND mc.revision=? AND mc.enabled=1 AND mc.deleted=0
+ AND COALESCE(json_extract(mc.metadata_json,'$.user_table_id'),'_admin')=CASE WHEN ?='' THEN '_admin' ELSE ? END
+ AND (mc.force_mfa=0 OR NOT EXISTS (SELECT 1 FROM oauth_device_grants d WHERE d.token_request_id=? AND d.client_id=mc.id AND d.mfa_verified=0)))`
+		args = append(args, managed.ID, managed.Generation, managed.Revision, managed.UserTableID, managed.UserTableID, parent.GetID())
+	}
+	session, ok := parent.GetSession().(*fosite.DefaultSession)
+	if !ok {
+		return "", nil, fosite.ErrInvalidGrant
+	}
+	if isUserTableSubject(session.Subject) {
+		if session.Extra == nil {
+			return "", nil, fosite.ErrInvalidGrant
+		}
+		sid, _ := session.Extra[oidcSessionIDExtra].(string)
+		tableGuard, tableArgs := userTableSessionGuard(session.Subject, sid, parent.GetClient().GetID(), accountExpiryCutoff{})
+		if tableGuard == " AND 0" {
+			return "", nil, fosite.ErrInvalidGrant
+		}
+		guard += tableGuard
+		args = append(args, tableArgs...)
+		return guard, args, nil
+	}
+	if session.Extra == nil {
+		return guard, args, nil
+	}
+	if sid, _ := session.Extra[oidcSessionIDExtra].(string); sid != "" {
+		guard += ` AND EXISTS (SELECT 1 FROM browser_sessions bs WHERE bs.token_digest=? AND bs.subject=? AND bs.revoked_at_unix_ms IS NULL AND bs.expires_at_unix_ms>?)`
+		args = append(args, sid, session.Subject, accountExpiryCutoff{})
+	}
+	return guard, args, nil
 }
 
 func (s *Store) captureManagedSnapshot(ctx context.Context, table, signature string, tx *transaction) error {
@@ -986,6 +1152,29 @@ func userTableTokenSessionGuard(request fosite.Requester, cutoff any) (string, [
 	return userTableSessionGuard(session.Subject, sid, request.GetClient().GetID(), cutoff)
 }
 
+// exchangeTargetSessionGuard is the final target-session fence for token
+// exchange.  Service-table sessions are deliberately not browser_sessions:
+// using the latter would either reject every table exchange or tempt a global
+// fallback.  The table helper also carries the live source/MFA evidence guard.
+func exchangeTargetSessionGuard(request fosite.Requester, cutoff any) (string, []any) {
+	if request == nil || request.GetSession() == nil || request.GetClient() == nil {
+		return "", nil
+	}
+	if isUserTableSubject(request.GetSession().GetSubject()) {
+		return userTableTokenSessionGuard(request, cutoff)
+	}
+	session, ok := request.GetSession().(*fosite.DefaultSession)
+	if !ok || session.Extra == nil {
+		return "", nil
+	}
+	sid, _ := session.Extra[oidcSessionIDExtra].(string)
+	if sid == "" {
+		return "", nil
+	}
+	return ` AND EXISTS (SELECT 1 FROM browser_sessions bs WHERE bs.token_digest = ? AND bs.subject = ? AND bs.revoked_at_unix_ms IS NULL AND bs.expires_at_unix_ms > ?)`,
+		[]any{sid, session.Subject, cutoff}
+}
+
 func (s *Store) GetPKCERequestSession(ctx context.Context, signature string, session fosite.Session) (fosite.Requester, error) {
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL: `SELECT request_json FROM oauth_pkce_requests WHERE signature = ?`, Args: []any{signature}, Consistency: rhiza.ConsistencyLinearizable,
@@ -1010,7 +1199,7 @@ func (s *Store) GetPKCERequestSession(ctx context.Context, signature string, ses
 func (*Store) DeletePKCERequestSession(context.Context, string) error { return nil }
 
 func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, request fosite.Requester) error {
-	if tx := txFrom(ctx); tx != nil && tx.kind == "password" && (request.GetSession() == nil || request.GetSession().GetSubject() != tx.principalSubject) {
+	if tx := txFrom(ctx); tx != nil && (tx.kind == "password" || tx.kind == "table_password") && (request.GetSession() == nil || request.GetSession().GetSubject() != tx.principalSubject) {
 		return fosite.ErrInvalidGrant
 	}
 	encoded, err := encodeRequest(request)
@@ -1064,7 +1253,7 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 			SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?` + condition
 		args = append(args, guardArgs...)
 		requestSQL = `INSERT INTO oauth_token_requests (signature, request_json) SELECT ?, ?` + condition
-	} else if tx != nil && tx.kind == "password" {
+	} else if tx != nil && (tx.kind == "password" || tx.kind == "table_password") {
 		if signature == "" || tx.targetAccessSignature != "" {
 			return errors.New("invalid password target signature")
 		}
@@ -1111,12 +1300,15 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 		principalGuard, principalArgs := tx.principalGuard()
 		condition += principalGuard
 		args = append(args, principalArgs...)
-		if session, ok := request.GetSession().(*fosite.DefaultSession); ok && session.Extra != nil {
-			if sid, ok := session.Extra[oidcSessionIDExtra].(string); ok && sid != "" {
-				condition += ` AND EXISTS (SELECT 1 FROM browser_sessions bs WHERE bs.token_digest = ? AND bs.subject = ? AND bs.revoked_at_unix_ms IS NULL AND bs.expires_at_unix_ms > ?)`
-				args = append(args, sid, session.Subject, accountExpiryCutoff{})
-			}
-		}
+		condition += tx.exchangeParentGuard
+		args = append(args, tx.exchangeParentGuardArgs...)
+		// A table target SID is stored in user_table_oidc_sessions, while an
+		// Admin target SID is stored in browser_sessions.  Keep this predicate
+		// with both durable target writes so a cross-client table exchange cannot
+		// fall back to the Admin session table.
+		sessionGuard, sessionArgs := exchangeTargetSessionGuard(request, accountExpiryCutoff{})
+		condition += sessionGuard
+		args = append(args, sessionArgs...)
 		insertSQL = `INSERT INTO oauth_access_tokens
 			(signature, request_id, client_id, requested_at_unix_ms, expires_at_unix_ms,
 			 requested_scopes, granted_scopes, requested_audience, granted_audience)
@@ -1206,7 +1398,7 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 	} else if tx := txFrom(ctx); tx != nil && tx.kind == "device" {
 		_, guardArgs := tx.deviceGuard()
 		requestArgs = append(requestArgs, guardArgs...)
-	} else if tx != nil && tx.kind == "password" {
+	} else if tx != nil && (tx.kind == "password" || tx.kind == "table_password") {
 		_, guardArgs := tx.principalGuard()
 		requestArgs = append(requestArgs, guardArgs...)
 	} else if tx := txFrom(ctx); tx != nil && tx.kind == "exchange" {
@@ -1220,11 +1412,9 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 		}
 		_, principalArgs := tx.principalGuard()
 		requestArgs = append(requestArgs, principalArgs...)
-		if session, ok := request.GetSession().(*fosite.DefaultSession); ok && session.Extra != nil {
-			if sid, ok := session.Extra[oidcSessionIDExtra].(string); ok && sid != "" {
-				requestArgs = append(requestArgs, sid, session.Subject, accountExpiryCutoff{})
-			}
-		}
+		requestArgs = append(requestArgs, tx.exchangeParentGuardArgs...)
+		_, sessionArgs := exchangeTargetSessionGuard(request, accountExpiryCutoff{})
+		requestArgs = append(requestArgs, sessionArgs...)
 	}
 	requestArgs = append(requestArgs, dpopArgs...)
 	if managedGuard != "" {
@@ -1235,7 +1425,7 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 		requestArgs = append(requestArgs, managedArgs...)
 	}
 	statements = append(statements, rhiza.SQLStatement{SQL: requestSQL, Args: requestArgs, ExpectedRowsAffected: exactIssue})
-	if (tx == nil && request.GetRequestForm().Get("grant_type") == "client_credentials") || (tx != nil && (tx.kind == "code" || tx.kind == "password")) {
+	if (tx == nil && request.GetRequestForm().Get("grant_type") == "client_credentials") || (tx != nil && (tx.kind == "code" || (tx.kind == "password" || tx.kind == "table_password"))) {
 		lastUsedAt := s.now().UTC().UnixMilli()
 		lastUsedSQL := `UPDATE dynamic_oauth_clients
 			SET last_used_at_unix_ms = CASE WHEN last_used_at_unix_ms IS NULL OR last_used_at_unix_ms < ? THEN ? ELSE last_used_at_unix_ms END
@@ -1274,7 +1464,7 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 	} else if request.GetClient().GetID() == s.client.GetID() {
 		logoutURI = s.backChannelLogoutURI
 	}
-	if tx != nil && (tx.kind == "password" || tx.kind == "code") {
+	if tx != nil && ((tx.kind == "password" || tx.kind == "table_password") || tx.kind == "code") {
 		allowPrivate, allowHTTP := int64(0), int64(0)
 		if s.backChannelAllowPrivate {
 			allowPrivate = 1
@@ -1320,6 +1510,22 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 			sid, request.GetClient().GetID(), request.GetClient().GetID(), logoutURI, allowPrivate, allowHTTP, time.Now().UTC().UnixMilli(), tx.key, tx.attempt,
 		}})
 
+	}
+	if tx != nil && (tx.kind == "table_password" || tx.kind == "device" || tx.kind == "exchange") && browserSessionBound && isUserTableSubject(request.GetSession().GetSubject()) {
+		session := request.GetSession().(*fosite.DefaultSession)
+		sid, _ := session.Extra[oidcSessionIDExtra].(string)
+		if !validOIDCSessionID(sid) {
+			return errors.New("table OIDC session ID is invalid")
+		}
+		allowPrivate, allowHTTP := 0, 0
+		if s.backChannelAllowPrivate {
+			allowPrivate = 1
+		}
+		if s.backChannelAllowHTTP {
+			allowHTTP = 1
+		}
+		statements = append(statements, rhiza.SQLStatement{SQL: `INSERT OR IGNORE INTO oidc_session_clients(sid,client_id,logout_uri,allow_private,allow_http,created_at_unix_ms)
+		 SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM oauth_access_tokens WHERE signature=? AND request_id=? AND client_id=?) AND EXISTS(SELECT 1 FROM oauth_token_requests WHERE signature=?)`, Args: []any{sid, request.GetClient().GetID(), logoutURI, allowPrivate, allowHTTP, s.now().UTC().UnixMilli(), signature, request.GetID(), request.GetClient().GetID(), signature}})
 	}
 	if clientCredentialsGuarded {
 		// Rhiza rolls a command back as a unit, so a rejected guarded INSERT would
@@ -1427,7 +1633,7 @@ func (s *Store) DeleteAccessTokenSession(ctx context.Context, signature string) 
 }
 
 func (s *Store) CreateRefreshTokenSession(ctx context.Context, signature, accessSignature string, request fosite.Requester) error {
-	if tx := txFrom(ctx); tx != nil && tx.kind == "password" && (request.GetSession() == nil || request.GetSession().GetSubject() != tx.principalSubject) {
+	if tx := txFrom(ctx); tx != nil && (tx.kind == "password" || tx.kind == "table_password") && (request.GetSession() == nil || request.GetSession().GetSubject() != tx.principalSubject) {
 		return fosite.ErrInvalidGrant
 	}
 	if tx := txFrom(ctx); tx != nil && tx.kind == "exchange" {
@@ -1462,7 +1668,7 @@ func (s *Store) CreateRefreshTokenSession(ctx context.Context, signature, access
 			SELECT ?, ?, ?, ?, ? WHERE ` + guard
 		args = append(args, guardArgs...)
 	}
-	if tx != nil && tx.kind == "password" {
+	if tx != nil && (tx.kind == "password" || tx.kind == "table_password") {
 		if signature == "" || accessSignature != tx.targetAccessSignature || tx.targetRefreshSignature != "" {
 			return errors.New("invalid password refresh signature")
 		}

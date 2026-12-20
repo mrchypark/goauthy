@@ -99,6 +99,8 @@ func (s *Server) introspectionHandler(reuseVerification bool) http.Handler {
 				delete(session.Extra, clientCredentialsClaimsAtRootExtra)
 				delete(session.Extra, deviceOIDCExtra)
 				delete(session.Extra, passwordAuthTimeExtra)
+				delete(session.Extra, exchangeParentSourceExtra)
+				delete(session.Extra, exchangeParentActorExtra)
 			}
 		}
 		s.provider.WriteIntrospectionResponse(r.Context(), w, response)

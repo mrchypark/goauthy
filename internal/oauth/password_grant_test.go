@@ -33,6 +33,17 @@ func TestPasswordHandlerDefaultsAndAuthenticationSnapshot(t *testing.T) {
 	}
 }
 
+func TestTablePasswordAccountIDNormalizesIdentifier(t *testing.T) {
+	plain := tablePasswordAccountID("members", "member@example.test")
+	variant := tablePasswordAccountID("members", "  MEMBER@EXAMPLE.TEST  ")
+	if plain != variant {
+		t.Fatalf("table password lock key differs: %q != %q", plain, variant)
+	}
+	if plain == tablePasswordAccountID("other", "member@example.test") {
+		t.Fatal("table password lock key lost table isolation")
+	}
+}
+
 func testPasswordHandlerIssuance(t *testing.T, refreshEnabled bool) {
 	t.Helper()
 	db := oauthTestDB(t)

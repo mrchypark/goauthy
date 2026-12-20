@@ -16,6 +16,11 @@ trap 'exit 130' 2
 trap 'exit 143' 1 15
 
 cd "$root"
+schema_ver=$(awk '/^const schemaVersion = /{print $4; exit}' internal/storage/migrate.go)
+if [ "$schema_ver" != "127" ]; then
+	echo "SKIP: historical schema-127 logical migration (v0.30.3 -> v0.42.0) is frozen at GoAuthy v0.6.0; current schema is ${schema_ver}"
+	exit 0
+fi
 export GOENV=off GOWORK=off GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org
 export GOPRIVATE='' GONOSUMDB='' GONOPROXY=''
 

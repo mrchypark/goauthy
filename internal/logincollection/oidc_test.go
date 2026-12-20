@@ -183,6 +183,25 @@ func TestUserTableOIDCRegistrationAndLinkedLogin(t *testing.T) {
 	}
 }
 
+func TestProviderMFAConfigurationChangeFailsCommitFence(t *testing.T) {
+	path, value := "$.amr", "mfa"
+	before := OIDCProviderConfig{Info: ProviderInfo{ID: "google"}, Config: upstreamprovider.Config{Kind: upstreamprovider.ProviderKindOIDC, ProviderSource: "registry", RuntimeVersion: "runtime-1", Issuer: "https://idp.example.test", ClientID: "client", MFAClaimPath: &path, MFAClaimValue: &value}}
+	after := before
+	after.Config.RuntimeVersion = "runtime-2"
+	if sameProviderMFAConfiguration(before, after) {
+		t.Fatal("runtime version change must reject the provider MFA commit")
+	}
+	after = before
+	changedPath := "$.acr"
+	after.Config.MFAClaimPath = &changedPath
+	if sameProviderMFAConfiguration(before, after) {
+		t.Fatal("MFA claim mapping change must reject the provider MFA commit")
+	}
+	if !sameProviderMFAConfiguration(before, before) {
+		t.Fatal("identical provider configuration rejected")
+	}
+}
+
 func TestUserTableOIDCRegistrationPolicyDeniesUnknownAccount(t *testing.T) {
 	_, h, _, txs, _ := oidcTestHandler(t, false)
 	start, tx := startOIDCTestFlow(t, h, txs, "", nil)
@@ -392,6 +411,15 @@ func TestUserTablePagesShowOnlySelectedProviders(t *testing.T) {
 }
 
 func TestUserTableOIDCRealProtocolCallbackCreatesAccount(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		trustedMFA bool
+	}{{"primary", false}, {"trusted MFA", true}} {
+		t.Run(test.name, func(t *testing.T) { testUserTableOIDCRealProtocolCallback(t, test.trustedMFA) })
+	}
+}
+
+func testUserTableOIDCRealProtocolCallback(t *testing.T, trustedMFA bool) {
 	s, _ := testStore(t)
 	now := time.Date(2026, 12, 11, 13, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return now }
@@ -415,7 +443,7 @@ func TestUserTableOIDCRealProtocolCallbackCreatesAccount(t *testing.T) {
 			nonceMu.Lock()
 			currentNonce := nonce
 			nonceMu.Unlock()
-			claims := map[string]any{"iss": server.URL, "sub": "real-subject", "aud": "client", "nonce": currentNonce, "exp": now.Add(time.Minute).Unix(), "iat": now.Add(-time.Minute).Unix(), "email": "real@example.test", "email_verified": true, "given_name": "Real", "family_name": "User"}
+			claims := map[string]any{"iss": server.URL, "sub": "real-subject", "aud": "client", "nonce": currentNonce, "exp": now.Add(time.Minute).Unix(), "iat": now.Add(-time.Second).Unix(), "auth_time": now.Add(-30 * time.Second).Unix(), "amr": []string{"pwd", "mfa"}, "email": "real@example.test", "email_verified": true, "given_name": "Real", "family_name": "User"}
 			payload, _ := json.Marshal(claims)
 			object, signErr := signer.Sign(payload)
 			if signErr != nil {
@@ -432,6 +460,10 @@ func TestUserTableOIDCRealProtocolCallbackCreatesAccount(t *testing.T) {
 	defer server.Close()
 	def := emailCollection()
 	def.ProviderIDs = []string{"google"}
+	if trustedMFA {
+		def.TrustedMFAProviderIDs = []string{"google"}
+		def.ForceMFA = true
+	}
 	if _, err := s.CreateDefinition(context.Background(), def, allowAll()); err != nil {
 		t.Fatal(err)
 	}
@@ -440,6 +472,9 @@ func TestUserTableOIDCRealProtocolCallbackCreatesAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := testOIDCSource{provider: OIDCProviderConfig{Info: ProviderInfo{ID: "google", Name: "Google"}, Secret: "test-client-secret-value", Config: upstreamprovider.Config{Kind: upstreamprovider.ProviderKindOIDC, Issuer: server.URL, AuthorizationEndpoint: server.URL + "/authorize", TokenEndpoint: server.URL + "/token", JWKSURI: server.URL + "/jwks", ClientID: "client", Scopes: []string{"openid", "email", "profile"}}}}
+	mfaPath, mfaValue := "$.amr[*]", "mfa"
+	source.provider.Config.MFAClaimPath = &mfaPath
+	source.provider.Config.MFAClaimValue = &mfaValue
 	txs := &memoryTransactionStore{}
 	h.oidc.source, h.oidc.transactions, h.oidc.client, h.oidc.now = source, txs, server.Client(), func() time.Time { return now }
 	start, _ := startOIDCTestFlow(t, h, txs, "", nil)
@@ -459,6 +494,14 @@ func TestUserTableOIDCRealProtocolCallbackCreatesAccount(t *testing.T) {
 	if response.Code != http.StatusSeeOther || err != nil || user.Identifier != "real@example.test" || user.Fields["display_name"] != "Real User" {
 		t.Fatalf("status=%d location=%q user=%+v err=%v body=%s", response.Code, response.Header().Get("Location"), user, err, response.Body.String())
 	}
+	if trustedMFA {
+		digest, _ := tokenDigest(session)
+		assurance, err := s.DirectSessionMFAAuthentication(context.Background(), "members", user.ID, digest)
+		if err != nil || !assurance.VerifiedAt.Equal(now.Add(-30*time.Second)) {
+			t.Fatalf("signed upstream MFA time=%+v err=%v", assurance, err)
+		}
+	}
+
 }
 
 func TestUserTableAppleFormPostBridgesToGetCallback(t *testing.T) {

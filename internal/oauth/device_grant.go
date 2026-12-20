@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/clients"
@@ -31,6 +32,7 @@ type deviceGrantHandler struct {
 	customScope      func(context.Context, string) (bool, error)
 	oidcEnabled      bool
 	validateResource func(context.Context, fosite.Client, string) error
+	server           *Server
 }
 
 var _ fosite.TokenEndpointHandler = (*deviceGrantHandler)(nil)
@@ -93,6 +95,35 @@ func (h *deviceGrantHandler) HandleTokenEndpointRequest(ctx context.Context, req
 	if managed, ok := request.GetClient().(*clients.Client); ok && result.ManagedClientGeneration != managed.Generation {
 		return h.releaseClaimError(ctx, result.ClaimToken, fosite.ErrInvalidGrant)
 	}
+	if result.UserTableID != "" {
+		tableID, _, ok := parseUserTableSubject(result.Subject)
+		if !ok || tableID != result.UserTableID || result.SourceSessionDigest == "" || !validOIDCSessionID(result.SourceSessionDigest) || clientUserTable(request.GetClient()) != tableID {
+			return h.releaseClaimError(ctx, result.ClaimToken, fosite.ErrInvalidGrant)
+		}
+		// Approval captures the exact authentication event. Polling must not
+		// select a newer proof or renew the original verification timestamp.
+		sid := result.TableOIDCSessionID
+		if !validOIDCSessionID(sid) {
+			return h.releaseClaimError(ctx, result.ClaimToken, fosite.ErrInvalidGrant)
+		}
+		assurance, assuranceErr := h.server.userTableSessionAssurance(ctx, result.Subject, sid, request.GetClient().GetID())
+		if assuranceErr != nil {
+			return h.releaseClaimError(ctx, result.ClaimToken, fosite.ErrInvalidGrant)
+		}
+		if request.GetSession() == nil {
+			return h.releaseClaimError(ctx, result.ClaimToken, fosite.ErrServerError)
+		}
+		session, ok := request.GetSession().(*fosite.DefaultSession)
+		if !ok {
+			return h.releaseClaimError(ctx, result.ClaimToken, fosite.ErrServerError)
+		}
+		if session.Extra == nil {
+			session.Extra = map[string]interface{}{}
+		}
+		session.Extra[oidcSessionIDExtra] = sid
+		session.Extra[oidcAuthMethodExtra] = assurance.Method
+		session.Extra[oidcAuthTimeExtra] = strconv.FormatInt(assurance.AuthTime.Unix(), 10)
+	}
 	if result.Resource != "" {
 		if h.validateResource == nil || h.validateResource(ctx, request.GetClient(), result.Resource) != nil {
 			return h.releaseClaimError(ctx, result.ClaimToken, errInvalidTarget)
@@ -124,7 +155,13 @@ func (h *deviceGrantHandler) HandleTokenEndpointRequest(ctx context.Context, req
 		return h.releaseClaimError(ctx, result.ClaimToken, fosite.ErrServerError)
 	}
 	session.Subject, session.Username = result.Subject, result.Subject
+	priorExtra := session.Extra
 	session.Extra = map[string]interface{}{deviceCodeExtra: deviceCode, deviceClaimExtra: result.ClaimToken, deviceMFAVerifiedExtra: result.MFAVerified}
+	for _, key := range []string{oidcSessionIDExtra, oidcAuthMethodExtra, oidcAuthTimeExtra} {
+		if value, exists := priorExtra[key]; exists {
+			session.Extra[key] = value
+		}
+	}
 	if h.oidcEnabled {
 		// Persist origin, not browser authentication claims, for refresh signing.
 		session.Extra[deviceOIDCExtra] = true
@@ -244,7 +281,7 @@ func (s *Server) AuthenticateDeviceClient(r *http.Request, clientID string, scop
 		return device.ErrClientAuthentication
 	}
 	if managed, ok := client.(*clients.Client); ok {
-		device.SetManagedClient(r, managed.ID, managed.Generation, managed.Revision)
+		device.SetManagedClient(r, managed.ID, managed.Generation, managed.Revision, clientUserTable(managed))
 	}
 	if err := s.authorizeDeviceScopes(r.Context(), client, scopes); err != nil {
 		return err

@@ -76,7 +76,7 @@ func openAppStorageWithEnv(ctx context.Context, cfg rhiza.Config, managed bool, 
 			nodeID:     nodeID,
 			membership: rt,
 			managed:    rt,
-			guarded:    req.Profile.GuardOnly != nil,
+			guarded:    req.Profile.HasGuardProfile(),
 			waitReady: func(waitCtx context.Context, timeout time.Duration) error {
 				return waitForManagedHostReady(waitCtx, timeout, rt.Host.Ready)
 			},

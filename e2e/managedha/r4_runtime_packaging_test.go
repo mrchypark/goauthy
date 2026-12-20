@@ -222,7 +222,7 @@ func TestManagedHAR4DeploymentManifestsValidateManagedHAContract(t *testing.T) {
 		managedProtocolAppendOnly,
 		managedDurabilityBeforeAck,
 		"GOAUTHY_MANAGED_HA",
-		"runtimeProfileRef:", "EmbeddedRuntime", "rhiza-operator:", "replicas: 3",
+		"runtimeProfileRef:", "rhiza-operator:", "replicas: 3",
 	}
 	for _, marker := range requiredMarkers {
 		if !strings.Contains(rendered, marker) {

@@ -101,7 +101,7 @@ func (s *Server) ForwardAuthHandler() http.Handler {
 		}
 		subject := request.GetSession().GetSubject()
 		var principal PrincipalClaims
-		if (policySet || s.oidc.ForwardAuthEnabled) && !isUserTableSubject(subject) {
+		if policySet || s.oidc.ForwardAuthEnabled {
 			principal, err = s.currentPrincipal(r.Context(), request.GetSession().GetSubject())
 			if err != nil {
 				if oauthBackendUnavailable(err) {

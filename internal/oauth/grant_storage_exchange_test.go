@@ -173,6 +173,51 @@ func TestTokenExchangeActorRevocationPreventsTargetIssueAtCommit(t *testing.T) {
 	}
 }
 
+func TestTokenExchangeNestedParentRevocationPreventsTargetIssueAtCommit(t *testing.T) {
+	t.Parallel()
+	db := oauthTestDB(t)
+	server := oauthTestServer(t, db, randomSecret(t))
+	sourceSignature, sourceExpiry := exchangeSource(t, server)
+
+	intermediate := "exchange-intermediate-parent"
+	intermediateRequest := exchangeRequest(server.store, intermediate)
+	intermediateRequest.GetSession().(*fosite.DefaultSession).Extra = map[string]any{
+		exchangeParentSourceExtra: sourceSignature,
+	}
+	firstCtx, err := server.store.BeginTokenExchangeTX(context.Background(), sourceSignature, sourceExpiry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.store.CreateAccessTokenSession(firstCtx, intermediate, intermediateRequest); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.store.Commit(firstCtx); err != nil {
+		t.Fatal(err)
+	}
+
+	guarded, err := server.store.withExchangeParentFinalGuards(context.Background(), intermediate)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondCtx, err := server.store.BeginTokenExchangeTX(guarded, intermediate, sourceExpiry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := server.store.DeleteAccessTokenSession(context.Background(), sourceSignature); err != nil {
+		t.Fatal(err)
+	}
+	child := "exchange-child-after-nested-revoke"
+	if err := server.store.CreateAccessTokenSession(secondCtx, child, exchangeRequest(server.store, child)); err != nil {
+		t.Fatal(err)
+	}
+	if err := server.store.Commit(secondCtx); !errors.Is(err, fosite.ErrSerializationFailure) {
+		t.Fatalf("Commit error=%v", err)
+	}
+	if _, err := server.store.GetAccessTokenSession(context.Background(), child, &fosite.DefaultSession{}); !errors.Is(err, fosite.ErrNotFound) {
+		t.Fatalf("revoked nested parent issued target: %v", err)
+	}
+}
+
 func exchangeSource(t *testing.T, server *Server) (string, time.Time) {
 	t.Helper()
 	issued := decodeToken(t, postToken(server, mapForm("grant_type", "client_credentials")))

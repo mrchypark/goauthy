@@ -69,11 +69,36 @@ var ErrClientAuthentication = errors.New("device client authentication failed")
 type AuthenticatedSubject struct {
 	Session      browser.Session
 	SessionGuard func() (string, []any)
+	// TableID and TableSessionID identify a table-local session. They are set
+	// together by the table login boundary; global browser sessions leave them
+	// empty and retain the existing Session fields.
+	TableID, TableSessionID, TableSubject string
+	MFAVerified                           bool
 }
 
 // Subject resolves the current browser-authenticated session. A nil callback,
 // missing session, or missing persistence guard fails closed.
 type Subject func(*http.Request) (AuthenticatedSubject, bool)
+
+type authenticatedSubjectContextKey struct{}
+
+// WithAuthenticatedSubject supplies a table-scoped authenticated session to a
+// table-owned verification route. The route must validate its own cookie and
+// continuation before calling this function.
+func WithAuthenticatedSubject(r *http.Request, subject AuthenticatedSubject) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), authenticatedSubjectContextKey{}, subject))
+}
+
+func (h *Handler) authenticatedSubject(r *http.Request) (AuthenticatedSubject, bool) {
+	if subject, ok := r.Context().Value(authenticatedSubjectContextKey{}).(AuthenticatedSubject); ok {
+		return subject, validApprover(subject)
+	}
+	if h.subject == nil {
+		return AuthenticatedSubject{}, false
+	}
+	subject, ok := h.subject(r)
+	return subject, ok && validApprover(subject)
+}
 
 // Limits controls the distributed, fixed-window abuse boundaries. A zero
 // value uses conservative defaults; disabling these limits is not supported.
@@ -209,6 +234,9 @@ func (h *Handler) authorizeDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	verificationURI := h.endpoint(verificationPath)
+	if binding.UserTableID != "" && binding.UserTableID != "_admin" {
+		verificationURI = h.endpoint("/auth/user-tables/" + url.PathEscape(binding.UserTableID) + "/device/verify")
+	}
 	complete, err := url.Parse(verificationURI)
 	if err != nil {
 		writeJSONError(w, http.StatusServiceUnavailable, "temporarily_unavailable")
@@ -233,18 +261,14 @@ func (h *Handler) verifyPage(w http.ResponseWriter, r *http.Request) {
 		writeHTMLStatus(w, http.StatusBadRequest, "Invalid verification request")
 		return
 	}
-	if h.subject == nil {
+	approver, ok := h.authenticatedSubject(r)
+	if !ok {
 		h.redirectToDeviceLogin(w, r)
 		return
 	}
-	approver, ok := h.subject(r)
-	if !ok || !validApprover(approver) {
-		h.redirectToDeviceLogin(w, r)
-		return
-	}
-	subject := approver.Session.Subject
-	mfa := approver.Session.AuthenticationMethod == "mfa"
-	data := verificationPageData{BasePath: strings.TrimRight(h.issuer.Path, "/"), CSS: h.endpoint("/auth/v1/theme/global.css"), Language: i18n.UILanguageFromRequest(r), Account: h.endpoint("/account"), Brand: branding.ResolveOptional(r.Context(), h.brand)}
+	subject := approver.subject()
+	mfa := approver.mfaVerified()
+	data := verificationPageData{BasePath: strings.TrimRight(h.issuer.Path, "/"), CSS: h.endpoint("/auth/v1/theme/global.css"), Language: i18n.UILanguageFromRequest(r), Account: h.approverAccountEndpoint(approver), Brand: branding.ResolveOptional(r.Context(), h.brand)}
 	render := func(status int) {
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -284,7 +308,7 @@ func (h *Handler) verifyPage(w http.ResponseWriter, r *http.Request) {
 		writeHTMLStatus(w, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable))
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: h.csrfCookieName(), Value: token, Path: "/", HttpOnly: true, Secure: h.issuer.Scheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: 300})
+	http.SetCookie(w, &http.Cookie{Name: h.approverCSRFCookieName(approver, code), Value: token, Path: h.approverCSRFCookiePath(approver), HttpOnly: true, Secure: h.issuer.Scheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: 300})
 	data.Brand = h.resolveClientBrand(r.Context(), review.ClientID)
 	data.UserCode, data.CSRFToken, data.Review = code, reviewedDeviceCSRF(token, code), &review
 	render(http.StatusOK)
@@ -321,32 +345,30 @@ func (h *Handler) verifyDevice(w http.ResponseWriter, r *http.Request) {
 		writeHTMLStatus(w, http.StatusBadRequest, "Invalid verification request")
 		return
 	}
-	cookies := r.CookiesNamed(h.csrfCookieName())
+	approver, ok := h.authenticatedSubject(r)
+	if !ok {
+		writeHTMLStatus(w, http.StatusForbidden, "Authentication required")
+		return
+	}
+	cookies := r.CookiesNamed(h.approverCSRFCookieName(approver, userCode))
 	if len(cookies) != 1 || !validCSRFToken(cookies[0].Value) || subtle.ConstantTimeCompare([]byte(reviewedDeviceCSRF(cookies[0].Value, userCode)), []byte(token)) != 1 {
 		writeHTMLStatus(w, http.StatusForbidden, "Invalid verification request")
 		return
 	}
-	if h.subject == nil {
-		writeHTMLStatus(w, http.StatusForbidden, "Authentication required")
-		return
-	}
-	approver, ok := h.subject(r)
-	if !ok || !validApprover(approver) {
-		writeHTMLStatus(w, http.StatusForbidden, "Authentication required")
-		return
-	}
-	subject := approver.Session.Subject
-	mfa := approver.Session.AuthenticationMethod == "mfa"
+	subject := approver.subject()
+	mfa := approver.mfaVerified()
 	if !h.allow(w, r, "verify/"+subject, h.limits.VerificationLimit) {
 		return
 	}
 	var decisionErr error
 	message := "Device approved"
 	if action == "deny" {
-		decisionErr = h.store.DenyWithSessionGuard(r.Context(), userCode, approver.Session.ID, approver.SessionGuard, h.now().UTC())
+		decisionErr = h.store.DenyWithSessionGuard(r.Context(), userCode, approver.sessionID(), approver.SessionGuard, h.now().UTC())
 		message = "Device denied"
+	} else if approver.TableID != "" {
+		decisionErr = h.store.ApproveUserTableWithMFAAndSessionGuard(r.Context(), userCode, subject, approver.TableID, approver.sessionID(), mfa, approver.SessionGuard, h.now().UTC())
 	} else {
-		decisionErr = h.store.ApproveWithMFAAndSessionGuard(r.Context(), userCode, subject, approver.Session.ID, mfa, approver.SessionGuard, h.now().UTC())
+		decisionErr = h.store.ApproveWithMFAAndSessionGuard(r.Context(), userCode, subject, approver.sessionID(), mfa, approver.SessionGuard, h.now().UTC())
 	}
 	if decisionErr != nil {
 		if action == "approve" && !mfa && h.reauthenticate != nil && errors.Is(decisionErr, ErrInvalid) {
@@ -359,8 +381,8 @@ func (h *Handler) verifyDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// One-use cookie reduces accidental repeated approval from a browser back button.
-	http.SetCookie(w, &http.Cookie{Name: h.csrfCookieName(), Value: "", Path: "/", HttpOnly: true, Secure: h.issuer.Scheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: -1})
-	data := verificationPageData{BasePath: strings.TrimRight(h.issuer.Path, "/"), CSS: h.endpoint("/auth/v1/theme/global.css"), Language: i18n.UILanguageFromRequest(r), Account: h.endpoint("/account"), Brand: branding.ResolveOptional(r.Context(), h.brand), Message: message, Complete: true}
+	http.SetCookie(w, &http.Cookie{Name: h.approverCSRFCookieName(approver, userCode), Value: "", Path: h.approverCSRFCookiePath(approver), HttpOnly: true, Secure: h.issuer.Scheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: -1})
+	data := verificationPageData{BasePath: strings.TrimRight(h.issuer.Path, "/"), CSS: h.endpoint("/auth/v1/theme/global.css"), Language: i18n.UILanguageFromRequest(r), Account: h.approverAccountEndpoint(approver), Brand: branding.ResolveOptional(r.Context(), h.brand), Message: message, Complete: true}
 	if data.Language == "ko" {
 		data.Message = "기기가 승인되었습니다."
 		if action == "deny" {
@@ -376,8 +398,49 @@ func (h *Handler) verifyDevice(w http.ResponseWriter, r *http.Request) {
 	_ = verificationPage.Execute(w, data)
 }
 
+func (h *Handler) approverCSRFCookieName(approver AuthenticatedSubject, code string) string {
+	if approver.TableID != "" {
+		return "goauthy_table_device_csrf_" + approver.TableID + "_" + digest(NormalizeUserCode(code))[:16]
+	}
+	return h.csrfCookieName()
+}
+func (h *Handler) approverCSRFCookiePath(approver AuthenticatedSubject) string {
+	if approver.TableID != "" {
+		return strings.TrimRight(h.issuer.Path, "/") + "/auth/user-tables/" + url.PathEscape(approver.TableID) + "/device"
+	}
+	return "/"
+}
+
+func (h *Handler) approverAccountEndpoint(approver AuthenticatedSubject) string {
+	if approver.TableID != "" {
+		return h.endpoint("/auth/user-tables/" + url.PathEscape(approver.TableID) + "/account")
+	}
+	return h.endpoint("/account")
+}
+
 func validApprover(approver AuthenticatedSubject) bool {
+	if approver.TableID != "" || approver.TableSessionID != "" || approver.TableSubject != "" {
+		return approver.TableID != "" && len(approver.TableSessionID) == 43 && approver.TableSubject != "" && approver.SessionGuard != nil
+	}
 	return approver.Session.ID != "" && approver.Session.Authenticated() && validSubject(approver.Session.Subject) && approver.SessionGuard != nil
+}
+
+func (approver AuthenticatedSubject) subject() string {
+	if approver.TableID != "" {
+		return approver.TableSubject
+	}
+	return approver.Session.Subject
+}
+
+func (approver AuthenticatedSubject) sessionID() string {
+	if approver.TableID != "" {
+		return approver.TableSessionID
+	}
+	return approver.Session.ID
+}
+
+func (approver AuthenticatedSubject) mfaVerified() bool {
+	return approver.MFAVerified || approver.Session.AuthenticationMethod == "mfa"
 }
 
 func parseDeviceForm(w http.ResponseWriter, r *http.Request) (string, []string, error) {
