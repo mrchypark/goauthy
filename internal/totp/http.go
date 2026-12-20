@@ -45,6 +45,7 @@ var totpPageTemplate = template.Must(template.Must(ui.NewTemplates("totp-manage"
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{{.Title}}</title>
 {{template "goauthy-head" .IssuerPath}}
+<link rel="stylesheet" href="{{.IssuerPath}}/auth/v1/theme/global.css">
 </head>
 <body class="auth-page">
 <main class="auth-panel">
@@ -61,9 +62,9 @@ var totpPageTemplate = template.Must(template.Must(ui.NewTemplates("totp-manage"
 <form method="post" action="{{.Base}}/confirm">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label for="totp-confirm-code">{{if eq .Language "ko"}}6자리 인증 코드{{else}}6-digit code{{end}}
-<input id="totp-confirm-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+<input data-slot="input" id="totp-confirm-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
 </label>
-<button type="submit">{{if eq .Language "ko"}}확인 및 활성화{{else}}Confirm and enable{{end}}</button>
+<button data-slot="button" data-variant="primary" type="submit">{{if eq .Language "ko"}}확인 및 활성화{{else}}Confirm and enable{{end}}</button>
 </form>
 </section>
 {{else if .Status.Enrolled}}
@@ -72,9 +73,9 @@ var totpPageTemplate = template.Must(template.Must(ui.NewTemplates("totp-manage"
 <form method="post" action="{{.Base}}/verify">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
 <label for="totp-verify-code">{{if eq .Language "ko"}}6자리 코드 확인{{else}}Verify 6-digit code{{end}}
-<input id="totp-verify-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
+<input data-slot="input" id="totp-verify-code" name="code" type="text" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required>
 </label>
-<button type="submit">{{if eq .Language "ko"}}코드 확인{{else}}Verify code{{end}}</button>
+<button data-slot="button" data-variant="primary" type="submit">{{if eq .Language "ko"}}코드 확인{{else}}Verify code{{end}}</button>
 </form>
 <form method="post" action="{{.Base}}/disable">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
@@ -86,7 +87,7 @@ var totpPageTemplate = template.Must(template.Must(ui.NewTemplates("totp-manage"
 <p>{{if eq .Language "ko"}}등록된 인증 앱(TOTP)이 없습니다.{{else}}No authenticator app (TOTP) is enrolled yet.{{end}}</p>
 <form method="post" action="{{.Base}}/enroll">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-<button type="submit">{{if eq .Language "ko"}}TOTP 등록 시작{{else}}Start TOTP setup{{end}}</button>
+<button data-slot="button" data-variant="primary" type="submit">{{if eq .Language "ko"}}TOTP 등록 시작{{else}}Start TOTP setup{{end}}</button>
 </form>
 </section>
 {{end}}
