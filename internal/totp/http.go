@@ -449,7 +449,7 @@ func (h *HTTPHandler) ServeDisable(w http.ResponseWriter, r *http.Request) {
 		writeHTTPError(w, r, http.StatusInternalServerError, "failed to disable totp")
 		return
 	}
-	if removed && h.OnDisabled != nil {
+	if (removed || id.Scope.isAdmin()) && h.OnDisabled != nil {
 		if cbErr := h.OnDisabled(r.Context(), id); cbErr != nil {
 			writeHTTPError(w, r, http.StatusInternalServerError, "failed to revoke sessions after totp disable")
 			return

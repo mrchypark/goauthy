@@ -4,8 +4,10 @@ import (
 	"context"
 	"net/http"
 	"slices"
-	"strings"
+	"time"
 
+	"github.com/mrchypark/goauthy/internal/browser"
+	"github.com/mrchypark/goauthy/internal/loginpolicy"
 	"github.com/mrchypark/goauthy/internal/totp"
 )
 
@@ -47,17 +49,50 @@ func (h *Handler) MountTOTPRoutes(mux *http.ServeMux, store *totp.Store, issuer 
 			} else if v, ok := r.Context().Value(totpCSRFContextKey{}).(string); ok {
 				csrf = v
 			}
+			_, mfaErr := h.store.DirectSessionMFAAuthentication(r.Context(), tableID, user.ID, digest)
 			return totp.SessionIdentity{
-				Scope:         totp.TableScope(tableID),
-				UserID:        user.ID,
-				AccountLabel:  user.Identifier,
-				Issuer:        issuer,
-				SessionDigest: digest,
-				CSRF:          csrf,
+				Scope:            totp.TableScope(tableID),
+				UserID:           user.ID,
+				AccountLabel:     user.Identifier,
+				Issuer:           issuer,
+				SessionDigest:    digest,
+				CSRF:             csrf,
+				MFAAuthenticated: mfaErr == nil,
 			}, nil
 		},
 		VerifyCSRF: func(r *http.Request, id totp.SessionIdentity) bool {
 			return h.sameOriginRequest(r) && h.cookieCSRFValid(r, id.Scope.TableID)
+		},
+		AllowAttempt: func(r *http.Request, _ totp.SessionIdentity) bool {
+			if h.policy == nil {
+				return true
+			}
+			peer := browser.PeerIPFromContext(r.Context())
+			if peer == "" {
+				var ok bool
+				peer, ok = loginpolicy.PeerIP(r.RemoteAddr)
+				if !ok {
+					return false
+				}
+			}
+			allowed, err := h.policy.Allow(r.Context(), peer, time.Now().UTC())
+			return err == nil && allowed
+		},
+		RequireStepUpForEnroll: func(r *http.Request, id totp.SessionIdentity) bool {
+			if id.MFAAuthenticated {
+				return true
+			}
+			d, err := h.store.PublicDefinition(r.Context(), id.Scope.TableID)
+			if err != nil {
+				return false
+			}
+			if h.store.WebAuthnEnabled() && slices.Contains(d.AuthMethods, "passkey") {
+				creds, err := h.store.ListWebAuthnCredentials(r.Context(), id.Scope.TableID, id.UserID)
+				if err != nil || len(creds) > 0 {
+					return false
+				}
+			}
+			return true
 		},
 		OnVerified: func(ctx context.Context, id totp.SessionIdentity, _ int64) error {
 			d, err := h.store.PublicDefinition(ctx, id.Scope.TableID)
@@ -88,26 +123,16 @@ func (h *Handler) MountTOTPRoutes(mux *http.ServeMux, store *totp.Store, issuer 
 			next(w, r)
 		}
 	}
-	wrapLimited := func(next http.HandlerFunc) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
-			h.securityHeaders(w)
-			jsonResp := strings.Contains(r.Header.Get("Accept"), "application/json") || strings.HasPrefix(r.Header.Get("Content-Type"), "application/json")
-			if !h.allowAttempt(w, r, false, jsonResp) {
-				return
-			}
-			next(w, r)
-		}
-	}
 	for _, prefix := range []string{
 		"/auth/user-tables/{collection}/totp",
 		"/auth/v1/user-tables/{collection}/totp",
 	} {
 		mux.HandleFunc("GET "+prefix, wrapStatus)
-		mux.HandleFunc("DELETE "+prefix, wrapLimited(th.ServeDisable))
+		mux.HandleFunc("DELETE "+prefix, wrapHeader(th.ServeDisable))
 		mux.HandleFunc("POST "+prefix+"/enroll", wrapHeader(th.ServeEnroll))
-		mux.HandleFunc("POST "+prefix+"/confirm", wrapLimited(th.ServeConfirm))
-		mux.HandleFunc("POST "+prefix+"/verify", wrapLimited(th.ServeVerify))
-		mux.HandleFunc("POST "+prefix+"/disable", wrapLimited(th.ServeDisable))
-		mux.HandleFunc("POST "+prefix+"/mfa", h.DirectTOTPMFA)
+		mux.HandleFunc("POST "+prefix+"/confirm", wrapHeader(th.ServeConfirm))
+		mux.HandleFunc("POST "+prefix+"/verify", wrapHeader(th.ServeVerify))
+		mux.HandleFunc("POST "+prefix+"/disable", wrapHeader(th.ServeDisable))
 	}
+	mux.HandleFunc("POST /auth/user-tables/{collection}/totp/mfa", h.DirectTOTPMFA)
 }

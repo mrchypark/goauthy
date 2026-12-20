@@ -114,7 +114,7 @@ func (h *Handler) DeviceMFAHandler(store *device.Store) http.HandlerFunc {
 			http.Error(w, "Authentication required", http.StatusUnauthorized)
 			return
 		}
-		if !h.allowAttempt(w, r, false, true) {
+		if !h.allowAttempt(w, r, false, r.PathValue("action") != "totp") {
 			return
 		}
 		switch r.PathValue("action") {

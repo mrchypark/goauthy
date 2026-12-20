@@ -180,11 +180,12 @@ func (h *Handler) UserTableMembership(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	guard, ok := h.loginCollectionUserGuard(w, r)
+	tableID, userID := r.PathValue("collection_id"), r.PathValue("user_id")
+	access, ok := h.userTableActor(w, r, tableID, r.Method != http.MethodGet)
 	if !ok {
 		return
 	}
-	tableID, userID := r.PathValue("collection_id"), r.PathValue("user_id")
+	guard := access.guard
 	if !validID(userID) {
 		h.notFound(w)
 		return
@@ -204,6 +205,7 @@ func (h *Handler) UserTableMembership(w http.ResponseWriter, r *http.Request) {
 	}
 	patch, err := decodeUserTableMembershipPatch(r)
 	if err != nil {
+		access.logMutation(tableID, r.Method, r.URL.Path, "bad_request")
 		h.badRequest(w)
 		return
 	}
@@ -217,12 +219,15 @@ func (h *Handler) UserTableMembership(w http.ResponseWriter, r *http.Request) {
 	principal, err := h.store.PatchUserTablePrincipal(r.Context(), tableID, userID, roles, groups, patch.Roles != nil, patch.Groups != nil, guard)
 	if err != nil {
 		if errors.Is(err, ErrInactiveSubject) {
+			access.logMutation(tableID, r.Method, r.URL.Path, "not_found")
 			h.notFound(w)
 		} else {
+			access.logMutation(tableID, r.Method, r.URL.Path, "error")
 			h.writeStoreError(w, err)
 		}
 		return
 	}
+	access.logMutation(tableID, r.Method, r.URL.Path, "ok")
 	h.writeUserTableMembership(w, userID, principal)
 }
 

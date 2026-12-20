@@ -62,7 +62,7 @@ func (h *Handler) renderPendingDirectMFAWithNotice(w http.ResponseWriter, r *htt
 		setup = "본인 확인 후 패스키를 등록하면 로그인을 완료할 수 있습니다."
 	}
 	nonce, csrf := newNonce(), h.issueCSRF(w, d.ID)
-	if len(credentials) == 0 && !totpEnrolled && !totpEnabled && slices.Contains(d.AuthMethods, "passkey") && h.store.WebAuthnEnabled() {
+	if len(credentials) == 0 && !totpEnrolled && slices.Contains(d.AuthMethods, "passkey") && h.store.WebAuthnEnabled() {
 		linked := map[string]bool{}
 		links, err := h.store.ListExternalLinks(r.Context(), d.ID, user.ID)
 		if err != nil {
@@ -72,7 +72,11 @@ func (h *Handler) renderPendingDirectMFAWithNotice(w http.ResponseWriter, r *htt
 		for _, link := range links {
 			linked[link.ProviderID] = true
 		}
-		h.renderPage(w, http.StatusOK, pageData{Brand: h.resolveBrand(r), Collection: d, User: &user, Mode: "account", PendingMFA: true, PendingMFATitle: title, Notice: setup, Action: h.basePath(d.ID) + "/logout", CSRF: csrf, IssuerPath: h.issuerPath, HomeURL: h.issuerPath + "/", Methods: d.AuthMethods, Providers: h.providerLinks(r.Context(), d, linked, "link"), Nonce: nonce, AccountPasskeys: true, EmailOTP: h.store.EmailOTPEnabled() && slices.Contains(d.AuthMethods, "email_otp")})
+		totpURL := ""
+		if totpEnabled {
+			totpURL = h.basePath(d.ID) + "/totp"
+		}
+		h.renderPage(w, http.StatusOK, pageData{Brand: h.resolveBrand(r), Collection: d, User: &user, Mode: "account", PendingMFA: true, PendingMFATitle: title, Notice: setup, Action: h.basePath(d.ID) + "/logout", CSRF: csrf, IssuerPath: h.issuerPath, HomeURL: h.issuerPath + "/", Methods: d.AuthMethods, Providers: h.providerLinks(r.Context(), d, linked, "link"), Nonce: nonce, AccountPasskeys: true, TOTPEnabled: totpEnabled, TOTPURL: totpURL, EmailOTP: h.store.EmailOTPEnabled() && slices.Contains(d.AuthMethods, "email_otp")})
 		return
 	}
 	trusted := d

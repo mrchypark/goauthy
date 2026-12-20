@@ -1688,6 +1688,18 @@ func run() (err error) {
 			allowed, err := loginPolicyStore.Allow(r.Context(), peer, time.Now().UTC())
 			return err == nil && allowed
 		},
+		RequireStepUpForEnroll: func(r *http.Request, id totp.SessionIdentity) bool {
+			if id.MFAAuthenticated {
+				return true
+			}
+			if passkeyService != nil {
+				creds, err := passkeyService.List(r.Context(), id.UserID)
+				if err != nil || len(creds) > 0 {
+					return false
+				}
+			}
+			return true
+		},
 		OnVerified: func(ctx context.Context, id totp.SessionIdentity, _ int64) error {
 			return browserStore.PromoteSessionToMFA(ctx, id.SessionDigest, id.UserID)
 		},

@@ -381,6 +381,9 @@ func (s *Store) Disable(ctx context.Context, sc Scope, userID string) (bool, err
 	if err != nil {
 		return false, err
 	}
+	if !found {
+		return false, nil
+	}
 	nowMs := s.now().UTC().UnixMilli()
 	stmts := []rhiza.SQLStatement{
 		{
@@ -388,8 +391,13 @@ func (s *Store) Disable(ctx context.Context, sc Scope, userID string) (bool, err
 			Args: []any{sc.TableID, userID},
 		},
 		{
-			SQL:  `UPDATE login_collection_mfa_lifecycle SET epoch=epoch+1,updated_at_unix_ms=? WHERE collection_id=? AND user_id=?`,
-			Args: []any{nowMs, sc.TableID, userID},
+			SQL: `INSERT INTO login_collection_mfa_lifecycle(collection_id,user_id,epoch,ever_enrolled,updated_at_unix_ms)
+				VALUES(?,?,2,1,?)
+				ON CONFLICT(collection_id,user_id) DO UPDATE SET
+					epoch=login_collection_mfa_lifecycle.epoch+1,
+					ever_enrolled=1,
+					updated_at_unix_ms=excluded.updated_at_unix_ms`,
+			Args: []any{sc.TableID, userID, nowMs},
 		},
 		{
 			SQL:  `DELETE FROM login_collection_mfa_evidence WHERE collection_id=? AND user_id=? AND source='totp' AND consumed_attempt IS NULL`,
@@ -403,5 +411,5 @@ func (s *Store) Disable(ctx context.Context, sc Scope, userID string) (bool, err
 	if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: reqID("totp-disable"), Statements: stmts}); err != nil {
 		return false, err
 	}
-	return found, nil
+	return true, nil
 }
