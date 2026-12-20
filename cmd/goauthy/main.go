@@ -62,6 +62,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/securefile"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/goauthy/internal/tlsconfig"
+	"github.com/mrchypark/goauthy/internal/totp"
 	"github.com/mrchypark/goauthy/internal/tracing"
 	"github.com/mrchypark/goauthy/internal/ui"
 	"github.com/mrchypark/goauthy/internal/upstreamprovider"
@@ -1613,6 +1614,63 @@ func run() (err error) {
 		handler.HandleFunc("POST "+prefix+"/email/verify", loginCollectionHandler.VerifyEmailAPI)
 	}
 	loginCollectionHandler.MountWebAuthnRoutes(handler)
+	totpStore := totp.NewStore(db, keyring)
+	loginCollectionHandler.MountTOTPRoutes(handler, totpStore, issuer)
+	adminTOTP := &totp.HTTPHandler{
+		Store:      totpStore,
+		IssuerPath: issuerBasePath,
+		BasePath:   func(totp.Scope) string { return "/account/totp" },
+		ReturnURL:  func(totp.Scope) string { return "/account" },
+		Resolve: func(r *http.Request) (totp.SessionIdentity, error) {
+			cookieName, err := browser.CookieName(issuer)
+			if err != nil {
+				return totp.SessionIdentity{}, err
+			}
+			cookie, err := r.Cookie(cookieName)
+			if err != nil || cookie.Value == "" {
+				return totp.SessionIdentity{}, errors.New("missing session")
+			}
+			session, err := browserStore.LoadSessionForPeer(r.Context(), cookie.Value, browser.PeerIPFromContext(r.Context()))
+			if err != nil || !session.Authenticated() || identityStore.ValidateSubject(r.Context(), session.Subject) != nil {
+				return totp.SessionIdentity{}, errors.New("invalid session")
+			}
+			csrf, err := browser.DeriveCSRFToken(cookie.Value)
+			if err != nil {
+				return totp.SessionIdentity{}, err
+			}
+			return totp.SessionIdentity{
+				Scope:        totp.AdminScope,
+				UserID:       session.Subject,
+				AccountLabel: session.Subject,
+				Issuer:       issuer,
+				CSRF:         csrf,
+			}, nil
+		},
+		VerifyCSRF: func(r *http.Request, _ totp.SessionIdentity) bool {
+			cookieName, err := browser.CookieName(issuer)
+			if err != nil {
+				return false
+			}
+			cookie, err := r.Cookie(cookieName)
+			if err != nil || cookie.Value == "" {
+				return false
+			}
+			token := r.Header.Get("X-CSRF-Token")
+			if token == "" {
+				_ = r.ParseForm()
+				token = r.PostFormValue("csrf_token")
+			}
+			return browser.ValidateCSRFToken(cookie.Value, token) == nil
+		},
+	}
+	for _, prefix := range []string{"/account/totp", "/auth/v1/account/totp"} {
+		handler.HandleFunc("GET "+prefix, adminTOTP.ServeStatus)
+		handler.HandleFunc("DELETE "+prefix, adminTOTP.ServeDisable)
+		handler.HandleFunc("POST "+prefix+"/enroll", adminTOTP.ServeEnroll)
+		handler.HandleFunc("POST "+prefix+"/confirm", adminTOTP.ServeConfirm)
+		handler.HandleFunc("POST "+prefix+"/verify", adminTOTP.ServeVerify)
+		handler.HandleFunc("POST "+prefix+"/disable", adminTOTP.ServeDisable)
+	}
 	handler.HandleFunc("GET /auth/v1/user-tables/{collection}/me", loginCollectionHandler.MeAPI)
 	handler.HandleFunc("POST /auth/v1/user-tables/{collection}/logout", loginCollectionHandler.LogoutAPI)
 	handler.HandleFunc("GET /auth/user-tables/{collection}/signup", loginCollectionHandler.SignupPage)

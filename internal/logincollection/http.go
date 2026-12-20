@@ -20,6 +20,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/branding"
 	"github.com/mrchypark/goauthy/internal/browser"
 	"github.com/mrchypark/goauthy/internal/loginpolicy"
+	"github.com/mrchypark/goauthy/internal/totp"
 	"github.com/mrchypark/goauthy/internal/ui"
 )
 
@@ -42,6 +43,14 @@ type Handler struct {
 	oidc              *OIDCService
 	oidcAuthorization ConfigureOIDCAuthorization
 	oidcRequests      OIDCAuthorizationStore
+	totp              *totp.Store
+}
+
+// SetTOTPStore enables RFC 6238 TOTP enrollment and MFA verification for user tables.
+func (h *Handler) SetTOTPStore(store *totp.Store) {
+	if h != nil {
+		h.totp = store
+	}
 }
 
 func (h *Handler) SetPolicy(store *loginpolicy.Store) { h.policy = store }
