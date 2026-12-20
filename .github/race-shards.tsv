@@ -78,6 +78,7 @@
 ./internal/storage	2	546.879
 ./internal/testbrowser	3	1.157
 ./internal/tlsconfig	3	1.134
+./internal/totp	1	25.000
 ./internal/tracing	2	1.110
 ./internal/ui	3	2.077
 ./internal/upstreamprovider	3	225.283
