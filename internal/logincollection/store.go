@@ -47,6 +47,7 @@ var supportedAuthMethods = map[string]struct{}{
 	"api_key":   {},
 	"passkey":   {},
 	"email_otp": {},
+	"totp":      {},
 }
 
 type Field struct {
@@ -246,7 +247,7 @@ func validateDefinition(in DefinitionInput, create bool) (DefinitionInput, error
 }
 
 func definitionMFAPathAvailable(in DefinitionInput) bool {
-	return slices.Contains(in.AuthMethods, "passkey") || len(in.TrustedMFAProviderIDs) > 0
+	return slices.Contains(in.AuthMethods, "passkey") || slices.Contains(in.AuthMethods, "totp") || len(in.TrustedMFAProviderIDs) > 0
 }
 
 func (s *Store) CreateDefinition(ctx context.Context, in DefinitionInput, guard func() (string, []any)) (Definition, error) {

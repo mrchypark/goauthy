@@ -258,6 +258,14 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v135 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := MigrateTOTPSchema(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := Ready(ctx, db); err != nil {
 		t.Fatal(err)
 	}

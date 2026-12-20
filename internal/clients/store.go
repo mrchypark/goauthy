@@ -711,7 +711,7 @@ func userTableMFAAvailability(required bool) string {
 	if !required {
 		return "1"
 	}
-	return `login_collection_definitions.id='_admin' OR EXISTS(SELECT 1 FROM json_each(login_collection_definitions.auth_methods_json) m WHERE m.value='passkey') OR json_array_length(login_collection_definitions.trusted_mfa_provider_ids_json)>0`
+	return `login_collection_definitions.id='_admin' OR EXISTS(SELECT 1 FROM json_each(login_collection_definitions.auth_methods_json) m WHERE m.value IN ('passkey','totp')) OR json_array_length(login_collection_definitions.trusted_mfa_provider_ids_json)>0`
 }
 
 func validateUserTableBinding(id string, grants []string, forceMFA bool, groupPrefix *string) error {
