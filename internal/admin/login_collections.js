@@ -14,8 +14,23 @@ async function userTablesPanel() {
   if (!anchor || !anchor.parentNode) return;
   const panel = document.createElement('section');
   panel.id = 'user-tables-panel';
-  panel.innerHTML = `<div class="toolbar"><h2>${h('User tables')}</h2><a data-slot="button" data-variant="primary" href="/auth/v1/admin/user-tables/new">${h('New user table')}</a></div><div id="user-tables" aria-live="polite"></div><div class="user-table-account-controls"><label for="user-table-account-select">${h('View accounts')}<select id="user-table-account-select" data-slot="select" disabled><option>${h('Loading…')}</option></select></label><button type="button" data-slot="button" data-variant="secondary" id="user-table-account-add" disabled>${h('Add account')}</button><span class="hint" id="user-table-account-status" role="status"></span></div><div id="user-table-account-editor" aria-live="polite"></div><div id="user-table-accounts" aria-live="polite"></div><div id="user-table-access" aria-live="polite"></div>`;
+  panel.innerHTML = `<div class="toolbar"><h2>${h('User tables')}</h2><a id="user-table-new-link" data-slot="button" data-variant="primary" href="/auth/v1/admin/user-tables/new">${h('New user table')}</a></div><div id="user-tables" aria-live="polite"></div><div class="user-table-account-controls"><label for="user-table-account-select">${h('View accounts')}<select id="user-table-account-select" data-slot="select" disabled><option>${h('Loading…')}</option></select></label><button type="button" data-slot="button" data-variant="secondary" id="user-table-account-add" disabled>${h('Add account')}</button><span class="hint" id="user-table-account-status" role="status"></span></div><div id="user-table-account-editor" aria-live="polite"></div><div id="user-table-accounts" aria-live="polite"></div><div id="user-table-access" aria-live="polite"></div>`;
   anchor.parentNode.insertBefore(panel, anchor);
+  let isGlobalAdmin = true;
+  if (typeof api === 'function') {
+    try {
+      const roles = await api('/auth/v1/roles');
+      if (Array.isArray(roles)) {
+        isGlobalAdmin = roles.some(r => r && r.name === 'goauthy_admin');
+      }
+    } catch {
+      isGlobalAdmin = false;
+    }
+    if (!isGlobalAdmin) {
+      const newLink = document.getElementById('user-table-new-link');
+      if (newLink) newLink.hidden = true;
+    }
+  }
   const select = document.getElementById('user-table-account-select');
   const addAccount = document.getElementById('user-table-account-add');
   const accountStatus = document.getElementById('user-table-account-status');

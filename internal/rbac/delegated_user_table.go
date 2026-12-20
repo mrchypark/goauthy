@@ -2,6 +2,7 @@ package rbac
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"strings"
 )
@@ -84,6 +85,13 @@ func (h *Handler) userTableActor(w http.ResponseWriter, r *http.Request, tableID
 	if !isGlobal && !allowed[tableID] {
 		h.genericUnauthorized(w)
 		return "", nil, false
+	}
+	if mutation {
+		authority := "global"
+		if !isGlobal {
+			authority = "delegated:" + tableID
+		}
+		slog.Info("user_table admin action", "actor", actor, "collection_id", tableID, "authority", authority, "method", r.Method, "path", r.URL.Path)
 	}
 	return actor, func() (string, []any) { return userTableAdminGuard(actor, tableID) }, true
 }
