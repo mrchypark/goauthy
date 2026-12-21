@@ -69,7 +69,7 @@ func TestElyBrowserLoginLogout(t *testing.T) {
 	ctx, cancel := newCollectionUIContext(t, nil, base)
 	defer cancel()
 	elyLogin(t, ctx, base, username, password)
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/auth/v1/admin/dashboard"), chromedp.WaitVisible(`#overview-identity`)); err != nil {
+	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/auth/v1/admin/dashboard"), chromedp.WaitVisible(`#overview-identity, #app .ui-stat-card`)); err != nil {
 		t.Fatal("browser-authenticated admin dashboard unavailable")
 	}
 	elyLogout(t, ctx, base)

@@ -97,12 +97,12 @@ func (u *UI) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
 		})))
 	}
 
-	mainHTML := execAdminTpl("stack", map[string]any{
+	mainHTML := template.HTML(`<div id="app">` + string(execAdminTpl("stack", map[string]any{
 		"Body": template.HTML(fmt.Sprintf(`%s%s`,
 			execAdminTpl("grid", map[string]any{"Body": template.HTML(quickStats.String())}),
 			execAdminTpl("grid", map[string]any{"Body": template.HTML(areaCards.String())}),
 		)),
-	})
+	})) + `</div>`)
 	crumbs := []map[string]any{
 		{"Label": text("Admin", "관리"), "Href": u.basePath + "/auth/v1/admin"},
 		{"Label": text("Dashboard", "대시보드")},
