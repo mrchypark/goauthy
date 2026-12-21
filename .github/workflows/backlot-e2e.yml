@@ -1,0 +1,46 @@
+name: Backlot SaaS E2E
+
+on:
+  schedule:
+    - cron: '17 4 * * 1'
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'internal/saas/**'
+      - 'scripts/e2e-backlot.sh'
+      - '.github/workflows/backlot-e2e.yml'
+
+concurrency:
+  group: backlot-e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backlot-e2e:
+    name: Backlot SaaS connector contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      BACKLOT_TELEMETRY: '0'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install pinned Backlot
+        run: |
+          python3 -m venv "$RUNNER_TEMP/backlot-venv"
+          "$RUNNER_TEMP/backlot-venv/bin/pip" install --disable-pip-version-check --quiet 'backlot==0.1.3'
+          echo "$RUNNER_TEMP/backlot-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Run Backlot SaaS integration tests
+        run: sh scripts/e2e-backlot.sh
