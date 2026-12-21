@@ -15,13 +15,17 @@
     setStatus(msg('Saving…', '저장 중…'), '');
     timer = setTimeout(async () => {
       try {
+        const formData = new FormData(form);
+        const headers = {
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+          'X-Requested-With': 'fetch',
+        };
+        const csrfToken = formData.get('csrf_token');
+        if (csrfToken) headers['X-CSRF-Token'] = String(csrfToken);
         const res = await fetch(form.getAttribute('action') || location.href, {
           method: 'POST',
-          body: new URLSearchParams(new FormData(form)),
-          headers: {
-            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
-            'X-Requested-With': 'fetch',
-          },
+          body: new URLSearchParams(formData),
+          headers,
           credentials: 'same-origin',
         });
         if (!res.ok) {
