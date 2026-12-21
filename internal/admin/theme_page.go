@@ -364,7 +364,11 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if previewMode != "dark" {
 		previewMode = "light"
 	}
-	previewURL := fmt.Sprintf("%s/auth/v1/admin/theme-preview?mode=%s&lang=%s", u.basePath, previewMode, lang)
+	previewLang := r.URL.Query().Get("lang")
+	if previewLang != "en" && previewLang != "ko" {
+		previewLang = lang
+	}
+	previewURL := fmt.Sprintf("%s/auth/v1/admin/theme-preview?mode=%s&lang=%s", u.basePath, previewMode, previewLang)
 	if !isGlobal {
 		previewURL += "&client=" + url.QueryEscape(clientID)
 	}
@@ -628,26 +632,32 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		template.HTMLEscapeString(csrf),
 		execTpl("button", map[string]any{"Type": "submit", "Label": text("Reset theme", "테마 초기화"), "Variant": "outline", "Size": "sm"}),
 	)
-	lightActive := "outline"
-	darkActive := "outline"
+	lightActive, darkActive := "outline", "outline"
 	if previewMode == "dark" {
 		darkActive = "primary"
 	} else {
 		lightActive = "primary"
 	}
-	modeLinks := fmt.Sprintf(`<nav class="theme-preview-modes" aria-label="%s"><a data-slot="button" data-variant="%s" data-size="icon" class="theme-mode-icon theme-mode-icon--light" href="?mode=light" aria-label="%s" title="%s"></a><a data-slot="button" data-variant="%s" data-size="icon" class="theme-mode-icon theme-mode-icon--dark" href="?mode=dark" aria-label="%s" title="%s"></a></nav>`,
-		template.HTMLEscapeString(text("Preview mode", "미리보기 모드")),
-		lightActive,
+	enActive, koActive := "outline", "outline"
+	if previewLang == "ko" {
+		koActive = "primary"
+	} else {
+		enActive = "primary"
+	}
+	modeLinks := fmt.Sprintf(`<nav class="theme-preview-modes" aria-label="%s"><a data-slot="button" data-variant="%s" class="theme-lang-btn" href="?mode=%s&amp;lang=en" aria-label="English" title="English">EN</a><a data-slot="button" data-variant="%s" class="theme-lang-btn" href="?mode=%s&amp;lang=ko" aria-label="한국어" title="한국어">KO</a><a data-slot="button" data-variant="%s" data-size="icon" class="theme-mode-icon theme-mode-icon--light" href="?mode=light&amp;lang=%s" aria-label="%s" title="%s"></a><a data-slot="button" data-variant="%s" data-size="icon" class="theme-mode-icon theme-mode-icon--dark" href="?mode=dark&amp;lang=%s" aria-label="%s" title="%s"></a></nav>`,
+		template.HTMLEscapeString(text("Preview controls", "미리보기 설정")),
+		enActive, previewMode,
+		koActive, previewMode,
+		lightActive, previewLang,
 		template.HTMLEscapeString(text("Light preview", "라이트 미리보기")),
 		template.HTMLEscapeString(text("Light preview", "라이트 미리보기")),
-		darkActive,
+		darkActive, previewLang,
 		template.HTMLEscapeString(text("Dark preview", "다크 미리보기")),
 		template.HTMLEscapeString(text("Dark preview", "다크 미리보기")),
 	)
 	previewCard := execTpl("card", map[string]any{
-		"Body": template.HTML(fmt.Sprintf(`<div class="theme-preview-head"><div><h3>%s</h3><p class="ui-muted">%s</p></div>%s</div><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin"></iframe>`,
+		"Body": template.HTML(fmt.Sprintf(`<div class="theme-preview-head"><h3>%s</h3>%s</div><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin"></iframe>`,
 			template.HTMLEscapeString(text("Preview", "미리보기")),
-			template.HTMLEscapeString(text("Server-rendered preview using the active light/dark logo and theme.", "현재 라이트/다크 로고와 테마로 서버에서 렌더링한 미리보기입니다.")),
 			modeLinks,
 			template.HTMLEscapeString(text("Theme preview", "테마 미리보기")),
 			template.HTMLEscapeString(previewURL),
