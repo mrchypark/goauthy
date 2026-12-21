@@ -658,8 +658,27 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	u.renderAdminShell(w, r, activeHref, pageTitle, crumbs, brand, template.HTML(mainBuf.String()))
 }
 
+func (u *UI) handleThemePreviewCSS(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	clientID := r.URL.Query().Get("client")
+	var theme branding.Theme
+	var err error
+	if clientID == "" {
+		theme, err = u.themes.GetGlobal(r.Context())
+	} else {
+		theme, err = u.themes.GetFallback(r.Context(), clientID)
+	}
+	if err != nil {
+		http.Error(w, "Theme CSS unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	_, _ = w.Write([]byte(theme.CSS()))
+}
+
 func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	clientID := r.URL.Query().Get("client")
@@ -676,6 +695,16 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
 		return
 	}
+	var theme branding.Theme
+	if clientID == "" {
+		theme, err = u.themes.GetGlobal(r.Context())
+	} else {
+		theme, err = u.themes.GetFallback(r.Context(), clientID)
+	}
+	if err != nil {
+		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
+		return
+	}
 	var head bytes.Buffer
 	if err := adminPageTemplate.ExecuteTemplate(&head, "goauthy-head", u.basePath); err != nil {
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
@@ -688,13 +717,33 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	themeLink := ""
-	if strings.HasPrefix(brand.ThemeURL, "/") && !strings.HasPrefix(brand.ThemeURL, "//") {
-		themeLink = fmt.Sprintf(`<link rel="stylesheet" href="%s%s">`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(brand.ThemeURL))
+	cssQuery := url.Values{}
+	if clientID != "" {
+		cssQuery.Set("client", clientID)
 	}
+	if tVal := r.URL.Query().Get("t"); tVal != "" {
+		cssQuery.Set("t", tVal)
+	}
+	cssURL := u.basePath + "/auth/v1/admin/theme-preview.css"
+	if enc := cssQuery.Encode(); enc != "" {
+		cssURL += "?" + enc
+	}
+	themeLink := fmt.Sprintf(`<link rel="stylesheet" href="%s">`, template.HTMLEscapeString(cssURL))
 	title, desc, emailLabel, passwordLabel, btn := "Sign in", "Enter your account details to continue.", "Email", "Password", "Continue"
 	if lang == "ko" {
 		title, desc, emailLabel, passwordLabel, btn = "로그인", "계정 정보를 입력해 계속하세요.", "이메일", "비밀번호", "계속"
+	}
+	if theme.Login != nil {
+		copy := theme.Login.CopyFor(lang)
+		if strings.TrimSpace(copy.Title) != "" {
+			title = copy.Title
+		}
+		if strings.TrimSpace(copy.Description) != "" {
+			desc = copy.Description
+		}
+		if strings.TrimSpace(copy.Button) != "" {
+			btn = copy.Button
+		}
 	}
 	emailField := execAdminTpl("field", map[string]any{
 		"ID": "preview-email", "For": "preview-email-input", "Label": emailLabel, "HideOptional": true,

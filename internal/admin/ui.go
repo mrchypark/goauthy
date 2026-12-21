@@ -164,6 +164,10 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		u.handleThemePreview(w, r)
 		return
 	}
+	if u.themes != nil && r.URL.Path == "/auth/v1/admin/theme-preview.css" && r.Method == http.MethodGet {
+		u.handleThemePreviewCSS(w, r)
+		return
+	}
 	if u.themes != nil && isThemeRoute {
 		if r.Method == http.MethodPost {
 			u.handleThemeEditor(w, authRequest, clientID, isGlobal)
