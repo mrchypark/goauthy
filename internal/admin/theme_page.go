@@ -849,14 +849,11 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			Key, Label string
 			Val        []uint16
 		}{
-			{"text", text("Secondary text", "보조 글자"), v.Text},
-			{"text_high", text("Primary text", "제목·본문 글자"), v.TextHigh},
 			{"bg", text("Page background", "페이지 배경"), v.Bg},
 			{"bg_high", text("Card background", "입력·카드 배경"), v.BgHigh},
+			{"text_high", text("Primary text", "제목·본문 글자"), v.TextHigh},
+			{"text", text("Secondary text", "보조 글자"), v.Text},
 			{"action", text("Button background", "버튼 배경"), v.Action},
-			{"error", text("Error alert", "오류 알림"), v.Error},
-			{"approved", text("Success alert (optional)", "성공 알림 (선택)"), v.Approved},
-			{"warning", text("Warning alert (optional)", "경고 알림 (선택)"), v.Warning},
 		} {
 			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val)))
 		}
@@ -874,6 +871,16 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			"HideOptional": true,
 			"Body":         template.HTML(fmt.Sprintf(`<div class="theme-color-row">%s%s</div>`, btnPicker, btnCtrl)),
 		})))
+		for _, pair := range []struct {
+			Key, Label string
+			Val        []uint16
+		}{
+			{"error", text("Error alert", "오류 알림"), v.Error},
+			{"approved", text("Success alert (optional)", "성공 알림 (선택)"), v.Approved},
+			{"warning", text("Warning alert (optional)", "경고 알림 (선택)"), v.Warning},
+		} {
+			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val)))
+		}
 		b.WriteString(`</div>`)
 		return template.HTML(b.String())
 	}
