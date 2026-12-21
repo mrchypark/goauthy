@@ -103,26 +103,23 @@ var themePreviewScreens = []themePreviewScreen{
 		Fields: []themeCopyFieldSpec{
 			{"title", "Title", "제목", "Sign in", "로그인"},
 			{"description", "Description", "설명", "Enter your account details to continue.", "계정 정보를 입력해 계속하세요."},
-			{"email_label", "Email label", "이메일 라벨", "Email", "이메일"},
+			{"email_label", "Email label", "이메일 라벨", "Email or username", "이메일 또는 사용자 이름"},
 			{"password_label", "Password label", "비밀번호 라벨", "Password", "비밀번호"},
-			{"button", "Button", "버튼", "Continue", "계속"},
+			{"button", "Button", "버튼", "Sign in", "로그인"},
 			{"passkey_button", "Passkey button", "패스키 버튼", "Sign in with a passkey", "패스키로 로그인"},
 		},
 	},
 	{
 		ID: "passkey", LabelEN: "Passkey verification", LabelKO: "패스키 확인",
 		Fields: []themeCopyFieldSpec{
-			{"eyebrow", "Eyebrow", "상단 라벨", "SECURITY CHECK", "보안 확인"},
-			{"title", "Title", "제목", "Verify with passkey", "패스키로 본인 확인"},
+			{"title", "Title", "제목", "Sign in", "로그인"},
 			{"description", "Description", "설명", "Complete the security key verification to continue.", "계속하려면 등록된 보안 키로 본인을 확인하세요."},
-			{"button", "Button", "버튼", "Verify passkey", "패스키 확인"},
-			{"hint", "Hint", "안내 문구", "Use Touch ID, Face ID, or a hardware security key.", "Touch ID, Face ID 또는 하드웨어 보안 키를 사용하세요."},
+			{"button", "Button", "버튼", "Continue with security key", "보안 키로 계속"},
 		},
 	},
 	{
 		ID: "otp", LabelEN: "Two-step verification (OTP / TOTP)", LabelKO: "2단계 인증 (OTP / TOTP)",
 		Fields: []themeCopyFieldSpec{
-			{"eyebrow", "Eyebrow", "상단 라벨", "TWO-STEP VERIFICATION", "2단계 인증"},
 			{"title", "Title", "제목", "Enter verification code", "인증 코드 입력"},
 			{"description", "Description", "설명", "Enter the 6-digit code from your authenticator app or email.", "인증 앱 또는 이메일로 받은 6자리 코드를 입력하세요."},
 			{"code_label", "Code label", "인증 코드 라벨", "Verification code", "인증 코드"},
@@ -133,22 +130,18 @@ var themePreviewScreens = []themePreviewScreen{
 	{
 		ID: "register", LabelEN: "Create account", LabelKO: "계정 만들기",
 		Fields: []themeCopyFieldSpec{
-			{"eyebrow", "Eyebrow", "상단 라벨", "NEW ACCOUNT", "새 계정"},
 			{"title", "Title", "제목", "Create your account", "계정 만들기"},
-			{"description", "Description", "설명", "Enter your email and choose a password to get started.", "이메일과 비밀번호를 입력해 계정을 만드세요."},
-			{"email_label", "Email label", "이메일 라벨", "Email", "이메일"},
-			{"password_label", "Password label", "비밀번호 라벨", "Password", "비밀번호"},
-			{"button", "Button", "버튼", "Create account", "계정 만들기"},
+			{"description", "Description", "설명", "Start with your email. We’ll send a link to set your password.", "이메일을 확인한 뒤 비밀번호를 설정합니다."},
+			{"email_label", "Email label", "이메일 라벨", "Email address", "이메일"},
+			{"button", "Button", "버튼", "Send email link", "이메일로 링크 받기"},
 		},
 	},
 	{
 		ID: "password_reset", LabelEN: "Password reset", LabelKO: "비밀번호 재설정",
 		Fields: []themeCopyFieldSpec{
-			{"eyebrow", "Eyebrow", "상단 라벨", "ACCOUNT RECOVERY", "계정 복구"},
 			{"title", "Title", "제목", "A fresh start.", "비밀번호 재설정"},
-			{"description", "Description", "설명", "Enter your email address and we will send you a reset link.", "이메일 주소를 입력하면 비밀번호 재설정 링크를 보내드립니다."},
-			{"email_label", "Email label", "이메일 라벨", "Email", "이메일"},
-			{"button", "Button", "버튼", "Send reset link", "재설정 링크 보내기"},
+			{"description", "Description", "설명", "Restore access to your account with an email link.", "계정의 비밀번호를 안전하게 다시 설정하세요."},
+			{"button", "Button", "버튼", "Verify link and continue", "링크 확인하고 계속"},
 		},
 	},
 	{
@@ -163,10 +156,10 @@ var themePreviewScreens = []themePreviewScreen{
 		},
 	},
 	{
-		ID: "device", LabelEN: "Device verification", LabelKO: "기기 코드 확인",
+		ID: "device", LabelEN: "Device verification", LabelKO: "기기 확인",
 		Fields: []themeCopyFieldSpec{
-			{"eyebrow", "Eyebrow", "상단 라벨", "DEVICE SIGN-IN", "기기 로그인"},
-			{"title", "Title", "제목", "Enter a device code", "기기 코드 입력"},
+			{"eyebrow", "Eyebrow", "상단 라벨", "Device access", "기기 접근"},
+			{"title", "Title", "제목", "Device verification", "기기 확인"},
 			{"description", "Description", "설명", "Enter the code displayed on your TV, CLI, or other device.", "TV, CLI 또는 다른 기기에 표시된 코드를 입력하세요."},
 			{"code_label", "Code label", "기기 코드 라벨", "User code", "기기 코드"},
 			{"button", "Button", "버튼", "Continue", "계속"},
@@ -177,7 +170,6 @@ var themePreviewScreens = []themePreviewScreen{
 		Fields: []themeCopyFieldSpec{
 			{"eyebrow", "Eyebrow", "상단 라벨", "YOUR ACCOUNT", "내 계정"},
 			{"title", "Title", "제목", "Update Profile", "프로필 업데이트"},
-			{"description", "Description", "설명", "Review and update your account profile details.", "계정 프로필 정보를 확인하고 수정하세요."},
 			{"name_label", "Display name label", "표시 이름 라벨", "Display name", "표시 이름"},
 			{"button", "Button", "버튼", "Save", "저장"},
 		},
@@ -1193,14 +1185,14 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 	var eyebrow, title, desc, bodyHTML string
 	switch screen {
 	case "passkey":
-		eyebrow = sc("passkey", "eyebrow", "SECURITY CHECK", "보안 확인")
-		title = sc("passkey", "title", "Verify with passkey", "패스키로 본인 확인")
+		eyebrow = ""
+		title = sc("passkey", "title", "Sign in", "로그인")
 		desc = sc("passkey", "description", "Complete the security key verification to continue.", "계속하려면 등록된 보안 키로 본인을 확인하세요.")
-		bodyHTML = string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("passkey", "button", "Verify passkey", "패스키 확인"), "Variant": "primary", "Disabled": true})) +
-			`<p class="auth-intro">` + template.HTMLEscapeString(sc("passkey", "hint", "Use Touch ID, Face ID, or a hardware security key.", "Touch ID, Face ID 또는 하드웨어 보안 키를 사용하세요.")) + `</p>`
+		bodyHTML = string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("passkey", "button", "Continue with security key", "보안 키로 계속"), "Variant": "primary", "Disabled": true})) +
+			`<nav class="auth-links" aria-label="Account help"><a href="#">` + template.HTMLEscapeString(tx("Use another account", "다른 계정으로 로그인")) + `</a></nav>`
 
 	case "otp":
-		eyebrow = sc("otp", "eyebrow", "TWO-STEP VERIFICATION", "2단계 인증")
+		eyebrow = ""
 		title = sc("otp", "title", "Enter verification code", "인증 코드 입력")
 		desc = sc("otp", "description", "Enter the 6-digit code from your authenticator app or email.", "인증 앱 또는 이메일로 받은 6자리 코드를 입력하세요.")
 		codeField := execAdminTpl("field", map[string]any{
@@ -1213,32 +1205,23 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 			`</form>`
 
 	case "register":
-		eyebrow = sc("register", "eyebrow", "NEW ACCOUNT", "새 계정")
+		eyebrow = ""
 		title = sc("register", "title", "Create your account", "계정 만들기")
-		desc = sc("register", "description", "Enter your email and choose a password to get started.", "이메일과 비밀번호를 입력해 계정을 만드세요.")
+		desc = sc("register", "description", "Start with your email. We’ll send a link to set your password.", "이메일을 확인한 뒤 비밀번호를 설정합니다.")
 		emailField := execAdminTpl("field", map[string]any{
-			"ID": "preview-reg-email", "For": "preview-reg-email-input", "Label": sc("register", "email_label", "Email", "이메일"), "HideOptional": true,
+			"ID": "preview-reg-email", "For": "preview-reg-email-input", "Label": sc("register", "email_label", "Email address", "이메일"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-reg-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
 		})
-		pwField := execAdminTpl("field", map[string]any{
-			"ID": "preview-reg-pw", "For": "preview-reg-pw-input", "Label": sc("register", "password_label", "Password", "비밀번호"), "HideOptional": true,
-			"Body": execAdminTpl("input", map[string]any{"ID": "preview-reg-pw-input", "Type": "password", "Value": "sample-password", "Disabled": true}),
-		})
-		bodyHTML = `<form aria-disabled="true">` + string(emailField) + string(pwField) +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("register", "button", "Create account", "계정 만들기"), "Variant": "primary", "Disabled": true})) +
-			`</form>`
+		bodyHTML = `<form aria-disabled="true">` + string(emailField) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("register", "button", "Send email link", "이메일로 링크 받기"), "Variant": "primary", "Disabled": true})) +
+			`</form><nav class="auth-links" aria-label="Account navigation"><a href="#">` + template.HTMLEscapeString(tx("Account sign-in", "계정 로그인")) + `</a><a href="#">` + template.HTMLEscapeString(tx("Home", "홈으로")) + `</a></nav>`
 
 	case "password_reset":
-		eyebrow = sc("password_reset", "eyebrow", "ACCOUNT RECOVERY", "계정 복구")
+		eyebrow = ""
 		title = sc("password_reset", "title", "A fresh start.", "비밀번호 재설정")
-		desc = sc("password_reset", "description", "Enter your email address and we will send you a reset link.", "이메일 주소를 입력하면 비밀번호 재설정 링크를 보내드립니다.")
-		emailField := execAdminTpl("field", map[string]any{
-			"ID": "preview-reset-email", "For": "preview-reset-email-input", "Label": sc("password_reset", "email_label", "Email", "이메일"), "HideOptional": true,
-			"Body": execAdminTpl("input", map[string]any{"ID": "preview-reset-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
-		})
-		bodyHTML = `<form aria-disabled="true">` + string(emailField) +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("password_reset", "button", "Send reset link", "재설정 링크 보내기"), "Variant": "primary", "Disabled": true})) +
-			`</form>`
+		desc = sc("password_reset", "description", "Restore access to your account with an email link.", "계정의 비밀번호를 안전하게 다시 설정하세요.")
+		bodyHTML = string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("password_reset", "button", "Verify link and continue", "링크 확인하고 계속"), "Variant": "primary", "Disabled": true})) +
+			`<nav class="auth-links" aria-label="Account navigation"><a href="#">` + template.HTMLEscapeString(tx("Account sign-in", "계정 로그인")) + `</a><a href="#">` + template.HTMLEscapeString(tx("Home", "홈으로")) + `</a></nav>`
 
 	case "consent":
 		appName := strings.TrimSpace(brand.Name)
@@ -1255,11 +1238,11 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 			`<div class="ui-stack">` +
 			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("consent", "button", "Allow access", "접근 허용"), "Variant": "primary", "Disabled": true})) +
 			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("consent", "secondary_button", "Deny", "거부"), "Variant": "secondary", "Disabled": true})) +
-			`</div>`
+			`</div><p><a href="#">` + template.HTMLEscapeString(tx("Exit to account", "계정으로 나가기")) + `</a></p>`
 
 	case "device":
-		eyebrow = sc("device", "eyebrow", "DEVICE SIGN-IN", "기기 로그인")
-		title = sc("device", "title", "Enter a device code", "기기 코드 입력")
+		eyebrow = sc("device", "eyebrow", "Device access", "기기 접근")
+		title = sc("device", "title", "Device verification", "기기 확인")
 		desc = sc("device", "description", "Enter the code displayed on your TV, CLI, or other device.", "TV, CLI 또는 다른 기기에 표시된 코드를 입력하세요.")
 		codeField := execAdminTpl("field", map[string]any{
 			"ID": "preview-device-code", "For": "preview-device-code-input", "Label": sc("device", "code_label", "User code", "기기 코드"), "HideOptional": true,
@@ -1272,23 +1255,23 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 	case "profile":
 		eyebrow = sc("profile", "eyebrow", "YOUR ACCOUNT", "내 계정")
 		title = sc("profile", "title", "Update Profile", "프로필 업데이트")
-		desc = sc("profile", "description", "Review and update your account profile details.", "계정 프로필 정보를 확인하고 수정하세요.")
+		desc = ""
 		nameField := execAdminTpl("field", map[string]any{
 			"ID": "preview-profile-name", "For": "preview-profile-name-input", "Label": sc("profile", "name_label", "Display name", "표시 이름"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-profile-name-input", "Type": "text", "Value": "Alex Kim", "Disabled": true}),
 		})
 		bodyHTML = `<form aria-disabled="true">` + string(nameField) +
 			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("profile", "button", "Save", "저장"), "Variant": "primary", "Disabled": true})) +
-			`</form>`
+			`</form><p><a href="#">` + template.HTMLEscapeString(tx("Exit to account", "계정으로 나가기")) + `</a></p>`
 
 	default:
 		screen = "login"
 		eyebrow = ""
 		title = sc("login", "title", "Sign in", "로그인")
 		desc = sc("login", "description", "Enter your account details to continue.", "계정 정보를 입력해 계속하세요.")
-		btn := sc("login", "button", "Continue", "계속")
+		btn := sc("login", "button", "Sign in", "로그인")
 		emailField := execAdminTpl("field", map[string]any{
-			"ID": "preview-email", "For": "preview-email-input", "Label": sc("login", "email_label", "Email", "이메일"), "HideOptional": true,
+			"ID": "preview-email", "For": "preview-email-input", "Label": sc("login", "email_label", "Email or username", "이메일 또는 사용자 이름"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
 		})
 		passwordField := execAdminTpl("field", map[string]any{
@@ -1300,14 +1283,18 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		alertsHTML := execAdminTpl("alert", map[string]any{"Tone": "error", "Content": tx("Example error message", "오류 메시지 예시")}) +
 			execAdminTpl("alert", map[string]any{"Tone": "success", "Content": tx("Example approved message", "승인/성공 메시지 예시")}) +
 			execAdminTpl("alert", map[string]any{"Tone": "warning", "Content": tx("Example warning message", "경고 메시지 예시")})
-		bodyHTML = `<form aria-disabled="true">` + string(emailField) + string(passwordField) + string(submitBtn) + string(passkeyBtn) + `<div class="ui-stack">` + string(alertsHTML) + `</div></form>`
+		bodyHTML = `<form aria-disabled="true">` + string(emailField) + string(passwordField) + string(submitBtn) + string(passkeyBtn) + `<div class="ui-stack">` + string(alertsHTML) + `</div></form><nav class="auth-links" aria-label="Account help"><a href="#">` + template.HTMLEscapeString(tx("Enter a device code", "기기 코드 입력")) + `</a><a href="#">` + template.HTMLEscapeString(tx("Forgot password?", "비밀번호를 잊으셨나요?")) + `</a><a href="#">` + template.HTMLEscapeString(tx("Create an account", "계정 만들기")) + `</a></nav>`
 	}
 	eyebrowHTML := ""
 	if eyebrow != "" {
 		eyebrowHTML = `<p class="auth-eyebrow">` + template.HTMLEscapeString(eyebrow) + `</p>`
 	}
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel">%s<h1>%s</h1><p class="auth-intro">%s</p>%s</main></body></html>`,
+	descHTML := ""
+	if desc != "" {
+		descHTML = `<p class="auth-intro">` + template.HTMLEscapeString(desc) + `</p>`
+	}
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel">%s<h1>%s</h1>%s%s</main></body></html>`,
 		lang, mode, head.String(), template.HTMLEscapeString(u.basePath), themeLink, mode, lockup.String(),
-		eyebrowHTML, template.HTMLEscapeString(title), template.HTMLEscapeString(desc), bodyHTML,
+		eyebrowHTML, template.HTMLEscapeString(title), descHTML, bodyHTML,
 	)
 }

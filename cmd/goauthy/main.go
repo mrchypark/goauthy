@@ -1246,6 +1246,7 @@ func run() (err error) {
 		result := login.LoginBranding{Name: brand.Name}
 		if theme.Login != nil {
 			result.English, result.Korean = theme.Login.CopyFor("en"), theme.Login.CopyFor("ko")
+			result.Screens = theme.Login.Screens
 		}
 		if brand.LogoURL != "" {
 			result.LogoURL = issuerBasePath + brand.LogoURL
