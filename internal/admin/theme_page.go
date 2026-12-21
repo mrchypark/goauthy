@@ -9,6 +9,8 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -18,6 +20,32 @@ import (
 )
 
 const themeEditorUploadLimit int64 = 10 << 20
+
+var themeLangTagPattern = regexp.MustCompile(`^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$`)
+
+func themeCopyLanguages(theme branding.Theme) []i18n.LanguageOption {
+	builtIn := i18n.SupportedLanguages()
+	seen := make(map[string]bool, len(builtIn))
+	out := make([]i18n.LanguageOption, 0, len(builtIn))
+	for _, opt := range builtIn {
+		seen[opt.Code] = true
+		out = append(out, opt)
+	}
+	if theme.Login != nil && theme.Login.Copy != nil {
+		var extra []string
+		for code := range theme.Login.Copy {
+			if !seen[code] {
+				seen[code] = true
+				extra = append(extra, code)
+			}
+		}
+		sort.Strings(extra)
+		for _, code := range extra {
+			out = append(out, i18n.LanguageOption{Code: code, Label: strings.ToUpper(code)})
+		}
+	}
+	return out
+}
 
 // SetThemeEditor enables the server-rendered elysdui theme editor at
 // /auth/v1/admin/branding and /auth/v1/admin/clients/{id}/theme.
@@ -100,6 +128,41 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			return
 		}
 		action = r.FormValue("action")
+	}
+	if r.FormValue("copy_add") != "" {
+		action = "copy-add"
+	} else if code := r.FormValue("copy_delete"); code != "" {
+		if i18n.IsSupportedLanguage(code) || !themeLangTagPattern.MatchString(code) {
+			u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Built-in languages cannot be removed.")
+			return
+		}
+		var loaded branding.Theme
+		var err error
+		if isGlobal {
+			loaded, err = u.themes.GetGlobal(r.Context())
+		} else {
+			loaded, err = u.themes.GetFallback(r.Context(), clientID)
+		}
+		if err != nil {
+			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
+			return
+		}
+		if loaded.Login != nil && loaded.Login.Copy != nil {
+			delete(loaded.Login.Copy, code)
+		}
+		if isGlobal {
+			loaded.ClientID = branding.GlobalBrandID
+			err = u.themes.PutGlobalAuthorized(r.Context(), loaded, u.apiKeys, nil)
+		} else {
+			loaded.ClientID = clientID
+			err = u.themes.PutAuthorized(r.Context(), loaded, u.apiKeys, nil)
+		}
+		if err != nil {
+			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
+			return
+		}
+		http.Redirect(w, r, redirectBase+"?status=saved", http.StatusSeeOther)
+		return
 	}
 
 	switch action {
@@ -184,6 +247,46 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 		http.Redirect(w, r, redirectBase+"?status=reset", http.StatusSeeOther)
 		return
 
+	case "copy-add":
+		code := strings.TrimSpace(r.FormValue("lang_code"))
+		if !themeLangTagPattern.MatchString(code) {
+			u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Enter a valid language code (e.g. ja, zh-CN, fr).")
+			return
+		}
+		var loaded branding.Theme
+		var err error
+		if isGlobal {
+			loaded, err = u.themes.GetGlobal(r.Context())
+		} else {
+			loaded, err = u.themes.GetFallback(r.Context(), clientID)
+		}
+		if err != nil {
+			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
+			return
+		}
+		if loaded.Login == nil {
+			loaded.Login = &branding.LoginAppearance{Copy: map[string]branding.LoginCopy{}}
+		}
+		if loaded.Login.Copy == nil {
+			loaded.Login.Copy = map[string]branding.LoginCopy{}
+		}
+		if _, exists := loaded.Login.Copy[code]; !exists {
+			loaded.Login.Copy[code] = branding.LoginCopy{}
+		}
+		if isGlobal {
+			loaded.ClientID = branding.GlobalBrandID
+			err = u.themes.PutGlobalAuthorized(r.Context(), loaded, u.apiKeys, nil)
+		} else {
+			loaded.ClientID = clientID
+			err = u.themes.PutAuthorized(r.Context(), loaded, u.apiKeys, nil)
+		}
+		if err != nil {
+			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
+			return
+		}
+		http.Redirect(w, r, redirectBase+"?status=saved", http.StatusSeeOther)
+		return
+
 	case "save":
 		var loaded branding.Theme
 		var err error
@@ -239,13 +342,25 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 				loaded.Login.CardWidth = 0
 			}
 		}
-		for _, lang := range []string{"en", "ko"} {
-			if r.Form.Has("copy_"+lang+"_title") || r.Form.Has("copy_"+lang+"_description") || r.Form.Has("copy_"+lang+"_button") {
-				loaded.Login.Copy[lang] = branding.LoginCopy{
-					Title:       r.FormValue("copy_" + lang + "_title"),
-					Description: r.FormValue("copy_" + lang + "_description"),
-					Button:      r.FormValue("copy_" + lang + "_button"),
+		copyCodes := make(map[string]bool)
+		for key := range r.Form {
+			if strings.HasPrefix(key, "copy_") {
+				rest := strings.TrimPrefix(key, "copy_")
+				for _, suffix := range []string{"_title", "_description", "_button"} {
+					if strings.HasSuffix(rest, suffix) {
+						code := strings.TrimSuffix(rest, suffix)
+						if themeLangTagPattern.MatchString(code) {
+							copyCodes[code] = true
+						}
+					}
 				}
+			}
+		}
+		for code := range copyCodes {
+			loaded.Login.Copy[code] = branding.LoginCopy{
+				Title:       r.FormValue("copy_" + code + "_title"),
+				Description: r.FormValue("copy_" + code + "_description"),
+				Button:      r.FormValue("copy_" + code + "_button"),
 			}
 		}
 		parseColorHSL := func(key string, fallback []uint16) []uint16 {
@@ -392,7 +507,11 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		previewMode = "light"
 	}
 	previewLang := r.URL.Query().Get("lang")
-	if !i18n.IsSupportedLanguage(previewLang) {
+	langAllowed := i18n.IsSupportedLanguage(previewLang)
+	if !langAllowed && theme.Login != nil && theme.Login.Copy != nil {
+		_, langAllowed = theme.Login.Copy[previewLang]
+	}
+	if !langAllowed {
 		previewLang = lang
 	}
 	previewURL := fmt.Sprintf("%s/auth/v1/admin/theme-preview?mode=%s&lang=%s", u.basePath, previewMode, previewLang)
@@ -401,17 +520,17 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	}
 
 	execTpl := execAdminTpl
-	var copyEN, copyKO branding.LoginCopy
 	var logoAlign string
 	var cardWidth int
+	copyMap := map[string]branding.LoginCopy{}
 	if theme.Login != nil {
 		logoAlign = theme.Login.LogoAlignment
 		cardWidth = theme.Login.CardWidth
 		if theme.Login.Copy != nil {
-			copyEN = theme.Login.Copy["en"]
-			copyKO = theme.Login.Copy["ko"]
+			copyMap = theme.Login.Copy
 		}
 	}
+	copyLangs := themeCopyLanguages(theme)
 
 	crumbs := []map[string]any{{"Label": text("Admin", "관리"), "Href": u.basePath + "/auth/v1/admin"}}
 	pageTitle := text("Brand", "브랜드")
@@ -624,6 +743,34 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if displayCardWidth == 0 {
 		displayCardWidth = 420
 	}
+	var copyBlocks bytes.Buffer
+	for _, opt := range copyLangs {
+		c := copyMap[opt.Code]
+		badge := execTpl("badge", map[string]any{"Text": opt.Code, "Variant": "secondary"})
+		removeBtn := template.HTML("")
+		if !i18n.IsSupportedLanguage(opt.Code) {
+			removeBtn = execTpl("button", map[string]any{
+				"Type": "submit", "Name": "copy_delete", "Value": opt.Code,
+				"Label": text("Remove", "삭제"), "Variant": "outline", "Size": "sm",
+			})
+		}
+		fmt.Fprintf(&copyBlocks, `<section class="theme-copy-lang-block"><div class="theme-copy-lang-head"><h4>%s</h4>%s%s</div><div class="theme-palette-grid">%s%s%s</div></section>`,
+			template.HTMLEscapeString(opt.Label),
+			badge,
+			removeBtn,
+			fieldInput("copy-"+opt.Code+"-title", "copy_"+opt.Code+"_title", text("Title", "제목"), c.Title, ""),
+			fieldInput("copy-"+opt.Code+"-desc", "copy_"+opt.Code+"_description", text("Description", "설명"), c.Description, ""),
+			fieldInput("copy-"+opt.Code+"-btn", "copy_"+opt.Code+"_button", text("Button", "버튼"), c.Button, ""),
+		)
+	}
+	addLangRow := fmt.Sprintf(`<div class="theme-copy-add-form">%s%s</div>`,
+		execTpl("field", map[string]any{
+			"ID": "copy-add-lang", "For": "copy-add-lang-ctrl",
+			"Label": text("Add language code (e.g. ja, zh-CN, fr)", "언어 코드 추가 (예: ja, zh-CN, fr)"), "HideOptional": true,
+			"Body": execTpl("input", map[string]any{"ID": "copy-add-lang-ctrl", "Name": "lang_code", "Placeholder": "ja"}),
+		}),
+		execTpl("button", map[string]any{"Type": "submit", "Name": "copy_add", "Value": "1", "Label": text("Add language", "언어 추가"), "Variant": "outline"}),
+	)
 	copyPanel := execTpl("card", map[string]any{
 		"Title": text("Brand & layout", "브랜드 및 레이아웃"),
 		"Body": template.HTML(`<div class="theme-palette-grid">` + string(
@@ -634,15 +781,8 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 				fieldNumber("card-width", "card_width", text("Card width (px, 320–640)", "카드 너비 (px, 320–640)"), strconv.Itoa(displayCardWidth), "320", "640", "10", ""),
 		) + `</div>`),
 	}) + execTpl("card", map[string]any{
-		"Title": text("Login copy (English / 한국어)", "로그인 문구 (English / 한국어)"),
-		"Body": template.HTML(`<div class="theme-palette-grid">` + string(
-			fieldInput("copy-en-title", "copy_en_title", "English title", copyEN.Title, "")+
-				fieldInput("copy-ko-title", "copy_ko_title", "한국어 제목", copyKO.Title, "")+
-				fieldInput("copy-en-desc", "copy_en_description", "English description", copyEN.Description, "")+
-				fieldInput("copy-ko-desc", "copy_ko_description", "한국어 설명", copyKO.Description, "")+
-				fieldInput("copy-en-btn", "copy_en_button", "English button", copyEN.Button, "")+
-				fieldInput("copy-ko-btn", "copy_ko_button", "한국어 버튼", copyKO.Button, ""),
-		) + `</div>`),
+		"Title": text("Login copy (multi-language)", "로그인 문구 (다국어)"),
+		"Body":  template.HTML(`<div class="theme-copy-langs">` + copyBlocks.String() + `</div>` + addLangRow),
 	})
 
 	var mainBuf bytes.Buffer
@@ -667,9 +807,8 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if previewMode == "dark" {
 		nextMode, modeIcon, modeLabel = "light", "dark", text("Switch to light preview", "라이트 미리보기로 전환")
 	}
-	supportedLangs := i18n.SupportedLanguages()
-	langOpts := make([]map[string]any, 0, len(supportedLangs))
-	for _, opt := range supportedLangs {
+	langOpts := make([]map[string]any, 0, len(copyLangs))
+	for _, opt := range copyLangs {
 		langOpts = append(langOpts, map[string]any{"Value": opt.Code, "Label": opt.Label})
 	}
 	langSelect := execTpl("select", map[string]any{
@@ -748,20 +887,25 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		mode = "light"
 	}
 	lang := r.URL.Query().Get("lang")
-	if !i18n.IsSupportedLanguage(lang) {
-		lang = "en"
-	}
-	brand, err := u.themes.Brand(r.Context(), u.logos, clientID)
-	if err != nil {
-		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
-		return
-	}
 	var theme branding.Theme
+	var err error
 	if clientID == "" {
 		theme, err = u.themes.GetGlobal(r.Context())
 	} else {
 		theme, err = u.themes.GetFallback(r.Context(), clientID)
 	}
+	if err != nil {
+		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	langAllowed := i18n.IsSupportedLanguage(lang)
+	if !langAllowed && theme.Login != nil && theme.Login.Copy != nil {
+		_, langAllowed = theme.Login.Copy[lang]
+	}
+	if !langAllowed {
+		lang = "en"
+	}
+	brand, err := u.themes.Brand(r.Context(), u.logos, clientID)
 	if err != nil {
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
 		return

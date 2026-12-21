@@ -64,9 +64,13 @@
   document.querySelectorAll('.theme-editor form').forEach(form => {
     const actionInput = form.querySelector('input[name="action"]');
     if (!actionInput || actionInput.value !== 'save') return;
-    form.addEventListener('change', () => autosave(form));
+    form.addEventListener('change', e => {
+      if (e.target && e.target.name === 'lang_code') return;
+      autosave(form);
+    });
     form.addEventListener('input', e => {
-      if (e.target && e.target.type !== 'color') autosave(form);
+      if (e.target && (e.target.type === 'color' || e.target.name === 'lang_code')) return;
+      autosave(form);
     });
   });
 

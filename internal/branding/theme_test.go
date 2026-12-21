@@ -277,11 +277,11 @@ func TestLoginAppearanceValidationCSSAndCopyFallback(t *testing.T) {
 
 func TestLoginAppearanceRejectsInvalidValues(t *testing.T) {
 	for name, login := range map[string]*LoginAppearance{
-		"unsupported language": {Copy: map[string]LoginCopy{"fr": {Title: "Bonjour"}}},
+		"invalid language":     {Copy: map[string]LoginCopy{"invalid_tag!": {Title: "Bonjour"}}},
 		"title too long":       {Copy: map[string]LoginCopy{"en": {Title: strings.Repeat("한", 121)}}},
 		"description too long": {Copy: map[string]LoginCopy{"ko": {Description: strings.Repeat("x", 501)}}},
 		"button too long":      {Copy: map[string]LoginCopy{"en": {Button: strings.Repeat("x", 61)}}},
-		"invalid alignment":    {LogoAlignment: "end"},
+		"invalid alignment":    {LogoAlignment: "justify"},
 		"card too narrow":      {CardWidth: 319},
 		"card too wide":        {CardWidth: 641},
 	} {

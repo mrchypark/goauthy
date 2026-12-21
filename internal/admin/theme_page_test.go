@@ -129,6 +129,47 @@ func TestServerRenderedElysduiThemeEditorAndDualLogo(t *testing.T) {
 		t.Fatalf("saved theme=%+v err=%v", saved, err)
 	}
 
+	// 2b. Multi-language login copy: add ja, save ja title, verify preview, then remove ja.
+	addForm := url.Values{"csrf_token": {"ok-csrf"}, "action": {"save"}, "copy_add": {"1"}, "lang_code": {"ja"}}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/auth/v1/admin/branding", strings.NewReader(addForm.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	ui.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST copy_add status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	saveJA := url.Values{"csrf_token": {"ok-csrf"}, "action": {"save"}, "copy_ja_title": {"ようこそ"}}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/auth/v1/admin/branding", strings.NewReader(saveJA.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	ui.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST save ja status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/auth/v1/admin/theme-preview?screen=login&lang=ja", nil)
+	ui.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "ようこそ") {
+		t.Fatalf("preview ja status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	delJA := url.Values{"csrf_token": {"ok-csrf"}, "action": {"save"}, "copy_delete": {"ja"}}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/auth/v1/admin/branding", strings.NewReader(delJA.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	ui.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST copy_delete status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	afterDel, err := themes.GetGlobal(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if afterDel.Login != nil {
+		if _, exists := afterDel.Login.Copy["ja"]; exists {
+			t.Fatalf("expected ja copy to be deleted, got %+v", afterDel.Login.Copy)
+		}
+	}
+
 	// 3. POST light & dark logo upload via multipart form.
 	for _, variant := range []string{"light", "dark"} {
 		var mp bytes.Buffer

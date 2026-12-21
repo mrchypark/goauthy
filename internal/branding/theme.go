@@ -14,6 +14,7 @@ var (
 	clientIDPattern  = regexp.MustCompile(`^[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]{2,256}$`)
 	cssNumberPattern = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$`)
 	cssValuePattern  = regexp.MustCompile(`^[a-z0-9-,.#()%/\s]+$`)
+	langTagPattern   = regexp.MustCompile(`^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$`)
 )
 
 var (
@@ -129,8 +130,11 @@ func (t Theme) Validate() error {
 		if (t.Login.LogoAlignment != "" && t.Login.LogoAlignment != "start" && t.Login.LogoAlignment != "center" && t.Login.LogoAlignment != "end") || (t.Login.CardWidth != 0 && (t.Login.CardWidth < 320 || t.Login.CardWidth > 640)) {
 			return ErrInvalidTheme
 		}
+		if len(t.Login.Copy) > 32 {
+			return ErrInvalidTheme
+		}
 		for language, copy := range t.Login.Copy {
-			if (language != "en" && language != "ko") || utf8.RuneCountInString(copy.Title) > 120 || utf8.RuneCountInString(copy.Description) > 500 || utf8.RuneCountInString(copy.Button) > 60 {
+			if !langTagPattern.MatchString(language) || utf8.RuneCountInString(copy.Title) > 120 || utf8.RuneCountInString(copy.Description) > 500 || utf8.RuneCountInString(copy.Button) > 60 {
 				return ErrInvalidTheme
 			}
 		}
