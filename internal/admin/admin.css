@@ -192,7 +192,7 @@ iframe.theme-preview-frame{display:block;width:100%;height:520px;border:1px soli
 .theme-preview-item-title{display:flex;align-items:center;gap:8px;min-width:0}
 .theme-preview-item-head h4{margin:0;font-size:14px;font-weight:600;color:var(--color-ink)}
 .theme-preview-split{display:grid;grid-template-columns:1fr;gap:16px;align-items:start}
-.theme-preview-split.is-editing{grid-template-columns:minmax(280px,1.05fr) minmax(260px,1fr)}
+.theme-preview-split.is-editing{grid-template-columns:minmax(0,1.05fr) minmax(0,1fr)}
 @media(max-width:960px){.theme-preview-split.is-editing{grid-template-columns:1fr}}
 .theme-preview-item iframe[data-screen="login"]{height:700px}
 .theme-preview-item iframe[data-screen="passkey"]{height:420px}

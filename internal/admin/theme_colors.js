@@ -124,6 +124,11 @@
         u.searchParams.set('t', ts);
         frame.src = u.pathname + u.search;
       });
+      document.querySelectorAll('a[href*="type="][href*="mode="]').forEach(link => {
+        const u = new URL(link.getAttribute('href'), location.href);
+        u.searchParams.set('mode', nextMode);
+        link.setAttribute('href', u.pathname + u.search);
+      });
     });
   }
 
