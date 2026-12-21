@@ -224,6 +224,8 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			dst.BgHigh = parseHSL(prefix+"_bg_high", dst.BgHigh)
 			dst.Action = parseHSL(prefix+"_action", dst.Action)
 			dst.Error = parseHSL(prefix+"_error", dst.Error)
+			dst.Approved = parseHSL(prefix+"_approved", dst.Approved)
+			dst.Warning = parseHSL(prefix+"_warning", dst.Warning)
 			if v := strings.TrimSpace(r.FormValue(prefix + "_btn_text")); v != "" {
 				dst.BtnText = v
 			}
@@ -348,9 +350,9 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		}
 		deleteBtn := template.HTML("")
 		if currentURL != "" {
-			deleteBtn = execTpl("button", map[string]any{"Type": "submit", "Name": "action", "Value": "logo-delete", "Label": removeLabel, "Variant": "destructive", "Size": "sm"})
+			deleteBtn = execTpl("button", map[string]any{"Type": "submit", "Name": "action", "Value": "logo-delete", "Label": removeLabel, "Variant": "destructive"})
 		}
-		saveBtn := execTpl("button", map[string]any{"Type": "submit", "Name": "action", "Value": "logo-upload", "Label": text("Save logo", "로고 저장"), "Variant": "primary", "Size": "sm"})
+		saveBtn := execTpl("button", map[string]any{"Type": "submit", "Name": "action", "Value": "logo-upload", "Label": text("Save logo", "로고 저장"), "Variant": "primary"})
 		fmt.Fprintf(&body, `<form method="post" action="%s" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="variant" value="%s">%s<div class="theme-logo-actions">%s%s</div></form>`,
 			template.HTMLEscapeString(actionURL),
 			template.HTMLEscapeString(csrf),
@@ -397,6 +399,8 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			{"bg_high", text("Raised background (H S L)", "카드 배경 (H S L)"), v.BgHigh},
 			{"action", text("Action (H S L)", "액션 (H S L)"), v.Action},
 			{"error", text("Error (H S L)", "오류 (H S L)"), v.Error},
+			{"approved", text("Approved (H S L, optional)", "승인/성공 (H S L, 선택)"), v.Approved},
+			{"warning", text("Warning (H S L, optional)", "경고 (H S L, 선택)"), v.Warning},
 		} {
 			b.WriteString(string(fieldInput(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, hslStr(pair.Val), "")))
 		}
@@ -504,8 +508,15 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		"Body": execAdminTpl("input", map[string]any{"ID": "preview-password-input", "Type": "password", "Value": "sample-password", "Disabled": true}),
 	})
 	submitBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": btn, "Variant": "primary", "Disabled": true})
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel"><p class="auth-eyebrow">PREVIEW</p><h1>%s</h1><p class="auth-intro">%s</p><form aria-disabled="true">%s%s%s</form></main></body></html>`,
+	errAlert, okAlert, warnAlert := "Example error message", "Example approved message", "Example warning message"
+	if lang == "ko" {
+		errAlert, okAlert, warnAlert = "오류 메시지 예시", "승인/성공 메시지 예시", "경고 메시지 예시"
+	}
+	alertsHTML := execAdminTpl("alert", map[string]any{"Tone": "error", "Content": errAlert}) +
+		execAdminTpl("alert", map[string]any{"Tone": "success", "Content": okAlert}) +
+		execAdminTpl("alert", map[string]any{"Tone": "warning", "Content": warnAlert})
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel"><p class="auth-eyebrow">PREVIEW</p><h1>%s</h1><p class="auth-intro">%s</p><form aria-disabled="true">%s%s%s</form><div class="ui-stack">%s</div></main></body></html>`,
 		lang, mode, head.String(), template.HTMLEscapeString(u.basePath), themeLink, mode, lockup.String(),
-		template.HTMLEscapeString(title), template.HTMLEscapeString(desc), emailField, passwordField, submitBtn,
+		template.HTMLEscapeString(title), template.HTMLEscapeString(desc), emailField, passwordField, submitBtn, alertsHTML,
 	)
 }
