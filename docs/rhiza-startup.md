@@ -1,15 +1,15 @@
 # Rhiza startup close guard
 
-The current integration candidate pins Rhiza `v0.48.7`, resolving to upstream
+The current integration candidate pins Rhiza `v0.49.1`, resolving to upstream
 commit
-[`a7b053f3ecfde8d86f273a6bd9c55921a737bd5d`](https://github.com/mrchypark/rhiza/commit/a7b053f3ecfde8d86f273a6bd9c55921a737bd5d).
+[`ffb993607b8d7fb1eb97056641034cfbd35c4a48`](https://github.com/mrchypark/rhiza/commit/ffb993607b8d7fb1eb97056641034cfbd35c4a48).
 
 ## Embedded GuardOnly
 
 The [GuardOnly test overlay](../deploy/managed-ha-guard) uses a fresh
 namespace and archive prefix. Existing clusters stay on the ordinary
 managed profile. Do not enable this option in place. See the upstream
-[recovery protocol](https://github.com/mrchypark/rhiza/blob/v0.48.7/docs/guarded-before-ack-recovery.md).
+[recovery protocol](https://github.com/mrchypark/rhiza/blob/v0.49.1/docs/guarded-before-ack-recovery.md).
 
 Use three ephemeral voters, BeforeAck and an archive that supports
 conditional HEAD updates. Pin the writer, initializer and operator by
@@ -51,7 +51,7 @@ This run did not exercise generation replacement or cloud storage.
 ## Operator-managed embedded SQL
 
 The [managed HA overlay](../deploy/managed-ha) uses the official
-[Rhiza Helm chart](https://github.com/mrchypark/rhiza/tree/v0.48.7/deploy/helm/rhiza-operator)
+[Rhiza Helm chart](https://github.com/mrchypark/rhiza/tree/v0.49.1/deploy/helm/rhiza-operator)
 from the pinned Go module. Install it in a dedicated namespace before
 applying the workload. The E2E runner handles installation and cleanup.
 Helm preserves shared CRDs. Check existing CRDs for the required
@@ -128,7 +128,7 @@ Older documentation cited the official Rhiza `v0.19.0` release (commit
 [`abb87a0336cba8fee3fd1d9e5a0bf797de5b25b8`](https://github.com/mrchypark/rhiza/commit/abb87a0336cba8fee3fd1d9e5a0bf797de5b25b8),
 [release tag](https://github.com/mrchypark/rhiza/releases/tag/v0.19.0)); that citation
 and the related v0.19.1 pseudo-version describe an earlier build.
-This build uses `github.com/mrchypark/latticedb-go v0.17.0` with a fresh `DataDir`,
+This build uses `github.com/mrchypark/latticedb-go v0.17.2` with a fresh `DataDir`,
 unused cluster ID, and unused object-store namespace. Existing-data migration is
 out of scope and unsupported. Before an upgrade, create and retain a backup: a
 Graph catalog written by LatticeDB Go v0.17.0 cannot be reopened by v0.16.1.
