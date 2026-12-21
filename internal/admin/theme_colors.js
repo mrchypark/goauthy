@@ -68,4 +68,15 @@
       if (e.target && e.target.type !== 'color') autosave(form);
     });
   });
+
+  const previewLang = document.getElementById('preview-lang-select');
+  if (previewLang) {
+    previewLang.addEventListener('change', () => {
+      const mode = previewLang.dataset.previewMode || 'light';
+      const u = new URL(location.href);
+      u.searchParams.set('mode', mode);
+      u.searchParams.set('lang', previewLang.value);
+      location.href = u.pathname + u.search;
+    });
+  }
 })();
