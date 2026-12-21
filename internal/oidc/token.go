@@ -67,6 +67,7 @@ type IDTokenClaims struct {
 type ProfileClaims struct {
 	Email               *string
 	EmailVerified       *bool
+	Name                *string
 	PreferredUsername   *string
 	GivenName           *string
 	FamilyName          *string
@@ -91,6 +92,7 @@ type idTokenPayload struct {
 	Custom                json.RawMessage   `json:"custom,omitempty"`
 	Email                 *string           `json:"email,omitempty"`
 	EmailVerified         *bool             `json:"email_verified,omitempty"`
+	Name                  *string           `json:"name,omitempty"`
 	PreferredUsername     *string           `json:"preferred_username,omitempty"`
 	GivenName             *string           `json:"given_name,omitempty"`
 	FamilyName            *string           `json:"family_name,omitempty"`
@@ -237,7 +239,7 @@ func verifyIDToken(compact string, keys jose.JSONWebKeySet, issuer, audience str
 		Groups:                append([]string(nil), payload.Groups...),
 		CustomClaims:          custom,
 		Profile: ProfileClaims{Email: payload.Email, EmailVerified: payload.EmailVerified,
-			PreferredUsername: payload.PreferredUsername, GivenName: payload.GivenName, FamilyName: payload.FamilyName,
+			Name: payload.Name, PreferredUsername: payload.PreferredUsername, GivenName: payload.GivenName, FamilyName: payload.FamilyName,
 			Birthdate: payload.Birthdate, Address: payload.Address, PhoneNumber: payload.PhoneNumber,
 			PhoneNumberVerified: payload.PhoneNumberVerified, Zoneinfo: payload.Zoneinfo, Locale: payload.Locale},
 	}
@@ -296,7 +298,7 @@ func newIDTokenPayload(claims IDTokenClaims) idTokenPayload {
 	}, Nonce: claims.Nonce, AuthorizedParty: claims.AuthorizedParty, SessionID: claims.SessionID,
 		AccessTokenHash: claims.AccessTokenHash, AuthenticationMethods: claims.AuthenticationMethods,
 		Roles: claims.Roles, Groups: claims.Groups, Email: claims.Profile.Email,
-		EmailVerified: claims.Profile.EmailVerified, PreferredUsername: claims.Profile.PreferredUsername,
+		EmailVerified: claims.Profile.EmailVerified, Name: claims.Profile.Name, PreferredUsername: claims.Profile.PreferredUsername,
 		GivenName: claims.Profile.GivenName, FamilyName: claims.Profile.FamilyName,
 		Birthdate: claims.Profile.Birthdate, Address: claims.Profile.Address,
 		PhoneNumber: claims.Profile.PhoneNumber, PhoneNumberVerified: claims.Profile.PhoneNumberVerified,

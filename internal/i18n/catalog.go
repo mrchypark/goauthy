@@ -42,6 +42,26 @@ var catalogs = map[string]Messages{
 	"ko": mustCatalog(koreanCatalog, "ko"),
 }
 
+// LanguageOption describes a UI locale supported by GoAuthy.
+type LanguageOption struct {
+	Code  string
+	Label string
+}
+
+// SupportedLanguages returns the ordered list of built-in UI locales.
+func SupportedLanguages() []LanguageOption {
+	return []LanguageOption{
+		{Code: "en", Label: "English"},
+		{Code: "ko", Label: "한국어"},
+	}
+}
+
+// IsSupportedLanguage reports whether code is in SupportedLanguages.
+func IsSupportedLanguage(code string) bool {
+	_, ok := catalogs[code]
+	return ok
+}
+
 func mustCatalog(data []byte, language string) Messages {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	token, err := decoder.Token()

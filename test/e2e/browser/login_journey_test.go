@@ -351,7 +351,7 @@ func openAdminDashboardThroughVisibleLogin(ctx context.Context, issuer string) e
 	var loginLinkVisible bool
 	if err := runLoginJourney(ctx, 15*time.Second,
 		chromedp.Navigate(issuer+"/auth/v1/admin/dashboard"),
-		chromedp.WaitVisible(`#overview-identity, a[href="/account/login"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(`#overview-identity, #app .ui-stat-card, a[href="/account/login"]`, chromedp.ByQuery),
 		chromedp.Evaluate(`(() => {
 			const link = document.querySelector('a[href="/account/login"]');
 			return !!link && link.getClientRects().length > 0 && getComputedStyle(link).visibility !== 'hidden';
@@ -364,7 +364,7 @@ func openAdminDashboardThroughVisibleLogin(ctx context.Context, issuer string) e
 			return err
 		}
 	}
-	return runLoginJourney(ctx, 15*time.Second, chromedp.WaitVisible(`#overview-identity`, chromedp.ByQuery))
+	return runLoginJourney(ctx, 15*time.Second, chromedp.WaitVisible(`#overview-identity, #app .ui-stat-card`, chromedp.ByQuery))
 }
 
 func writeLoginJourneyFailureArtifact(ctx context.Context, directory, stage string) {

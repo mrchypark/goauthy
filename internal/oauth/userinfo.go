@@ -143,6 +143,9 @@ func addProfileClaims(response map[string]any, profile oidc.ProfileClaims) {
 	if profile.EmailVerified != nil {
 		response["email_verified"] = *profile.EmailVerified
 	}
+	if profile.Name != nil {
+		response["name"] = *profile.Name
+	}
 	if profile.PreferredUsername != nil {
 		response["preferred_username"] = *profile.PreferredUsername
 	}

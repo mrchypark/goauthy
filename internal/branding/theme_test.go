@@ -246,11 +246,20 @@ func TestLoginAppearanceValidationCSSAndCopyFallback(t *testing.T) {
 			"en": {Title: "Welcome", Description: "<b>Sign in</b>", Button: "Continue"},
 			"ko": {Title: "환영합니다", Button: "계속"},
 		},
+		Screens: map[string]map[string]ScreenCopy{
+			"ko": {"consent": {"title": "권한 확인", "scopes_heading": "허용할 항목"}},
+		},
 		LogoAlignment: "center",
 		CardWidth:     640,
 	}
 	if err := theme.Validate(); err != nil {
 		t.Fatal(err)
+	}
+	if got := theme.Login.ScreenCopyFor("ko", "consent", "title"); got != "권한 확인" {
+		t.Fatalf("ScreenCopyFor(ko,consent,title)=%q", got)
+	}
+	if got := theme.Login.ScreenCopyFor("ko", "login", "description"); got != "<b>Sign in</b>" {
+		t.Fatalf("ScreenCopyFor(ko,login,description)=%q", got)
 	}
 	gotCopy := theme.Login.CopyFor("ko")
 	if gotCopy.Title != "환영합니다" || gotCopy.Description != "<b>Sign in</b>" || gotCopy.Button != "계속" {
@@ -277,11 +286,11 @@ func TestLoginAppearanceValidationCSSAndCopyFallback(t *testing.T) {
 
 func TestLoginAppearanceRejectsInvalidValues(t *testing.T) {
 	for name, login := range map[string]*LoginAppearance{
-		"unsupported language": {Copy: map[string]LoginCopy{"fr": {Title: "Bonjour"}}},
+		"invalid language":     {Copy: map[string]LoginCopy{"invalid_tag!": {Title: "Bonjour"}}},
 		"title too long":       {Copy: map[string]LoginCopy{"en": {Title: strings.Repeat("한", 121)}}},
 		"description too long": {Copy: map[string]LoginCopy{"ko": {Description: strings.Repeat("x", 501)}}},
 		"button too long":      {Copy: map[string]LoginCopy{"en": {Button: strings.Repeat("x", 61)}}},
-		"invalid alignment":    {LogoAlignment: "end"},
+		"invalid alignment":    {LogoAlignment: "justify"},
 		"card too narrow":      {CardWidth: 319},
 		"card too wide":        {CardWidth: 641},
 	} {

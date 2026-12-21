@@ -233,7 +233,7 @@ func TestElyAdminScreensPreserveNavigationAndAssets(t *testing.T) {
 			r.AddCookie(&http.Cookie{Name: "goauthy_ui_locale", Value: "ko"})
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
-			for _, want := range []string{`lang="ko"`, `href="/tenant/auth/v1/ui/app.css?v=`, `data-slot="select"`, `data-slot="button"`, `id="admin-menu-toggle"`, `aria-controls="admin-navigation"`, `aria-expanded="false"`, `data-i18n="Menu"`, `id="app"`, `src="/tenant/auth/v1/admin/app.js"`, `</html>`} {
+			for _, want := range []string{`lang="ko"`, `href="/tenant/auth/v1/ui/app.css?v=`, `data-slot="select"`, `data-slot="button"`, `data-ui-component="app-shell"`, `class="ely-app-sidebar"`, `class="theme-nav"`, `id="app"`, `src="/tenant/auth/v1/admin/app.js"`, `</html>`} {
 				if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), want) {
 					t.Errorf("status=%d missing %s", w.Code, want)
 				}

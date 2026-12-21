@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/ory/fosite"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -943,6 +944,7 @@ func run() (err error) {
 		loginLocationSender.SetThemeResolver(themeStore.GetGlobal)
 	}
 	adminUI.SetCSRFTokenProvider(adminCSRFTokenProvider(issuer))
+	adminUI.SetThemeEditor(themeStore, clientLogoStore, apiKeyStore, adminCSRFTokenValue(issuer))
 	emailTemplatesFile := os.Getenv("GOAUTHY_EMAIL_TEMPLATES_FILE")
 	emailTemplates, tplErr := recovery.LoadEmailTemplates(emailTemplatesFile)
 	if tplErr != nil && emailTemplatesFile != "" {
@@ -1245,9 +1247,13 @@ func run() (err error) {
 		result := login.LoginBranding{Name: brand.Name}
 		if theme.Login != nil {
 			result.English, result.Korean = theme.Login.CopyFor("en"), theme.Login.CopyFor("ko")
+			result.Screens = theme.Login.Screens
 		}
 		if brand.LogoURL != "" {
 			result.LogoURL = issuerBasePath + brand.LogoURL
+		}
+		if brand.LogoDarkURL != "" {
+			result.LogoDarkURL = issuerBasePath + brand.LogoDarkURL
 		}
 		return result, nil
 	})
@@ -2247,7 +2253,29 @@ func browserAdministrator(rbacStore *rbac.Store, browserStore *browser.Store, id
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return false
 		}
-		if !admin || forceMFA && session.AuthenticationMethod != "mfa" || mutation && browser.ValidateCSRFToken(cookie.Value, r.Header.Get("X-CSRF-Token")) != nil {
+		if !admin || (forceMFA && session.AuthenticationMethod != "mfa") {
+			w.WriteHeader(http.StatusUnauthorized)
+			return false
+		}
+		csrfToken := r.Header.Get("X-CSRF-Token")
+		if mutation && csrfToken == "" && r.Method == http.MethodPost {
+			media, _, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if parseErr == nil {
+				switch media {
+				case "multipart/form-data":
+					r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+					if err := r.ParseMultipartForm(10 << 20); err == nil {
+						csrfToken = r.PostFormValue("csrf_token")
+					}
+				case "application/x-www-form-urlencoded":
+					r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+					if err := r.ParseForm(); err == nil {
+						csrfToken = r.PostFormValue("csrf_token")
+					}
+				}
+			}
+		}
+		if mutation && browser.ValidateCSRFToken(cookie.Value, csrfToken) != nil {
 			w.WriteHeader(http.StatusUnauthorized)
 			return false
 		}

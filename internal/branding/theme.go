@@ -14,6 +14,7 @@ var (
 	clientIDPattern  = regexp.MustCompile(`^[a-zA-Z0-9,.:/_\-&?=~#!$'()*+%]{2,256}$`)
 	cssNumberPattern = regexp.MustCompile(`^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$`)
 	cssValuePattern  = regexp.MustCompile(`^[a-z0-9-,.#()%/\s]+$`)
+	langTagPattern   = regexp.MustCompile(`^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$`)
 )
 
 var (
@@ -49,10 +50,63 @@ type Theme struct {
 	Login        *LoginAppearance `json:"login,omitempty"`
 }
 
+// ScreenCopy holds optional per-field text overrides for an auth screen.
+type ScreenCopy map[string]string
+
 type LoginAppearance struct {
-	Copy          map[string]LoginCopy `json:"copy,omitempty"`
-	LogoAlignment string               `json:"logo_alignment,omitempty"`
-	CardWidth     int                  `json:"card_width,omitempty"`
+	Copy          map[string]LoginCopy             `json:"copy,omitempty"`
+	Screens       map[string]map[string]ScreenCopy `json:"screens,omitempty"`
+	LogoAlignment string                           `json:"logo_alignment,omitempty"`
+	CardWidth     int                              `json:"card_width,omitempty"`
+}
+
+func validCopyScreenID(id string) bool {
+	switch id {
+	case "login", "passkey", "otp", "register", "password_reset", "consent", "device", "profile":
+		return true
+	default:
+		return false
+	}
+}
+
+// ScreenCopyFor returns the configured text override for a language, screen,
+// and field, falling back to Copy[lang]/Copy["en"] for login title/description/button
+// and to English for any unset field.
+func (a LoginAppearance) ScreenCopyFor(language, screenID, field string) string {
+	lookup := func(lang string) string {
+		if a.Screens != nil {
+			if byScreen, ok := a.Screens[lang]; ok {
+				if v := strings.TrimSpace(byScreen[screenID][field]); v != "" {
+					return v
+				}
+			}
+		}
+		if screenID == "login" && a.Copy != nil {
+			c := a.Copy[lang]
+			switch field {
+			case "title":
+				if v := strings.TrimSpace(c.Title); v != "" {
+					return v
+				}
+			case "description":
+				if v := strings.TrimSpace(c.Description); v != "" {
+					return v
+				}
+			case "button":
+				if v := strings.TrimSpace(c.Button); v != "" {
+					return v
+				}
+			}
+		}
+		return ""
+	}
+	if v := lookup(language); v != "" {
+		return v
+	}
+	if language != "en" {
+		return lookup("en")
+	}
+	return ""
 }
 
 type LoginCopy struct {
@@ -126,12 +180,33 @@ func (t Theme) Validate() error {
 		return ErrInvalidTheme
 	}
 	if t.Login != nil {
-		if (t.Login.LogoAlignment != "" && t.Login.LogoAlignment != "start" && t.Login.LogoAlignment != "center") || (t.Login.CardWidth != 0 && (t.Login.CardWidth < 320 || t.Login.CardWidth > 640)) {
+		if (t.Login.LogoAlignment != "" && t.Login.LogoAlignment != "start" && t.Login.LogoAlignment != "center" && t.Login.LogoAlignment != "end") || (t.Login.CardWidth != 0 && (t.Login.CardWidth < 320 || t.Login.CardWidth > 640)) {
+			return ErrInvalidTheme
+		}
+		if len(t.Login.Copy) > 32 {
 			return ErrInvalidTheme
 		}
 		for language, copy := range t.Login.Copy {
-			if (language != "en" && language != "ko") || utf8.RuneCountInString(copy.Title) > 120 || utf8.RuneCountInString(copy.Description) > 500 || utf8.RuneCountInString(copy.Button) > 60 {
+			if !langTagPattern.MatchString(language) || utf8.RuneCountInString(copy.Title) > 120 || utf8.RuneCountInString(copy.Description) > 500 || utf8.RuneCountInString(copy.Button) > 60 {
 				return ErrInvalidTheme
+			}
+		}
+		if len(t.Login.Screens) > 32 {
+			return ErrInvalidTheme
+		}
+		for language, byScreen := range t.Login.Screens {
+			if !langTagPattern.MatchString(language) {
+				return ErrInvalidTheme
+			}
+			for screenID, fields := range byScreen {
+				if !validCopyScreenID(screenID) || len(fields) > 24 {
+					return ErrInvalidTheme
+				}
+				for field, val := range fields {
+					if field == "" || len(field) > 40 || utf8.RuneCountInString(val) > 500 || strings.ContainsFunc(val, unicode.IsControl) {
+						return ErrInvalidTheme
+					}
+				}
 			}
 		}
 	}
@@ -258,6 +333,8 @@ func (t Theme) CSS() string {
 		}
 		if t.Login.LogoAlignment == "center" {
 			css.WriteString("body.auth-page .auth-topbar{display:grid;grid-template-columns:1fr auto 1fr}body.auth-page .auth-topbar .auth-brand{grid-column:2;justify-self:center;margin-inline:auto}body.auth-page .auth-topbar>:last-child:not(.auth-brand){grid-column:3;justify-self:end}")
+		} else if t.Login.LogoAlignment == "end" {
+			css.WriteString("body.auth-page .auth-topbar{display:flex;justify-content:flex-end}body.auth-page .auth-topbar .auth-brand{margin-inline-start:auto}")
 		}
 	}
 	return css.String()

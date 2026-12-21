@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="{{.Language}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>{{.PageTitle}} · {{.Brand.Name}}</title>
+  {{template "goauthy-head" .BasePath}}
+  <link rel="stylesheet" href="{{.BasePath}}/auth/v1/theme/global.css">
+  <link rel="stylesheet" href="{{.BasePath}}/auth/v1/admin/admin.css">
+  {{if .Brand.ThemeURL}}<link rel="stylesheet" href="{{.BasePath}}{{.Brand.ThemeURL}}">{{end}}
+</head>
+<body class="common-brand" data-locale-mode="reload">
+  {{template "app-shell" (dict "ID" "theme-editor-shell" "Sidebar" .SidebarHTML "SidebarLabel" .SidebarLabel "Header" .ToolbarHTML "Main" .MainHTML "StickyPanes" true)}}
+  <script src="{{.BasePath}}/auth/v1/ui/ely-controls.js" defer></script>
+  <script src="{{.BasePath}}/auth/v1/ui/ely-patterns.js" defer></script>
+  <script src="{{.BasePath}}/auth/v1/ui/theme.js" data-mode-only defer></script>
+  <script src="{{.BasePath}}/auth/v1/admin/theme-colors.js" defer></script>
+  <script src="{{.BasePath}}/auth/v1/branding/locale.js" defer></script>
+</body>
+</html>

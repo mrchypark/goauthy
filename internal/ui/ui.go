@@ -84,7 +84,7 @@ func NewTemplates(name string) (*template.Template, error) {
 			return ""
 		},
 	}).Parse(`{{define "goauthy-head"}}{{$base := uiAssetBase .}}{{range uiStylesheets}}<link rel="stylesheet" href="{{$base}}{{.}}{{uiAssetQuery .}}">
-{{end}}{{end}}{{define "goauthy-brand"}}{{$name := "GoAuthy"}}{{if .Name}}{{$name = .Name}}{{end}}{{if .LogoURL}}<img class="client-login-logo" src="{{.Base}}{{.LogoURL}}" alt="{{$name}}">{{else}}<span class="brand-symbol" aria-hidden="true"></span><span>{{$name}}</span>{{end}}{{end}}` + providerTemplates)
+{{end}}{{end}}{{define "goauthy-brand"}}{{$name := "GoAuthy"}}{{if .Name}}{{$name = .Name}}{{end}}{{if and .LogoURL .LogoDarkURL}}<img class="client-login-logo client-login-logo--light" src="{{.Base}}{{.LogoURL}}" alt="{{$name}}"><img class="client-login-logo client-login-logo--dark" src="{{.Base}}{{.LogoDarkURL}}" alt="{{$name}}">{{else if .LogoURL}}<img class="client-login-logo" src="{{.Base}}{{.LogoURL}}" alt="{{$name}}">{{else if .LogoDarkURL}}<img class="client-login-logo" src="{{.Base}}{{.LogoDarkURL}}" alt="{{$name}}">{{else}}<span class="brand-symbol" aria-hidden="true"></span><span>{{$name}}</span>{{end}}{{end}}` + providerTemplates)
 }
 
 // Presentation affects button artwork only; it never selects an authentication contract.

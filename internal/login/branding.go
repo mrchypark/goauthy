@@ -9,7 +9,22 @@ import (
 type LoginBranding struct {
 	Name            string
 	LogoURL         string
+	LogoDarkURL     string
 	English, Korean branding.LoginCopy
+	Screens         map[string]map[string]branding.ScreenCopy
+}
+
+// ScreenText returns the configured copy override for lang/screenID/field, or
+// fallback when no override is configured.
+func (b LoginBranding) ScreenText(lang, screenID, field, fallback string) string {
+	if len(b.Screens) == 0 {
+		return fallback
+	}
+	a := branding.LoginAppearance{Screens: b.Screens}
+	if v := a.ScreenCopyFor(lang, screenID, field); v != "" {
+		return v
+	}
+	return fallback
 }
 
 func (h *Handler) SetLoginBrandingResolver(resolve func(context.Context, string) (LoginBranding, error)) {

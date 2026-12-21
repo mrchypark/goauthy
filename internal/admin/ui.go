@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/branding"
 	"github.com/mrchypark/goauthy/internal/i18n"
 	"github.com/mrchypark/goauthy/internal/ui"
@@ -16,7 +17,7 @@ import (
 	"strings"
 )
 
-//go:embed admin.html admin.css locale.js module_locale.js elysdui.js admin.js dashboard.js catalog.js sessions.js collections.js login_collections.js clients.js themes.js providers.js login_providers.js blacklist.js events.js templates.js
+//go:embed admin.html theme_page.html theme_colors.js admin.css locale.js module_locale.js elysdui.js admin.js dashboard.js catalog.js sessions.js collections.js login_collections.js clients.js themes.js providers.js login_providers.js blacklist.js events.js templates.js
 var uiFS embed.FS
 
 var adminShellMessages = map[string]string{
@@ -84,6 +85,10 @@ type UI struct {
 	csrf         CSRFTokenProvider
 	templates    EmailTemplateProvider
 	brand        func(context.Context) (branding.Brand, error)
+	themes       *branding.ThemeStore
+	logos        *branding.ClientLogoStore
+	apiKeys      *apikey.Store
+	csrfToken    func(*http.Request) string
 }
 
 func NewUI(browserAdmin BrowserAdministrator) (*UI, error) {
@@ -126,7 +131,13 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-	if r == nil || r.URL == nil || r.Method != http.MethodGet {
+	if r == nil || r.URL == nil {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	clientID, isGlobal, isThemeRoute := parseThemeEditorRoute(r.URL.Path)
+	isThemePreview := r.URL.Path == "/auth/v1/admin/theme-preview"
+	if r.Method != http.MethodGet && !(u.themes != nil && isThemeRoute && r.Method == http.MethodPost) {
 		w.Header().Set("Allow", http.MethodGet)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -143,10 +154,34 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if htmlPage {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	}
-	if !u.browserAdmin(w, authRequest, false) {
-		if htmlPage {
+	if !u.browserAdmin(w, authRequest, r.Method == http.MethodPost) {
+		if htmlPage && r.Method == http.MethodGet {
 			renderAccessPage(w, r, u.basePath, branding.ResolveOptional(r.Context(), u.brand))
 		}
+		return
+	}
+	if u.themes != nil && isThemePreview && r.Method == http.MethodGet {
+		u.handleThemePreview(w, r)
+		return
+	}
+	if u.themes != nil && r.URL.Path == "/auth/v1/admin/theme-preview.css" && r.Method == http.MethodGet {
+		u.handleThemePreviewCSS(w, r)
+		return
+	}
+	if u.themes != nil && isThemeRoute {
+		if r.Method == http.MethodPost {
+			u.handleThemeEditor(w, authRequest, clientID, isGlobal)
+		} else {
+			u.handleThemeEditor(w, r, clientID, isGlobal)
+		}
+		return
+	}
+	if u.themes != nil && r.Method == http.MethodGet && (r.URL.Path == "/auth/v1/admin/dashboard" || r.URL.Path == "/auth/v1/admin/") {
+		u.handleDashboardPage(w, r)
+		return
+	}
+	if u.themes != nil && r.Method == http.MethodGet && r.URL.Path == "/auth/v1/admin/templates" {
+		u.handleTemplatesPage(w, r)
 		return
 	}
 	if r.URL.Path == "/auth/v1/admin/csrf" {
@@ -180,28 +215,31 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(data)
 		return
 	}
+	if r.URL.Path == "/auth/v1/admin/theme-colors.js" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		data, _ := uiFS.ReadFile("theme_colors.js")
+		_, _ = w.Write(data)
+		return
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	brand := branding.Brand{Name: "GoAuthy"}
-	if u.brand != nil {
-		var err error
-		brand, err = u.brand(r.Context())
-		if err != nil {
-			http.Error(w, "Brand unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if strings.TrimSpace(brand.Name) == "" {
-			brand.Name = "GoAuthy"
-		}
+	brand, err := u.resolveAdminBrand(r, "")
+	if err != nil {
+		http.Error(w, "Brand unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	language := i18n.UILanguageFromRequest(r)
 	w.Header().Set("Content-Language", language)
 	w.Header().Add("Vary", "Accept-Language")
 	w.Header().Add("Vary", "Cookie")
+	sidebarHTML := u.buildAdminSidebar(language, r.URL.Path, brand)
+	toolbarHTML := template.HTML("")
+	mainHTML := template.HTML(fmt.Sprintf(`<div id="app"><p class="state" data-i18n="Loading administration console…">%s</p></div>`, template.HTMLEscapeString(adminShellText(language, "Loading administration console…"))))
 	var data bytes.Buffer
 	if err := adminTemplate.Execute(&data, struct {
-		Language, BasePath string
-		Brand              branding.Brand
-	}{language, u.basePath, brand}); err != nil {
+		Language, BasePath, SidebarLabel      string
+		Brand                                 branding.Brand
+		SidebarHTML, ToolbarHTML, MainHTML    template.HTML
+	}{language, u.basePath, adminShellText(language, "Administration"), brand, sidebarHTML, toolbarHTML, mainHTML}); err != nil {
 		http.Error(w, "Brand unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -227,7 +265,7 @@ func (u *UI) handleEmailTemplateList(w http.ResponseWriter, r *http.Request) {
 func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) {
 	// Only the authenticated preview may be framed by this same-origin console.
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	typ := r.URL.Query().Get("type")
 	lang := r.URL.Query().Get("lang")
@@ -262,11 +300,18 @@ func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	brand := branding.ResolveOptional(r.Context(), u.brand)
-	themeLink := ""
-	if strings.HasPrefix(brand.ThemeURL, "/") && !strings.HasPrefix(brand.ThemeURL, "//") {
-		themeLink = fmt.Sprintf(`<link rel="stylesheet" href="%s%s">`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(brand.ThemeURL))
+	brand, brandErr := u.resolveAdminBrand(r, "")
+	if brandErr != nil {
+		brand = branding.Brand{Name: "GoAuthy"}
 	}
+	themeLink := fmt.Sprintf(`<link rel="stylesheet" href="%s/auth/v1/theme/global.css">`, template.HTMLEscapeString(u.basePath))
+	if strings.HasPrefix(brand.ThemeURL, "/") && !strings.HasPrefix(brand.ThemeURL, "//") {
+		themeLink += fmt.Sprintf(`<link rel="stylesheet" href="%s%s">`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(brand.ThemeURL))
+	}
+	var lockup bytes.Buffer
+	_ = adminPageTemplate.ExecuteTemplate(&lockup, "goauthy-brand", map[string]any{
+		"Base": u.basePath, "LogoURL": brand.LogoURL, "LogoDarkURL": brand.LogoDarkURL, "Name": brand.Name,
+	})
 	mode := r.URL.Query().Get("mode")
 	htmlThemeAttr := ""
 	bodyClass := "email-preview"
@@ -287,7 +332,7 @@ func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) 
 %s
 <link rel="stylesheet" href="%s/auth/v1/branding/brand.css">%s
 </head><body class="%s">
-<p class="eyebrow">%s</p>
+<div class="auth-brand">%s</div>
 <h1>%s</h1>
 <p>%s</p>
 %s
@@ -302,7 +347,7 @@ func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) 
 		template.HTMLEscapeString(u.basePath),
 		themeLink,
 		bodyClass,
-		template.HTMLEscapeString(brand.Name),
+		lockup.String(),
 		template.HTMLEscapeString(info.Header),
 		strings.ReplaceAll(template.HTMLEscapeString(info.Text), "\n\n", "</p><p>"),
 		func() string {

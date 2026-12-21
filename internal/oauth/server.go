@@ -2043,6 +2043,7 @@ func scopedProfile(profile oidc.ProfileClaims, scopes fosite.Arguments) oidc.Pro
 		profile.Email, profile.EmailVerified = nil, nil
 	}
 	if !scopes.Has("profile") {
+		profile.Name = nil
 		profile.PreferredUsername, profile.GivenName, profile.FamilyName = nil, nil, nil
 		profile.Birthdate, profile.Zoneinfo, profile.Locale = nil, nil, nil
 	}
