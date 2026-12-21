@@ -826,8 +826,11 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			return "#181613"
 		}
 	}
-	fieldColorHSL := func(id, name, label string, val []uint16) template.HTML {
-		hexVal := hslToHex(val)
+	fieldColorHSL := func(id, name, label string, val []uint16, fallback string) template.HTML {
+		hexVal := fallback
+		if len(val) == 3 {
+			hexVal = hslToHex(val)
+		}
 		picker := execTpl("color-picker", map[string]any{
 			"ID":    id + "-picker",
 			"Name":  name + "_hex",
@@ -843,19 +846,23 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		})
 	}
 	hslFields := func(prefix string, v branding.ThemeCSS) template.HTML {
+		approvedDef, warningDef := "#267b4c", "#a25f12"
+		if prefix == "dark" {
+			approvedDef, warningDef = "#70c49a", "#f2b95e"
+		}
 		var b bytes.Buffer
 		b.WriteString(`<div class="theme-palette-grid">`)
 		for _, pair := range []struct {
-			Key, Label string
-			Val        []uint16
+			Key, Label, Fallback string
+			Val                  []uint16
 		}{
-			{"bg", text("Page background", "페이지 배경"), v.Bg},
-			{"bg_high", text("Card background", "입력·카드 배경"), v.BgHigh},
-			{"text_high", text("Primary text", "제목·본문 글자"), v.TextHigh},
-			{"text", text("Secondary text", "보조 글자"), v.Text},
-			{"action", text("Button background", "버튼 배경"), v.Action},
+			{"bg", text("Page background", "페이지 배경"), "#faf9f5", v.Bg},
+			{"bg_high", text("Card background", "입력·카드 배경"), "#f4f2ee", v.BgHigh},
+			{"text_high", text("Primary text", "제목·본문 글자"), "#181613", v.TextHigh},
+			{"text", text("Secondary text", "보조 글자"), "#5a6063", v.Text},
+			{"action", text("Button background", "버튼 배경"), "#cc7400", v.Action},
 		} {
-			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val)))
+			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val, pair.Fallback)))
 		}
 		btnHex := colorHex(v.BtnText, v)
 		btnPicker := execTpl("color-picker", map[string]any{
@@ -872,14 +879,14 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			"Body":         template.HTML(fmt.Sprintf(`<div class="theme-color-row">%s%s</div>`, btnPicker, btnCtrl)),
 		})))
 		for _, pair := range []struct {
-			Key, Label string
-			Val        []uint16
+			Key, Label, Fallback string
+			Val                  []uint16
 		}{
-			{"error", text("Error alert", "오류 알림"), v.Error},
-			{"approved", text("Success alert (optional)", "성공 알림 (선택)"), v.Approved},
-			{"warning", text("Warning alert (optional)", "경고 알림 (선택)"), v.Warning},
+			{"error", text("Error alert", "오류 알림"), "#bd2f00", v.Error},
+			{"approved", text("Success alert (optional)", "성공 알림 (선택)"), approvedDef, v.Approved},
+			{"warning", text("Warning alert (optional)", "경고 알림 (선택)"), warningDef, v.Warning},
 		} {
-			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val)))
+			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val, pair.Fallback)))
 		}
 		b.WriteString(`</div>`)
 		return template.HTML(b.String())
