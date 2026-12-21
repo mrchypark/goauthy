@@ -491,12 +491,21 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 	if strings.HasPrefix(brand.ThemeURL, "/") && !strings.HasPrefix(brand.ThemeURL, "//") {
 		themeLink = fmt.Sprintf(`<link rel="stylesheet" href="%s%s">`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(brand.ThemeURL))
 	}
-	title, desc, btn := "Sign in", "Enter your account details to continue.", "Continue"
+	title, desc, emailLabel, passwordLabel, btn := "Sign in", "Enter your account details to continue.", "Email", "Password", "Continue"
 	if lang == "ko" {
-		title, desc, btn = "로그인", "계정 정보를 입력해 계속하세요.", "계속"
+		title, desc, emailLabel, passwordLabel, btn = "로그인", "계정 정보를 입력해 계속하세요.", "이메일", "비밀번호", "계속"
 	}
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel"><p class="auth-eyebrow">PREVIEW</p><h1>%s</h1><p class="auth-intro">%s</p><button data-slot="button" data-variant="primary" type="button" disabled>%s</button></main></body></html>`,
+	emailField := execAdminTpl("field", map[string]any{
+		"ID": "preview-email", "For": "preview-email-input", "Label": emailLabel, "HideOptional": true,
+		"Body": execAdminTpl("input", map[string]any{"ID": "preview-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
+	})
+	passwordField := execAdminTpl("field", map[string]any{
+		"ID": "preview-password", "For": "preview-password-input", "Label": passwordLabel, "HideOptional": true,
+		"Body": execAdminTpl("input", map[string]any{"ID": "preview-password-input", "Type": "password", "Value": "sample-password", "Disabled": true}),
+	})
+	submitBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": btn, "Variant": "primary", "Disabled": true})
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel"><p class="auth-eyebrow">PREVIEW</p><h1>%s</h1><p class="auth-intro">%s</p><form aria-disabled="true">%s%s%s</form></main></body></html>`,
 		lang, mode, head.String(), template.HTMLEscapeString(u.basePath), themeLink, mode, lockup.String(),
-		template.HTMLEscapeString(title), template.HTMLEscapeString(desc), template.HTMLEscapeString(btn),
+		template.HTMLEscapeString(title), template.HTMLEscapeString(desc), emailField, passwordField, submitBtn,
 	)
 }
