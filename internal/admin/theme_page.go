@@ -607,8 +607,8 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		"PersistKey": "goauthy-theme-editor-tab",
 		"Items": []map[string]any{
 			{"Label": text("Logos", "로고"), "Value": "logos", "Content": logosPanel},
-			{"Label": text("Colors", "색상"), "Value": "colors", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s<div class="actions">%s</div></form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), colorsPanel, execTpl("button", map[string]any{"Type": "submit", "Label": text("Save theme", "테마 저장"), "Variant": "primary"})))},
-			{"Label": text("Copy & layout", "문구·레이아웃"), "Value": "copy", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s<div class="actions">%s</div></form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), copyPanel, execTpl("button", map[string]any{"Type": "submit", "Label": text("Save theme", "테마 저장"), "Variant": "primary"})))},
+			{"Label": text("Colors", "색상"), "Value": "colors", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), colorsPanel))},
+			{"Label": text("Copy & layout", "문구·레이아웃"), "Value": "copy", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), copyPanel))},
 		},
 	})
 	resetForm := fmt.Sprintf(`<form class="theme-reset-form" method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="reset">%s</form>`,
