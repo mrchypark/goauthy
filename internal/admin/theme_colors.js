@@ -90,6 +90,20 @@
     });
   }
 
+  document.querySelectorAll('[data-toggle-copy]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const screen = btn.dataset.toggleCopy;
+      const split = document.querySelector(`.theme-preview-split[data-split="${screen}"]`);
+      const form = document.querySelector(`.theme-screen-copy-form[data-screen="${screen}"]`);
+      if (!split || !form) return;
+      const opening = form.hidden;
+      form.hidden = !opening;
+      split.classList.toggle('is-editing', opening);
+      btn.setAttribute('aria-expanded', String(opening));
+      btn.textContent = opening ? msg('Close', '닫기') : msg('Edit copy', '수정');
+    });
+  });
+
   const pageURL = new URL(location.href);
   if (pageURL.searchParams.has('status')) {
     pageURL.searchParams.delete('status');

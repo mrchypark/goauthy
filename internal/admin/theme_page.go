@@ -946,20 +946,20 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if statusMsg != "" {
 		mainBuf.WriteString(string(execTpl("alert", map[string]any{"Tone": statusTone, "Content": statusMsg})))
 	}
-	tabsHTML := execTpl("tabs", map[string]any{
-		"ID":         "theme-editor-tabs",
-		"PersistKey": "goauthy-theme-editor-tab",
-		"Items": []map[string]any{
-			{"Label": text("Logos", "로고"), "Value": "logos", "Content": logosPanel},
-			{"Label": text("Colors", "색상"), "Value": "colors", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), colorsPanel))},
-			{"Label": text("Layout", "레이아웃"), "Value": "copy", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), copyPanel))},
-		},
-	})
+	editorSections := fmt.Sprintf(`<div class="theme-editor-sections"><section class="theme-editor-section"><h3>%s</h3>%s</section><section class="theme-editor-section"><h3>%s</h3><form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form></section><section class="theme-editor-section"><h3>%s</h3><form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form></section></div>`,
+		template.HTMLEscapeString(text("Logos", "로고")),
+		logosPanel,
+		template.HTMLEscapeString(text("Colors", "색상")),
+		template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), colorsPanel,
+		template.HTMLEscapeString(text("Layout", "레이아웃")),
+		template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), copyPanel,
+	)
 	resetForm := fmt.Sprintf(`<form class="theme-reset-form" method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="reset">%s</form>`,
 		template.HTMLEscapeString(actionURL),
 		template.HTMLEscapeString(csrf),
 		execTpl("button", map[string]any{"Type": "submit", "Label": text("Reset theme", "테마 초기화"), "Variant": "outline", "Size": "sm"}),
 	)
+	editorHead := fmt.Sprintf(`<div class="theme-editor-head"><span id="theme-autosave-status" class="hint theme-autosave-status" role="status" aria-live="polite"></span>%s</div>`, resetForm)
 	nextMode, modeIcon, modeLabel := "dark", "light", text("Switch to dark preview", "다크 미리보기로 전환")
 	if previewMode == "dark" {
 		nextMode, modeIcon, modeLabel = "light", "dark", text("Switch to light preview", "라이트 미리보기로 전환")
@@ -1054,7 +1054,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			fieldID := fmt.Sprintf("sc-%s-%s-%s", previewLang, screen.ID, spec.Key)
 			fieldsBuf.WriteString(copyRow(fieldID, fieldName, text(spec.LabelEN, spec.LabelKO), currentVal, ph))
 		}
-		copyForm := fmt.Sprintf(`<form class="theme-screen-copy-form" method="post" action="%s" data-screen="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save"><input type="hidden" name="copy_lang" value="%s"><input type="hidden" name="copy_screen" value="%s"><div class="theme-copy-fields">%s</div></form>`,
+		copyForm := fmt.Sprintf(`<form class="theme-screen-copy-form" method="post" action="%s" data-screen="%s" hidden><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save"><input type="hidden" name="copy_lang" value="%s"><input type="hidden" name="copy_screen" value="%s"><div class="theme-copy-fields">%s</div></form>`,
 			template.HTMLEscapeString(actionURL),
 			template.HTMLEscapeString(screen.ID),
 			template.HTMLEscapeString(csrf),
@@ -1062,11 +1062,23 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			template.HTMLEscapeString(screen.ID),
 			fieldsBuf.String(),
 		)
-		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><h4>%d. %s</h4>%s</div><div class="theme-preview-split"><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin" loading="lazy" data-screen="%s"></iframe>%s</div></section>`,
+		editBtn := execTpl("button", map[string]any{
+			"Type":    "button",
+			"Label":   text("Edit copy", "수정"),
+			"Variant": "outline",
+			"Size":    "sm",
+			"Attrs": map[string]string{
+				"data-toggle-copy": screen.ID,
+				"aria-expanded":    "false",
+			},
+		})
+		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><div class="theme-preview-item-title"><h4>%d. %s</h4>%s</div>%s</div><div class="theme-preview-split" data-split="%s"><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin" loading="lazy" data-screen="%s"></iframe>%s</div></section>`,
 			template.HTMLEscapeString(screen.ID),
 			i+1,
 			template.HTMLEscapeString(screenLabel),
 			badge,
+			editBtn,
+			template.HTMLEscapeString(screen.ID),
 			template.HTMLEscapeString(screenLabel),
 			template.HTMLEscapeString(screenURL),
 			template.HTMLEscapeString(screen.ID),
@@ -1082,7 +1094,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			previewList.String(),
 		)),
 	})
-	fmt.Fprintf(&mainBuf, `<div class="theme-workspace"><section class="theme-editor">%s%s<span id="theme-autosave-status" class="hint theme-autosave-status" role="status" aria-live="polite"></span></section><section class="theme-preview">%s</section></div>`, resetForm, tabsHTML, previewCard)
+	fmt.Fprintf(&mainBuf, `<div class="theme-workspace"><section class="theme-editor">%s%s</section><section class="theme-preview">%s</section></div>`, editorHead, editorSections, previewCard)
 
 	u.renderAdminShell(w, r, activeHref, pageTitle, crumbs, brand, template.HTML(mainBuf.String()))
 }
