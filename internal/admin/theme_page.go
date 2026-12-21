@@ -275,7 +275,18 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			err = u.themes.PutAuthorized(r.Context(), loaded, u.apiKeys, nil)
 		}
 		if err != nil {
+			if r.Header.Get("X-Requested-With") == "fetch" {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				fmt.Fprintf(w, `{"ok":false,"error":%q}`, err.Error())
+				return
+			}
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
+			return
+		}
+		if r.Header.Get("X-Requested-With") == "fetch" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"ok":true}`))
 			return
 		}
 		http.Redirect(w, r, redirectBase+"?status=saved", http.StatusSeeOther)
@@ -600,10 +611,10 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			{"Label": text("Copy & layout", "문구·레이아웃"), "Value": "copy", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s<div class="actions">%s</div></form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), copyPanel, execTpl("button", map[string]any{"Type": "submit", "Label": text("Save theme", "테마 저장"), "Variant": "primary"})))},
 		},
 	})
-	resetForm := fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="reset">%s</form>`,
+	resetForm := fmt.Sprintf(`<form class="theme-reset-form" method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="reset">%s</form>`,
 		template.HTMLEscapeString(actionURL),
 		template.HTMLEscapeString(csrf),
-		execTpl("button", map[string]any{"Type": "submit", "Label": text("Reset theme", "테마 초기화"), "Variant": "outline"}),
+		execTpl("button", map[string]any{"Type": "submit", "Label": text("Reset theme", "테마 초기화"), "Variant": "outline", "Size": "sm"}),
 	)
 	lightActive := "outline"
 	darkActive := "outline"
@@ -630,7 +641,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			template.HTMLEscapeString(previewURL),
 		)),
 	})
-	fmt.Fprintf(&mainBuf, `<div class="theme-workspace"><section class="theme-editor">%s%s</section><section class="theme-preview">%s</section></div>`, tabsHTML, resetForm, previewCard)
+	fmt.Fprintf(&mainBuf, `<div class="theme-workspace"><section class="theme-editor">%s%s<span id="theme-autosave-status" class="hint theme-autosave-status" role="status" aria-live="polite"></span></section><section class="theme-preview">%s</section></div>`, resetForm, tabsHTML, previewCard)
 
 	u.renderAdminShell(w, r, activeHref, pageTitle, crumbs, brand, template.HTML(mainBuf.String()))
 }

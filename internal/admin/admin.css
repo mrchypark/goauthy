@@ -193,8 +193,13 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 .theme-workspace .theme-editor{margin:0}
 #theme-fields{display:grid;gap:16px;margin:16px 0}
 .theme-nav{display:grid;gap:4px}.theme-nav a{display:block;padding:8px 10px;border-radius:6px;text-decoration:none;color:var(--color-ink);font-size:14px}.theme-nav a:hover{background:var(--accent-tint)}.theme-nav a[aria-current="page"]{background:var(--accent-tint);font-weight:600}
-.theme-editor{display:grid;gap:16px}
-.theme-editor [role="tablist"]{margin-bottom:12px}
+.theme-editor{position:relative;display:grid;gap:16px}
+.theme-reset-form{position:absolute;top:0;right:0;z-index:2}
+.theme-autosave-status{position:absolute;top:8px;right:104px;font-size:12px}
+.theme-autosave-status[data-tone="error"]{color:hsl(0 60% 40%)}
+.theme-autosave-status[data-tone="success"]{color:hsl(153 45% 28%)}
+@media(max-width:720px){.theme-reset-form,.theme-autosave-status{position:static}}
+.theme-editor [role="tablist"]{margin-bottom:12px;padding-right:160px}
 .theme-editor [role="tabpanel"]:not([hidden]){display:grid;gap:16px}
 .theme-editor .ui-card{display:grid;gap:12px;align-content:start}
 .theme-editor .ui-card form{display:grid;gap:12px}

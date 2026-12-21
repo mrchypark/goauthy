@@ -1,10 +1,68 @@
-document.querySelectorAll('.theme-color-row').forEach(row => {
-  const picker = row.querySelector('input[type="color"]');
-  const text = row.querySelector('input[type="text"]');
-  if (!picker || !text) return;
-  picker.addEventListener('input', () => { text.value = picker.value; });
-  text.addEventListener('input', () => {
-    const v = text.value.trim();
-    if (/^#[0-9a-fA-F]{6}$/.test(v)) picker.value = v.toLowerCase();
+(() => {
+  const statusEl = document.getElementById('theme-autosave-status');
+  const frame = document.querySelector('.theme-preview-frame');
+  const isKo = document.documentElement.lang === 'ko';
+  const msg = (en, ko) => isKo ? ko : en;
+  const setStatus = (text, tone) => {
+    if (!statusEl) return;
+    statusEl.textContent = text;
+    statusEl.dataset.tone = tone || '';
+  };
+
+  let timer = null;
+  const autosave = form => {
+    if (timer) clearTimeout(timer);
+    setStatus(msg('Saving…', '저장 중…'), '');
+    timer = setTimeout(async () => {
+      try {
+        const res = await fetch(form.action || location.href, {
+          method: 'POST',
+          body: new FormData(form),
+          headers: { 'X-Requested-With': 'fetch' },
+          credentials: 'same-origin',
+        });
+        if (!res.ok) {
+          let errText = msg('Save failed', '저장 실패');
+          try {
+            const data = await res.json();
+            if (data && data.error) errText = data.error;
+          } catch (_) {}
+          setStatus(errText, 'error');
+          return;
+        }
+        setStatus(msg('Saved', '저장됨'), 'success');
+        if (frame) {
+          const u = new URL(frame.src, location.href);
+          u.searchParams.set('t', String(Date.now()));
+          frame.src = u.pathname + u.search;
+        }
+      } catch (_) {
+        setStatus(msg('Save failed', '저장 실패'), 'error');
+      }
+    }, 350);
+  };
+
+  document.querySelectorAll('.theme-color-row').forEach(row => {
+    const picker = row.querySelector('input[type="color"]');
+    const text = row.querySelector('input[type="text"]');
+    if (!picker || !text) return;
+    const form = row.closest('form');
+    picker.addEventListener('input', () => {
+      text.value = picker.value;
+      if (form) autosave(form);
+    });
+    text.addEventListener('input', () => {
+      const v = text.value.trim();
+      if (/^#[0-9a-fA-F]{6}$/.test(v)) picker.value = v.toLowerCase();
+    });
   });
-});
+
+  document.querySelectorAll('.theme-editor form').forEach(form => {
+    const actionInput = form.querySelector('input[name="action"]');
+    if (!actionInput || actionInput.value !== 'save') return;
+    form.addEventListener('change', () => autosave(form));
+    form.addEventListener('input', e => {
+      if (e.target && e.target.type !== 'color') autosave(form);
+    });
+  });
+})();
