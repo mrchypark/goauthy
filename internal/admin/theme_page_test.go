@@ -154,7 +154,19 @@ func TestServerRenderedElysduiThemeEditorAndDualLogo(t *testing.T) {
 		}
 	}
 
-	// 4. GET preview iframe includes both light & dark goauthy-brand logos.
+	// 4. GET branding renders both Save logo and Remove light/dark logo buttons side by side.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/auth/v1/admin/branding", nil)
+	req.Header.Set("Accept", "text/html")
+	ui.ServeHTTP(rec, req)
+	afterUpload := rec.Body.String()
+	for _, want := range []string{`theme-logo-actions`, `value="logo-upload"`, `value="logo-delete"`, `Save logo`, `Remove light logo`, `Remove dark logo`} {
+		if !strings.Contains(afterUpload, want) {
+			t.Fatalf("branding page after logo upload missing %q", want)
+		}
+	}
+
+	// 5. GET preview iframe includes both light & dark goauthy-brand logos.
 	rec = httptest.NewRecorder()
 	req = httptest.NewRequest(http.MethodGet, "/auth/v1/admin/theme-preview?mode=dark&lang=ko", nil)
 	ui.ServeHTTP(rec, req)
