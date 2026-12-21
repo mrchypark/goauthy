@@ -86,9 +86,50 @@
       u.searchParams.delete('status');
       u.searchParams.set('mode', mode);
       u.searchParams.set('lang', previewLang.value);
+      try { sessionStorage.setItem('goauthy-theme-scroll', String(window.scrollY)); } catch (_) {}
       location.href = u.pathname + u.search;
     });
   }
+
+  const modeToggle = document.querySelector('.theme-mode-icon');
+  if (modeToggle) {
+    modeToggle.addEventListener('click', e => {
+      e.preventDefault();
+      const targetURL = new URL(modeToggle.getAttribute('href') || location.href, location.href);
+      const nextMode = targetURL.searchParams.get('mode') === 'dark' ? 'dark' : 'light';
+      const lang = previewLang ? previewLang.value : (targetURL.searchParams.get('lang') || 'en');
+      const flipMode = nextMode === 'dark' ? 'light' : 'dark';
+      modeToggle.setAttribute('href', `?mode=${flipMode}&lang=${encodeURIComponent(lang)}`);
+      modeToggle.classList.toggle('theme-mode-icon--dark', nextMode === 'dark');
+      modeToggle.classList.toggle('theme-mode-icon--light', nextMode !== 'dark');
+      const label = nextMode === 'dark'
+        ? msg('Switch to light preview', '라이트 미리보기로 전환')
+        : msg('Switch to dark preview', '다크 미리보기로 전환');
+      modeToggle.setAttribute('aria-label', label);
+      modeToggle.setAttribute('title', label);
+      if (previewLang) previewLang.dataset.previewMode = nextMode;
+      const pageURL = new URL(location.href);
+      pageURL.searchParams.delete('status');
+      pageURL.searchParams.set('mode', nextMode);
+      pageURL.searchParams.set('lang', lang);
+      history.replaceState(null, '', pageURL.pathname + pageURL.search);
+      const ts = String(Date.now());
+      frames().forEach(frame => {
+        const u = new URL(frame.src, location.href);
+        u.searchParams.set('mode', nextMode);
+        u.searchParams.set('t', ts);
+        frame.src = u.pathname + u.search;
+      });
+    });
+  }
+
+  try {
+    const savedY = sessionStorage.getItem('goauthy-theme-scroll');
+    if (savedY !== null) {
+      sessionStorage.removeItem('goauthy-theme-scroll');
+      window.scrollTo(0, Number(savedY) || 0);
+    }
+  } catch (_) {}
 
   document.querySelectorAll('[data-toggle-copy]').forEach(btn => {
     btn.addEventListener('click', () => {
