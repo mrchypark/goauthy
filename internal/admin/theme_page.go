@@ -179,34 +179,46 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
 			return
 		}
-		loaded.BrandName = strings.TrimSpace(r.FormValue("brand_name"))
-		loaded.FontFamily = strings.TrimSpace(r.FormValue("font_family"))
-		br := strings.TrimSpace(r.FormValue("border_radius"))
-		if br != "" {
-			if n, convErr := strconv.Atoi(br); convErr == nil && n >= 0 {
-				br = strconv.Itoa(n) + "px"
-			}
+		if r.Form.Has("brand_name") {
+			loaded.BrandName = strings.TrimSpace(r.FormValue("brand_name"))
 		}
-		loaded.BorderRadius = br
+		if r.Form.Has("font_family") {
+			loaded.FontFamily = strings.TrimSpace(r.FormValue("font_family"))
+		}
+		if r.Form.Has("border_radius") {
+			br := strings.TrimSpace(r.FormValue("border_radius"))
+			if br != "" {
+				if n, convErr := strconv.Atoi(br); convErr == nil && n >= 0 {
+					br = strconv.Itoa(n) + "px"
+				}
+			}
+			loaded.BorderRadius = br
+		}
 		if loaded.Login == nil {
 			loaded.Login = &branding.LoginAppearance{Copy: map[string]branding.LoginCopy{}}
 		}
 		if loaded.Login.Copy == nil {
 			loaded.Login.Copy = map[string]branding.LoginCopy{}
 		}
-		loaded.Login.LogoAlignment = strings.TrimSpace(r.FormValue("logo_alignment"))
-		if cw := strings.TrimSpace(r.FormValue("card_width")); cw != "" {
-			if n, convErr := strconv.Atoi(cw); convErr == nil {
-				loaded.Login.CardWidth = n
+		if r.Form.Has("logo_alignment") {
+			loaded.Login.LogoAlignment = strings.TrimSpace(r.FormValue("logo_alignment"))
+		}
+		if r.Form.Has("card_width") {
+			if cw := strings.TrimSpace(r.FormValue("card_width")); cw != "" {
+				if n, convErr := strconv.Atoi(cw); convErr == nil {
+					loaded.Login.CardWidth = n
+				}
+			} else {
+				loaded.Login.CardWidth = 0
 			}
-		} else {
-			loaded.Login.CardWidth = 0
 		}
 		for _, lang := range []string{"en", "ko"} {
-			loaded.Login.Copy[lang] = branding.LoginCopy{
-				Title:       r.FormValue("copy_" + lang + "_title"),
-				Description: r.FormValue("copy_" + lang + "_description"),
-				Button:      r.FormValue("copy_" + lang + "_button"),
+			if r.Form.Has("copy_"+lang+"_title") || r.Form.Has("copy_"+lang+"_description") || r.Form.Has("copy_"+lang+"_button") {
+				loaded.Login.Copy[lang] = branding.LoginCopy{
+					Title:       r.FormValue("copy_" + lang + "_title"),
+					Description: r.FormValue("copy_" + lang + "_description"),
+					Button:      r.FormValue("copy_" + lang + "_button"),
+				}
 			}
 		}
 		parseColorHSL := func(key string, fallback []uint16) []uint16 {
