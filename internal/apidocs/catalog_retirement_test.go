@@ -7,7 +7,7 @@ import (
 )
 
 func TestRetirementCatalog(t *testing.T) {
-	doc := &openapi3.T{OpenAPI: "3.0.3", Info: &openapi3.Info{Title: "test", Version: "test"}, Paths: openapi3.NewPaths()}
+	doc := &openapi3.T{OpenAPI: "3.0.3", Info: &openapi3.Info{Title: "test", Version: "test"}, Paths: openapi3.NewPaths(), Components: &openapi3.Components{SecuritySchemes: testOpenAPISecuritySchemes()}}
 	if err := addRetirementOperations(doc, Features{}); err != nil {
 		t.Fatal(err)
 	}
