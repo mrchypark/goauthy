@@ -9,11 +9,12 @@
     statusEl.dataset.tone = tone || '';
   };
 
-  let timer = null;
+  const timers = new WeakMap();
   const autosave = form => {
-    if (timer) clearTimeout(timer);
+    const prev = timers.get(form);
+    if (prev) clearTimeout(prev);
     setStatus(msg('Saving…', '저장 중…'), '');
-    timer = setTimeout(async () => {
+    timers.set(form, setTimeout(async () => {
       try {
         const formData = new FormData(form);
         const headers = {
@@ -51,7 +52,7 @@
       } catch (err) {
         setStatus(msg('Save failed', '저장 실패') + (err && err.message ? ': ' + err.message : ''), 'error');
       }
-    }, 350);
+    }, 350));
   };
 
   document.querySelectorAll('.theme-color-row').forEach(row => {

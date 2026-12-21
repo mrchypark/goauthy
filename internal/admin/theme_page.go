@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"io"
@@ -176,6 +177,21 @@ var themePreviewScreens = []themePreviewScreen{
 	},
 }
 
+func themeHasLanguage(theme branding.Theme, code string) bool {
+	if i18n.IsSupportedLanguage(code) {
+		return true
+	}
+	if theme.Login != nil {
+		if _, ok := theme.Login.Copy[code]; ok {
+			return true
+		}
+		if _, ok := theme.Login.Screens[code]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 func themeCopyLanguages(theme branding.Theme) []i18n.LanguageOption {
 	builtIn := i18n.SupportedLanguages()
 	seen := make(map[string]bool, len(builtIn))
@@ -248,6 +264,7 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 		}
 		action = r.FormValue("action")
 	} else {
+		r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
 		if err := r.ParseForm(); err != nil {
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Invalid form submission.")
 			return
@@ -458,7 +475,7 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 						if r.Header.Get("X-Requested-With") == "fetch" {
 							w.Header().Set("Content-Type", "application/json")
 							w.WriteHeader(http.StatusBadRequest)
-							fmt.Fprintf(w, `{"ok":false,"error":%q}`, "Card width must be 320–640px.")
+							_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": "Card width must be 320–640px."})
 							return
 						}
 						u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Card width must be 320–640px.")
@@ -577,8 +594,12 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			}
 			out := make([]uint16, 3)
 			for i, part := range raw {
+				maxV := 360
+				if i > 0 {
+					maxV = 100
+				}
 				v, convErr := strconv.Atoi(part)
-				if convErr != nil || v < 0 || v > 360 {
+				if convErr != nil || v < 0 || v > maxV {
 					return fallback
 				}
 				out[i] = uint16(v)
@@ -612,7 +633,7 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			if r.Header.Get("X-Requested-With") == "fetch" {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusBadRequest)
-				fmt.Fprintf(w, `{"ok":false,"error":%q}`, err.Error())
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error": err.Error()})
 				return
 			}
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
@@ -687,11 +708,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		previewMode = "light"
 	}
 	previewLang := r.URL.Query().Get("lang")
-	langAllowed := i18n.IsSupportedLanguage(previewLang)
-	if !langAllowed && theme.Login != nil && theme.Login.Copy != nil {
-		_, langAllowed = theme.Login.Copy[previewLang]
-	}
-	if !langAllowed {
+	if !themeHasLanguage(theme, previewLang) {
 		previewLang = lang
 	}
 	previewURL := fmt.Sprintf("%s/auth/v1/admin/theme-preview?mode=%s&lang=%s", u.basePath, previewMode, previewLang)
@@ -810,6 +827,38 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		s := strings.TrimSpace(strings.ToLower(raw))
 		if len(s) == 7 && s[0] == '#' {
 			return s
+		}
+		if len(s) == 4 && s[0] == '#' {
+			return "#" + string([]byte{s[1], s[1], s[2], s[2], s[3], s[3]})
+		}
+		if strings.HasPrefix(s, "rgb(") && strings.HasSuffix(s, ")") {
+			body := strings.TrimSpace(s[4 : len(s)-1])
+			var parts []string
+			if strings.Contains(body, ",") {
+				parts = strings.Split(body, ",")
+			} else {
+				parts = strings.Fields(body)
+			}
+			if len(parts) == 3 {
+				var ch [3]int
+				ok := true
+				for i, p := range parts {
+					p = strings.TrimSpace(p)
+					scale := 255.0
+					if strings.HasSuffix(p, "%") {
+						p, scale = strings.TrimSuffix(p, "%"), 100
+					}
+					n, err := strconv.ParseFloat(p, 64)
+					if err != nil {
+						ok = false
+						break
+					}
+					ch[i] = int(math.Round(math.Max(0, math.Min(scale, n)) / scale * 255))
+				}
+				if ok {
+					return fmt.Sprintf("#%02x%02x%02x", ch[0], ch[1], ch[2])
+				}
+			}
 		}
 		switch s {
 		case "black":
@@ -1078,7 +1127,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 				"aria-expanded":    "false",
 			},
 		})
-		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><div class="theme-preview-item-title"><h4>%d. %s</h4>%s</div>%s</div><div class="theme-preview-split" data-split="%s"><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin" loading="lazy" data-screen="%s"></iframe>%s</div></section>`,
+		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><div class="theme-preview-item-title"><h4>%d. %s</h4>%s</div>%s</div><div class="theme-preview-split" data-split="%s"><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="" loading="lazy" data-screen="%s"></iframe>%s</div></section>`,
 			template.HTMLEscapeString(screen.ID),
 			i+1,
 			template.HTMLEscapeString(screenLabel),
@@ -1145,11 +1194,7 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	langAllowed := i18n.IsSupportedLanguage(lang)
-	if !langAllowed && theme.Login != nil && theme.Login.Copy != nil {
-		_, langAllowed = theme.Login.Copy[lang]
-	}
-	if !langAllowed {
+	if !themeHasLanguage(theme, lang) {
 		lang = "en"
 	}
 	brand, err := u.themes.Brand(r.Context(), u.logos, clientID)

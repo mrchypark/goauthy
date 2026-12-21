@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"github.com/ory/fosite"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -2252,23 +2253,29 @@ func browserAdministrator(rbacStore *rbac.Store, browserStore *browser.Store, id
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return false
 		}
+		if !admin || (forceMFA && session.AuthenticationMethod != "mfa") {
+			w.WriteHeader(http.StatusUnauthorized)
+			return false
+		}
 		csrfToken := r.Header.Get("X-CSRF-Token")
 		if mutation && csrfToken == "" && r.Method == http.MethodPost {
-			ct := r.Header.Get("Content-Type")
-			switch {
-			case strings.HasPrefix(ct, "multipart/form-data"):
-				r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
-				if err := r.ParseMultipartForm(10 << 20); err == nil {
-					csrfToken = r.FormValue("csrf_token")
-				}
-			case strings.HasPrefix(ct, "application/x-www-form-urlencoded"):
-				r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
-				if err := r.ParseForm(); err == nil {
-					csrfToken = r.FormValue("csrf_token")
+			media, _, parseErr := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if parseErr == nil {
+				switch media {
+				case "multipart/form-data":
+					r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
+					if err := r.ParseMultipartForm(10 << 20); err == nil {
+						csrfToken = r.PostFormValue("csrf_token")
+					}
+				case "application/x-www-form-urlencoded":
+					r.Body = http.MaxBytesReader(w, r.Body, 1<<20)
+					if err := r.ParseForm(); err == nil {
+						csrfToken = r.PostFormValue("csrf_token")
+					}
 				}
 			}
 		}
-		if !admin || forceMFA && session.AuthenticationMethod != "mfa" || mutation && browser.ValidateCSRFToken(cookie.Value, csrfToken) != nil {
+		if mutation && browser.ValidateCSRFToken(cookie.Value, csrfToken) != nil {
 			w.WriteHeader(http.StatusUnauthorized)
 			return false
 		}
