@@ -1062,7 +1062,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			template.HTMLEscapeString(screen.ID),
 			fieldsBuf.String(),
 		)
-		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><h4>%d. %s</h4>%s</div><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin" loading="lazy" data-screen="%s"></iframe>%s</section>`,
+		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><h4>%d. %s</h4>%s</div><div class="theme-preview-split"><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin" loading="lazy" data-screen="%s"></iframe>%s</div></section>`,
 			template.HTMLEscapeString(screen.ID),
 			i+1,
 			template.HTMLEscapeString(screenLabel),

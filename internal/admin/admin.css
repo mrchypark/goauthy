@@ -170,7 +170,7 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 @media(max-width:540px){.nav-footer{gap:8px 16px}.nav-footer a{min-height:44px}}
 
 /* Client appearance: edit beside a contained, non-interactive login sample. */
-.theme-workspace{display:grid;grid-template-columns:minmax(280px,1fr) minmax(300px,1.05fr);gap:24px;align-items:start}
+.theme-workspace{display:grid;grid-template-columns:1fr;gap:24px;align-items:start}
 .theme-editor{min-width:0}
 .theme-colors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .theme-color{display:grid;gap:6px;min-width:0}
@@ -183,10 +183,13 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 .theme-email-templates h2{margin:0;font-size:16px}
 .theme-email-templates>p,.theme-email-templates .toolbar{margin:0}
 .theme-preview iframe{display:block;width:100%;height:760px;border:1px solid var(--color-line);border-radius:10px;background:var(--surface)}
-.theme-preview-list{display:grid;gap:20px}
-.theme-preview-item{display:grid;gap:8px;min-width:0}
+.theme-preview-list{display:grid;gap:24px}
+.theme-preview-item{display:grid;gap:10px;min-width:0;padding-top:16px;border-top:1px solid var(--color-line)}
+.theme-preview-item:first-child{padding-top:0;border-top:0}
 .theme-preview-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.theme-preview-item-head h4{margin:0;font-size:13px;font-weight:600;color:var(--color-ink)}
+.theme-preview-item-head h4{margin:0;font-size:14px;font-weight:600;color:var(--color-ink)}
+.theme-preview-split{display:grid;grid-template-columns:minmax(320px,1.05fr) minmax(300px,1fr);gap:16px;align-items:start}
+@media(max-width:960px){.theme-preview-split{grid-template-columns:1fr}}
 .theme-preview-item iframe[data-screen="login"]{height:700px}
 .theme-preview-item iframe[data-screen="passkey"]{height:420px}
 .theme-preview-item iframe[data-screen="otp"]{height:480px}
@@ -231,7 +234,7 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 .theme-copy-add-inline{display:flex;align-items:center;gap:8px;margin-bottom:14px}
 .theme-copy-add-inline [data-slot="select"]{flex:1;min-width:0}
 .theme-copy-add-inline [data-slot="button"]{flex:none;white-space:nowrap}
-.theme-screen-copy-form{margin-top:4px;padding:12px;border:1px solid var(--color-line);border-radius:8px;background:var(--surface)}
+.theme-screen-copy-form{margin:0;padding:14px;border:1px solid var(--color-line);border-radius:10px;background:var(--surface)}
 .theme-copy-add-controls{display:flex;align-items:center;gap:10px}
 .theme-copy-add-controls [data-slot="select"]{flex:1;min-width:0}
 .theme-copy-add-controls [data-slot="button"]{flex:none;white-space:nowrap}
