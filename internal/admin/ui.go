@@ -265,7 +265,7 @@ func (u *UI) handleEmailTemplateList(w http.ResponseWriter, r *http.Request) {
 func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) {
 	// Only the authenticated preview may be framed by this same-origin console.
 	w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	typ := r.URL.Query().Get("type")
 	lang := r.URL.Query().Get("lang")
@@ -300,11 +300,18 @@ func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	brand := branding.ResolveOptional(r.Context(), u.brand)
-	themeLink := ""
-	if strings.HasPrefix(brand.ThemeURL, "/") && !strings.HasPrefix(brand.ThemeURL, "//") {
-		themeLink = fmt.Sprintf(`<link rel="stylesheet" href="%s%s">`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(brand.ThemeURL))
+	brand, brandErr := u.resolveAdminBrand(r, "")
+	if brandErr != nil {
+		brand = branding.Brand{Name: "GoAuthy"}
 	}
+	themeLink := fmt.Sprintf(`<link rel="stylesheet" href="%s/auth/v1/theme/global.css">`, template.HTMLEscapeString(u.basePath))
+	if strings.HasPrefix(brand.ThemeURL, "/") && !strings.HasPrefix(brand.ThemeURL, "//") {
+		themeLink += fmt.Sprintf(`<link rel="stylesheet" href="%s%s">`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(brand.ThemeURL))
+	}
+	var lockup bytes.Buffer
+	_ = adminPageTemplate.ExecuteTemplate(&lockup, "goauthy-brand", map[string]any{
+		"Base": u.basePath, "LogoURL": brand.LogoURL, "LogoDarkURL": brand.LogoDarkURL, "Name": brand.Name,
+	})
 	mode := r.URL.Query().Get("mode")
 	htmlThemeAttr := ""
 	bodyClass := "email-preview"
@@ -325,7 +332,7 @@ func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) 
 %s
 <link rel="stylesheet" href="%s/auth/v1/branding/brand.css">%s
 </head><body class="%s">
-<p class="eyebrow">%s</p>
+<div class="auth-brand">%s</div>
 <h1>%s</h1>
 <p>%s</p>
 %s
@@ -340,7 +347,7 @@ func (u *UI) handleEmailTemplatePreview(w http.ResponseWriter, r *http.Request) 
 		template.HTMLEscapeString(u.basePath),
 		themeLink,
 		bodyClass,
-		template.HTMLEscapeString(brand.Name),
+		lockup.String(),
 		template.HTMLEscapeString(info.Header),
 		strings.ReplaceAll(template.HTMLEscapeString(info.Text), "\n\n", "</p><p>"),
 		func() string {
