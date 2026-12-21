@@ -515,7 +515,7 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 	alertsHTML := execAdminTpl("alert", map[string]any{"Tone": "error", "Content": errAlert}) +
 		execAdminTpl("alert", map[string]any{"Tone": "success", "Content": okAlert}) +
 		execAdminTpl("alert", map[string]any{"Tone": "warning", "Content": warnAlert})
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel"><p class="auth-eyebrow">PREVIEW</p><h1>%s</h1><p class="auth-intro">%s</p><form aria-disabled="true">%s%s%s</form><div class="ui-stack">%s</div></main></body></html>`,
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel"><p class="auth-eyebrow">PREVIEW</p><h1>%s</h1><p class="auth-intro">%s</p><form aria-disabled="true">%s%s%s<div class="ui-stack">%s</div></form></main></body></html>`,
 		lang, mode, head.String(), template.HTMLEscapeString(u.basePath), themeLink, mode, lockup.String(),
 		template.HTMLEscapeString(title), template.HTMLEscapeString(desc), emailField, passwordField, submitBtn, alertsHTML,
 	)

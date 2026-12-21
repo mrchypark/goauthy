@@ -79,6 +79,12 @@ html[data-theme="dark"] body [data-slot="button"]:is([data-variant="destructive"
   body [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 70% 72%); color: #10231b; }
   html[data-theme="light"] body [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]), body.theme-light [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 60% 40%); color: #faf9f5; }
 }
+body .ui-alert[data-tone="error"] { background: hsl(0 60% 40% / .1); border-color: hsl(0 60% 40% / .35); color: hsl(var(--text-high)); }
+html[data-theme="dark"] body .ui-alert[data-tone="error"], body.theme-dark .ui-alert[data-tone="error"] { background: hsl(0 70% 72% / .14); border-color: hsl(0 70% 72% / .35); color: hsl(var(--text-high)); }
+@media (prefers-color-scheme: dark) {
+  body .ui-alert[data-tone="error"] { background: hsl(0 70% 72% / .14); border-color: hsl(0 70% 72% / .35); color: hsl(var(--text-high)); }
+  html[data-theme="light"] body .ui-alert[data-tone="error"], body.theme-light .ui-alert[data-tone="error"] { background: hsl(0 60% 40% / .1); border-color: hsl(0 60% 40% / .35); color: hsl(var(--text-high)); }
+}
 html:has(> body.email-preview) { height: 100%; }
 body.email-preview { min-height: 100dvh; box-sizing: border-box; margin: 0; padding: 28px; display: grid; align-content: start; gap: 12px; }
 body.email-preview h1 { margin: 0; font-size: 24px; line-height: 1.3; font-weight: 600; }
