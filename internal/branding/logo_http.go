@@ -276,6 +276,12 @@ func decodeClientLogoMultipart(w http.ResponseWriter, r *http.Request, favicon b
 	if err != nil {
 		return nil, err
 	}
+	return ProcessLogoBytes(contentType, data, favicon)
+}
+
+// ProcessLogoBytes validates and encodes a PNG, JPEG, or SVG logo upload into
+// the normalized LogoAsset batch expected by ClientLogoStore.
+func ProcessLogoBytes(contentType string, data []byte, favicon bool) ([]LogoAsset, error) {
 	switch contentType {
 	case "image/png", "image/jpeg":
 		return ProcessRasterLogo(data, logoClientSmallSize, favicon)
