@@ -126,7 +126,7 @@ func (t Theme) Validate() error {
 		return ErrInvalidTheme
 	}
 	if t.Login != nil {
-		if (t.Login.LogoAlignment != "" && t.Login.LogoAlignment != "start" && t.Login.LogoAlignment != "center") || (t.Login.CardWidth != 0 && (t.Login.CardWidth < 320 || t.Login.CardWidth > 640)) {
+		if (t.Login.LogoAlignment != "" && t.Login.LogoAlignment != "start" && t.Login.LogoAlignment != "center" && t.Login.LogoAlignment != "end") || (t.Login.CardWidth != 0 && (t.Login.CardWidth < 320 || t.Login.CardWidth > 640)) {
 			return ErrInvalidTheme
 		}
 		for language, copy := range t.Login.Copy {
@@ -258,6 +258,8 @@ func (t Theme) CSS() string {
 		}
 		if t.Login.LogoAlignment == "center" {
 			css.WriteString("body.auth-page .auth-topbar{display:grid;grid-template-columns:1fr auto 1fr}body.auth-page .auth-topbar .auth-brand{grid-column:2;justify-self:center;margin-inline:auto}body.auth-page .auth-topbar>:last-child:not(.auth-brand){grid-column:3;justify-self:end}")
+		} else if t.Login.LogoAlignment == "end" {
+			css.WriteString("body.auth-page .auth-topbar{display:flex;justify-content:flex-end}body.auth-page .auth-topbar .auth-brand{margin-inline-start:auto}")
 		}
 	}
 	return css.String()

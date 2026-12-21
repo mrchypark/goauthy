@@ -533,17 +533,24 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		execTpl("card", map[string]any{"Title": text("Dark palette", "다크 팔레트"), "Body": hslFields("dark", theme.Dark)})
 
 	fontOpts := []map[string]any{
-		{"Value": "", "Label": text("Default", "기본값")},
-		{"Value": "system", "Label": "System"},
 		{"Value": "geist", "Label": "Geist"},
 		{"Value": "pretendard", "Label": "Pretendard"},
+		{"Value": "system", "Label": "System"},
 		{"Value": "inter", "Label": "Inter"},
 		{"Value": "mono", "Label": "Monospace"},
 	}
+	selectedFont := theme.FontFamily
+	if selectedFont == "" {
+		selectedFont = "geist"
+	}
 	alignOpts := []map[string]any{
-		{"Value": "", "Label": text("Default", "기본값")},
-		{"Value": "start", "Label": text("Start (Left)", "왼쪽")},
+		{"Value": "start", "Label": text("Left", "왼쪽")},
 		{"Value": "center", "Label": text("Center", "가운데")},
+		{"Value": "end", "Label": text("Right", "오른쪽")},
+	}
+	selectedAlign := logoAlign
+	if selectedAlign == "" {
+		selectedAlign = "start"
 	}
 	fieldNumber := func(id, name, label, val, minV, maxV, step, desc string) template.HTML {
 		return execTpl("field", map[string]any{
@@ -563,10 +570,10 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		"Title": text("Brand & layout", "브랜드 및 레이아웃"),
 		"Body": template.HTML(`<div class="theme-palette-grid">` + string(
 			fieldInput("brand-name", "brand_name", text("Brand name", "브랜드 이름"), theme.BrandName, "")+
-				fieldSelect("font-family", "font_family", text("Font family", "글꼴"), theme.FontFamily, fontOpts, "")+
+				fieldSelect("font-family", "font_family", text("Font family", "글꼴"), selectedFont, fontOpts, "")+
 				fieldNumber("border-radius", "border_radius", text("Border radius (px)", "모서리 둥글기 (px)"), borderRadiusNum, "0", "32", "1", "")+
-				fieldSelect("logo-alignment", "logo_alignment", text("Logo alignment", "로고 정렬"), logoAlign, alignOpts, "")+
-				fieldNumber("card-width", "card_width", text("Card width (px, 0 for default)", "카드 너비 (px, 기본값 0)"), strconv.Itoa(cardWidth), "0", "1200", "10", ""),
+				fieldSelect("logo-alignment", "logo_alignment", text("Logo alignment", "로고 정렬"), selectedAlign, alignOpts, "")+
+				fieldNumber("card-width", "card_width", text("Card width (px, 0 for default)", "카드 너비 (px, 기본값 0)"), strconv.Itoa(cardWidth), "0", "640", "10", ""),
 		) + `</div>`),
 	}) + execTpl("card", map[string]any{
 		"Title": text("Login copy (English / 한국어)", "로그인 문구 (English / 한국어)"),
