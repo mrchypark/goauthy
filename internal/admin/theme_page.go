@@ -375,7 +375,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		previewMode = "light"
 	}
 	previewLang := r.URL.Query().Get("lang")
-	if previewLang != "en" && previewLang != "ko" {
+	if !i18n.IsSupportedLanguage(previewLang) {
 		previewLang = lang
 	}
 	previewURL := fmt.Sprintf("%s/auth/v1/admin/theme-preview?mode=%s&lang=%s", u.basePath, previewMode, previewLang)
@@ -650,16 +650,18 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if previewMode == "dark" {
 		nextMode, modeIcon, modeLabel = "light", "dark", text("Switch to light preview", "라이트 미리보기로 전환")
 	}
+	supportedLangs := i18n.SupportedLanguages()
+	langOpts := make([]map[string]any, 0, len(supportedLangs))
+	for _, opt := range supportedLangs {
+		langOpts = append(langOpts, map[string]any{"Value": opt.Code, "Label": opt.Label})
+	}
 	langSelect := execTpl("select", map[string]any{
 		"ID":        "preview-lang-select",
 		"Class":     "theme-preview-lang",
 		"AriaLabel": text("Preview language", "미리보기 언어"),
 		"Value":     previewLang,
-		"Options": []map[string]any{
-			{"Value": "en", "Label": "English"},
-			{"Value": "ko", "Label": "한국어"},
-		},
-		"Attrs": map[string]string{"data-preview-mode": previewMode},
+		"Options":   langOpts,
+		"Attrs":     map[string]string{"data-preview-mode": previewMode},
 	})
 	modeToggle := fmt.Sprintf(`<a data-slot="button" data-variant="outline" data-size="icon" class="theme-mode-icon theme-mode-icon--%s" href="?mode=%s&amp;lang=%s" aria-label="%s" title="%s"></a>`,
 		modeIcon, nextMode, previewLang,
@@ -713,7 +715,7 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		mode = "light"
 	}
 	lang := r.URL.Query().Get("lang")
-	if lang != "ko" {
+	if !i18n.IsSupportedLanguage(lang) {
 		lang = "en"
 	}
 	brand, err := u.themes.Brand(r.Context(), u.logos, clientID)
