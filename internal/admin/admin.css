@@ -204,6 +204,13 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 .theme-color-row [data-ui-component="color-picker"]{flex:none;width:44px}
 .theme-color-row [data-slot="input"]{flex:1;min-width:0}
 .theme-logo-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.theme-preview-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+.theme-preview-head h3{margin:0}
+.theme-preview-head p{margin:4px 0 0}
+.theme-preview-modes{display:flex;align-items:center;gap:6px;flex:none}
+.theme-mode-icon::before{content:"";display:inline-block;width:16px;height:16px;background:currentColor;-webkit-mask:center/contain no-repeat;mask:center/contain no-repeat}
+.theme-mode-icon--light::before{-webkit-mask-image:url("../ui/ely/icons/sun.svg");mask-image:url("../ui/ely/icons/sun.svg")}
+.theme-mode-icon--dark::before{-webkit-mask-image:url("../ui/ely/icons/moon.svg");mask-image:url("../ui/ely/icons/moon.svg")}
 .theme-login,.theme-appearance,.theme-logo{display:grid;gap:12px}.theme-login h3,.theme-appearance h3,.theme-logo h3{margin:4px 0}.theme-login textarea{min-height:76px}.theme-logo{border-bottom:1px solid var(--color-line);padding-bottom:20px;margin-top:12px}.theme-logo-slot{display:grid;gap:10px;padding:12px}.theme-logo-slot h4{margin:0;font-size:13px;font-weight:600}.theme-logo-preview--light{padding:8px;border-radius:6px;background:#faf9f5}.theme-logo-preview--dark{padding:8px;border-radius:6px;background:#141a17}.theme-logo input[type=file]{display:block;width:100%;padding:8px 12px;border:1px solid var(--color-input);border-radius:var(--border-radius);background:var(--surface);color:var(--color-ink);font-size:13px;cursor:pointer}.theme-logo input[type=file]::file-selector-button{margin-inline-end:12px;padding:4px 10px;border:1px solid var(--color-line);border-radius:6px;background:var(--accent-tint);color:var(--color-ink);font-size:12px;font-weight:500;cursor:pointer}#theme-logo-delete,#theme-dark-logo-delete{justify-self:start}.theme-logo img{width:auto;max-width:180px;max-height:96px;object-fit:contain}.theme-preview .auth-brand img{width:auto;max-width:140px;max-height:48px;object-fit:contain}
 .theme-color output{grid-column:1/-1;font-size:11px;color:var(--color-muted);font-family:var(--font-mono,monospace);font-variant-numeric:tabular-nums}
 .theme-editor-controls{display:flex;align-items:center;gap:8px;margin-top:12px}

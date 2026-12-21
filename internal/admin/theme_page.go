@@ -560,15 +560,30 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		template.HTMLEscapeString(csrf),
 		execTpl("button", map[string]any{"Type": "submit", "Label": text("Reset theme", "테마 초기화"), "Variant": "outline"}),
 	)
-	modeLinks := fmt.Sprintf(`<nav class="actions" aria-label="%s"><a data-slot="button" data-variant="outline" data-size="sm" href="?mode=light">%s</a> <a data-slot="button" data-variant="outline" data-size="sm" href="?mode=dark">%s</a></nav>`,
+	lightActive := "outline"
+	darkActive := "outline"
+	if previewMode == "dark" {
+		darkActive = "primary"
+	} else {
+		lightActive = "primary"
+	}
+	modeLinks := fmt.Sprintf(`<nav class="theme-preview-modes" aria-label="%s"><a data-slot="button" data-variant="%s" data-size="icon" class="theme-mode-icon theme-mode-icon--light" href="?mode=light" aria-label="%s" title="%s"></a><a data-slot="button" data-variant="%s" data-size="icon" class="theme-mode-icon theme-mode-icon--dark" href="?mode=dark" aria-label="%s" title="%s"></a></nav>`,
 		template.HTMLEscapeString(text("Preview mode", "미리보기 모드")),
+		lightActive,
 		template.HTMLEscapeString(text("Light preview", "라이트 미리보기")),
+		template.HTMLEscapeString(text("Light preview", "라이트 미리보기")),
+		darkActive,
+		template.HTMLEscapeString(text("Dark preview", "다크 미리보기")),
 		template.HTMLEscapeString(text("Dark preview", "다크 미리보기")),
 	)
 	previewCard := execTpl("card", map[string]any{
-		"Title":       text("Preview", "미리보기"),
-		"Description": text("Server-rendered preview using the active light/dark logo and theme.", "현재 라이트/다크 로고와 테마로 서버에서 렌더링한 미리보기입니다."),
-		"Body":        template.HTML(modeLinks + fmt.Sprintf(`<iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin"></iframe>`, template.HTMLEscapeString(text("Theme preview", "테마 미리보기")), template.HTMLEscapeString(previewURL))),
+		"Body": template.HTML(fmt.Sprintf(`<div class="theme-preview-head"><div><h3>%s</h3><p class="ui-muted">%s</p></div>%s</div><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin"></iframe>`,
+			template.HTMLEscapeString(text("Preview", "미리보기")),
+			template.HTMLEscapeString(text("Server-rendered preview using the active light/dark logo and theme.", "현재 라이트/다크 로고와 테마로 서버에서 렌더링한 미리보기입니다.")),
+			modeLinks,
+			template.HTMLEscapeString(text("Theme preview", "테마 미리보기")),
+			template.HTMLEscapeString(previewURL),
+		)),
 	})
 	fmt.Fprintf(&mainBuf, `<div class="theme-workspace"><section class="theme-editor">%s%s</section><section class="theme-preview">%s</section></div>`, tabsHTML, resetForm, previewCard)
 
