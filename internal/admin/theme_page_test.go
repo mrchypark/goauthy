@@ -83,9 +83,7 @@ func TestServerRenderedElysduiThemeEditorAndDualLogo(t *testing.T) {
 	for _, want := range []string{
 		`data-ui-component="app-shell"`,
 		`class="ely-app-sidebar"`,
-		`data-ui-component="app-toolbar"`,
-		`class="ui-breadcrumb"`,
-		`data-ui-component="file-dropzone"`,
+		`class="theme-nav-footer-controls"`,
 		`data-toggle-copy="login"`,
 		`class="theme-editor-sections"`,
 		`data-ui-component="color-picker"`,

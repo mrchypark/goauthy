@@ -232,13 +232,7 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Add("Vary", "Accept-Language")
 	w.Header().Add("Vary", "Cookie")
 	sidebarHTML := u.buildAdminSidebar(language, r.URL.Path, brand)
-	crumbs := []map[string]any{
-		{"Label": adminShellText(language, "Admin"), "Href": u.basePath + "/auth/v1/admin"},
-	}
-	toolbarHTML := execAdminTpl("app-toolbar", map[string]any{
-		"Leading":  execAdminTpl("breadcrumb", map[string]any{"Items": crumbs}),
-		"Trailing": execAdminTpl("button", map[string]any{"Type": "button", "Variant": "outline", "Size": "icon", "AriaLabel": "Switch theme", "Class": "theme-toggle-btn", "Attrs": map[string]string{"data-theme-cycle": ""}}),
-	})
+	toolbarHTML := template.HTML("")
 	mainHTML := template.HTML(fmt.Sprintf(`<div id="app"><p class="state" data-i18n="Loading administration console…">%s</p></div>`, template.HTMLEscapeString(adminShellText(language, "Loading administration console…"))))
 	var data bytes.Buffer
 	if err := adminTemplate.Execute(&data, struct {
