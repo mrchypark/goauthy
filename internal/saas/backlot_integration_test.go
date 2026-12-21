@@ -31,8 +31,9 @@ func (rt *backlotRewriteTransport) RoundTrip(req *http.Request) (*http.Response,
 	}
 	clone.Host = rt.target.Host
 	for k, vals := range rt.header {
+		clone.Header.Del(k)
 		for _, v := range vals {
-			clone.Header.Set(k, v)
+			clone.Header.Add(k, v)
 		}
 	}
 	base := rt.base
@@ -60,7 +61,7 @@ func requireBacklot(t *testing.T) (*url.URL, backlotUsersMeta) {
 		t.Skip("GOAUTHY_BACKLOT_URL is not set; run scripts/e2e-backlot.sh to execute Backlot integration tests")
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme == "" || u.Host == "" {
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		t.Fatalf("invalid GOAUTHY_BACKLOT_URL=%q: %v", raw, err)
 	}
 	client := &http.Client{Timeout: 5 * time.Second}
@@ -351,7 +352,10 @@ func TestBacklotVendorAuthAndACLIsolation(t *testing.T) {
 	// 1. Google Drive ACL isolation: admin sees at least as many files as non-admin users,
 	//    and non-admin users see a strictly filtered subset of the corpus.
 	driveCount := func(token string) int {
-		req, _ := http.NewRequest(http.MethodGet, base+"/drive/v3/files", nil)
+		req, err := http.NewRequest(http.MethodGet, base+"/drive/v3/files", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		resp, err := client.Do(req)
 		if err != nil {
@@ -378,7 +382,10 @@ func TestBacklotVendorAuthAndACLIsolation(t *testing.T) {
 
 	// 2. Linear requires a bare token (Bearer prefix must return HTTP 400).
 	linearPost := func(authHeader string) int {
-		req, _ := http.NewRequest(http.MethodPost, base+"/linear/graphql", bytes.NewReader([]byte(`{"query":"{ viewer { id } }"}`)))
+		req, err := http.NewRequest(http.MethodPost, base+"/linear/graphql", bytes.NewReader([]byte(`{"query":"{ viewer { id } }"}`)))
+		if err != nil {
+			t.Fatal(err)
+		}
 		req.Header.Set("Authorization", authHeader)
 		req.Header.Set("Content-Type", "application/json")
 		resp, err := client.Do(req)
@@ -396,7 +403,10 @@ func TestBacklotVendorAuthAndACLIsolation(t *testing.T) {
 	}
 
 	// 3. HubSpot contacts endpoint responds with results list.
-	req, _ := http.NewRequest(http.MethodGet, base+"/hubspot/crm/v3/objects/contacts?limit=1", nil)
+	req, err := http.NewRequest(http.MethodGet, base+"/hubspot/crm/v3/objects/contacts?limit=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	req.Header.Set("Authorization", "Bearer "+meta.AdminToken)
 	resp, err := client.Do(req)
 	if err != nil {
