@@ -535,7 +535,11 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 				case "button":
 					c.Button = val
 				}
-				loaded.Login.Copy[langCode] = c
+				if c.Title == "" && c.Description == "" && c.Button == "" {
+					delete(loaded.Login.Copy, langCode)
+				} else {
+					loaded.Login.Copy[langCode] = c
+				}
 			}
 			if val == "" {
 				if loaded.Login.Screens != nil && loaded.Login.Screens[langCode] != nil && loaded.Login.Screens[langCode][screenID] != nil {
@@ -711,7 +715,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if !themeHasLanguage(theme, previewLang) {
 		previewLang = lang
 	}
-	previewURL := fmt.Sprintf("%s/auth/v1/admin/theme-preview?mode=%s&lang=%s", u.basePath, previewMode, previewLang)
+	previewURL := fmt.Sprintf("%s/auth/v1/admin/theme-preview?mode=%s&lang=%s", u.basePath, previewMode, url.QueryEscape(previewLang))
 	if !isGlobal {
 		previewURL += "&client=" + url.QueryEscape(clientID)
 	}
@@ -1032,7 +1036,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		"Attrs":     map[string]string{"data-preview-mode": previewMode},
 	})
 	modeToggle := fmt.Sprintf(`<a data-slot="button" data-variant="outline" data-size="icon" class="theme-mode-icon theme-mode-icon--%s" href="?mode=%s&amp;lang=%s" aria-label="%s" title="%s"></a>`,
-		modeIcon, nextMode, previewLang,
+		modeIcon, nextMode, url.QueryEscape(previewLang),
 		template.HTMLEscapeString(modeLabel),
 		template.HTMLEscapeString(modeLabel),
 	)

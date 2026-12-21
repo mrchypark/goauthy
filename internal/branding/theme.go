@@ -203,7 +203,7 @@ func (t Theme) Validate() error {
 					return ErrInvalidTheme
 				}
 				for field, val := range fields {
-					if field == "" || len(field) > 40 || utf8.RuneCountInString(val) > 500 {
+					if field == "" || len(field) > 40 || utf8.RuneCountInString(val) > 500 || strings.ContainsFunc(val, unicode.IsControl) {
 						return ErrInvalidTheme
 					}
 				}

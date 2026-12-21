@@ -197,7 +197,7 @@ type globalThemeState struct {
 func sameThemeColors(a, b Theme) bool {
 	for _, pair := range [][2]ThemeCSS{{a.Light, b.Light}, {a.Dark, b.Dark}} {
 		x, y := pair[0], pair[1]
-		if !reflect.DeepEqual(x.Text, y.Text) || !reflect.DeepEqual(x.TextHigh, y.TextHigh) || !reflect.DeepEqual(x.Bg, y.Bg) || !reflect.DeepEqual(x.BgHigh, y.BgHigh) || !reflect.DeepEqual(x.Action, y.Action) || !reflect.DeepEqual(x.Accent, y.Accent) || !reflect.DeepEqual(x.Error, y.Error) || x.BtnText != y.BtnText || x.ThemeSun != y.ThemeSun || x.ThemeMoon != y.ThemeMoon {
+		if !reflect.DeepEqual(x.Text, y.Text) || !reflect.DeepEqual(x.TextHigh, y.TextHigh) || !reflect.DeepEqual(x.Bg, y.Bg) || !reflect.DeepEqual(x.BgHigh, y.BgHigh) || !reflect.DeepEqual(x.Action, y.Action) || !reflect.DeepEqual(x.Accent, y.Accent) || !reflect.DeepEqual(x.Error, y.Error) || !reflect.DeepEqual(x.Approved, y.Approved) || !reflect.DeepEqual(x.Warning, y.Warning) || x.BtnText != y.BtnText || x.ThemeSun != y.ThemeSun || x.ThemeMoon != y.ThemeMoon {
 			return false
 		}
 	}

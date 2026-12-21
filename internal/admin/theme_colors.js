@@ -104,7 +104,11 @@
       const nextMode = targetURL.searchParams.get('mode') === 'dark' ? 'dark' : 'light';
       const lang = previewLang ? previewLang.value : (targetURL.searchParams.get('lang') || 'en');
       const flipMode = nextMode === 'dark' ? 'light' : 'dark';
-      modeToggle.setAttribute('href', `?mode=${flipMode}&lang=${encodeURIComponent(lang)}`);
+      const nextHref = new URL(location.href);
+      nextHref.searchParams.delete('status');
+      nextHref.searchParams.set('mode', flipMode);
+      nextHref.searchParams.set('lang', lang);
+      modeToggle.setAttribute('href', nextHref.pathname + nextHref.search);
       modeToggle.classList.toggle('theme-mode-icon--dark', nextMode === 'dark');
       modeToggle.classList.toggle('theme-mode-icon--light', nextMode !== 'dark');
       const label = nextMode === 'dark'

@@ -110,7 +110,15 @@ func (h *ClientLogoHandler) get(w http.ResponseWriter, r *http.Request, id strin
 	case global:
 		logo, err = h.store.GetGlobal(r.Context())
 	case dark:
-		logo, err = h.store.GetDarkFallback(r.Context(), id)
+		_, lightErr := h.store.Find(r.Context(), id, "small")
+		switch {
+		case lightErr == nil:
+			logo, err = h.store.FindDark(r.Context(), id, "small")
+		case errors.Is(lightErr, ErrLogoNotFound):
+			logo, err = h.store.GetDarkFallback(r.Context(), id)
+		default:
+			err = lightErr
+		}
 	default:
 		logo, err = h.store.GetFallback(r.Context(), id)
 	}
