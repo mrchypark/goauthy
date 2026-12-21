@@ -938,20 +938,20 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if statusMsg != "" {
 		mainBuf.WriteString(string(execTpl("alert", map[string]any{"Tone": statusTone, "Content": statusMsg})))
 	}
-	editorSections := fmt.Sprintf(`<div class="theme-editor-sections"><section class="theme-editor-section"><h3>%s</h3><form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form></section><section class="theme-editor-section"><h3>%s</h3>%s</section><section class="theme-editor-section"><h3>%s</h3><form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form></section></div>`,
+	resetForm := fmt.Sprintf(`<form class="theme-reset-form" method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="reset">%s</form>`,
+		template.HTMLEscapeString(actionURL),
+		template.HTMLEscapeString(csrf),
+		execTpl("button", map[string]any{"Type": "submit", "Label": text("Reset theme", "테마 초기화"), "Variant": "outline", "Size": "sm"}),
+	)
+	editorSections := fmt.Sprintf(`<div class="theme-editor-sections"><section class="theme-editor-section"><div class="theme-editor-head"><h3>%s</h3><span id="theme-autosave-status" class="hint theme-autosave-status" role="status" aria-live="polite"></span>%s</div><form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form></section><section class="theme-editor-section"><h3>%s</h3>%s</section><section class="theme-editor-section"><h3>%s</h3><form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form></section></div>`,
 		template.HTMLEscapeString(text("Layout", "레이아웃")),
+		resetForm,
 		template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), copyPanel,
 		template.HTMLEscapeString(text("Logos", "로고")),
 		logosPanel,
 		template.HTMLEscapeString(text("Colors", "색상")),
 		template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), colorsPanel,
 	)
-	resetForm := fmt.Sprintf(`<form class="theme-reset-form" method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="reset">%s</form>`,
-		template.HTMLEscapeString(actionURL),
-		template.HTMLEscapeString(csrf),
-		execTpl("button", map[string]any{"Type": "submit", "Label": text("Reset theme", "테마 초기화"), "Variant": "outline", "Size": "sm"}),
-	)
-	editorHead := fmt.Sprintf(`<div class="theme-editor-head"><span id="theme-autosave-status" class="hint theme-autosave-status" role="status" aria-live="polite"></span>%s</div>`, resetForm)
 	nextMode, modeIcon, modeLabel := "dark", "light", text("Switch to dark preview", "다크 미리보기로 전환")
 	if previewMode == "dark" {
 		nextMode, modeIcon, modeLabel = "light", "dark", text("Switch to light preview", "라이트 미리보기로 전환")
@@ -1086,7 +1086,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			previewList.String(),
 		)),
 	})
-	fmt.Fprintf(&mainBuf, `<div class="theme-workspace"><section class="theme-editor">%s%s</section><section class="theme-preview">%s</section></div>`, editorHead, editorSections, previewCard)
+	fmt.Fprintf(&mainBuf, `<div class="theme-workspace"><section class="theme-editor">%s</section><section class="theme-preview">%s</section></div>`, editorSections, previewCard)
 
 	u.renderAdminShell(w, r, activeHref, pageTitle, crumbs, brand, template.HTML(mainBuf.String()))
 }

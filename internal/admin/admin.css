@@ -212,7 +212,12 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 #theme-fields{display:grid;gap:16px;margin:16px 0}
 .theme-nav{display:grid;gap:16px}.theme-nav-group{display:grid;gap:2px}.theme-nav-heading{margin:0 0 4px;padding:0 10px;font-size:11px;font-weight:600;letter-spacing:.04em;color:var(--color-muted)}.theme-nav a{display:block;padding:7px 10px;border-radius:6px;text-decoration:none;color:var(--color-ink);font-size:13.5px}.theme-nav a:hover{background:var(--accent-tint)}.theme-nav a[aria-current="page"]{background:var(--accent-tint);font-weight:600}.theme-nav-footer-controls{display:flex;align-items:center;gap:8px;margin-bottom:8px}.theme-nav-footer-controls [data-language-select]{flex:1;min-width:0}.theme-nav-footer{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:13px}.theme-nav-footer a{text-decoration:none;color:var(--color-muted)}.theme-nav-footer a:hover{color:var(--color-ink)}
 .theme-editor{display:grid;gap:16px}
-.theme-editor-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ely-app-shell__header:empty{display:none!important}
+.ely-app-shell:has(> .ely-app-shell__header:empty) .ely-app-shell__sidebar{top:0;height:100dvh}
+.theme-editor-head{display:flex;align-items:center;gap:10px;min-height:32px}
+.theme-editor-head h3{margin:0;font-size:14px;font-weight:600;color:var(--color-muted)}
+.theme-editor-head .theme-autosave-status{margin-inline-start:auto}
+.theme-editor-head .theme-reset-form{margin-inline-start:0}
 .theme-editor-sections{display:grid;gap:20px}
 .theme-editor-section{display:grid;gap:12px}
 .theme-editor-section h3{margin:0;font-size:14px;font-weight:600;color:var(--color-muted)}
