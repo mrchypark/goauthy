@@ -181,7 +181,13 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 		}
 		loaded.BrandName = strings.TrimSpace(r.FormValue("brand_name"))
 		loaded.FontFamily = strings.TrimSpace(r.FormValue("font_family"))
-		loaded.BorderRadius = strings.TrimSpace(r.FormValue("border_radius"))
+		br := strings.TrimSpace(r.FormValue("border_radius"))
+		if br != "" {
+			if n, convErr := strconv.Atoi(br); convErr == nil && n >= 0 {
+				br = strconv.Itoa(n) + "px"
+			}
+		}
+		loaded.BorderRadius = br
 		if loaded.Login == nil {
 			loaded.Login = &branding.LoginAppearance{Copy: map[string]branding.LoginCopy{}}
 		}
@@ -525,21 +531,39 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		{"Value": "start", "Label": text("Start (Left)", "왼쪽")},
 		{"Value": "center", "Label": text("Center", "가운데")},
 	}
+	fieldNumber := func(id, name, label, val, minV, maxV, step, desc string) template.HTML {
+		return execTpl("field", map[string]any{
+			"ID":           id,
+			"For":          id + "-ctrl",
+			"Label":        label,
+			"HideOptional": true,
+			"Description":  desc,
+			"Body":         execTpl("input", map[string]any{"ID": id + "-ctrl", "Name": name, "Type": "number", "Value": val, "Min": minV, "Max": maxV, "Step": step}),
+		})
+	}
+	borderRadiusNum := strings.TrimSuffix(strings.TrimSpace(theme.BorderRadius), "px")
+	if _, err := strconv.Atoi(borderRadiusNum); err != nil {
+		borderRadiusNum = "5"
+	}
 	copyPanel := execTpl("card", map[string]any{
 		"Title": text("Brand & layout", "브랜드 및 레이아웃"),
-		"Body": fieldInput("brand-name", "brand_name", text("Brand name", "브랜드 이름"), theme.BrandName, "") +
-			fieldSelect("font-family", "font_family", text("Font family", "글꼴"), theme.FontFamily, fontOpts, "") +
-			fieldInput("border-radius", "border_radius", text("Border radius", "모서리 둥글기"), theme.BorderRadius, "") +
-			fieldSelect("logo-alignment", "logo_alignment", text("Logo alignment", "로고 정렬"), logoAlign, alignOpts, "") +
-			fieldInput("card-width", "card_width", text("Card width (0 for default)", "카드 너비 (기본값 0)"), strconv.Itoa(cardWidth), ""),
+		"Body": template.HTML(`<div class="theme-palette-grid">` + string(
+			fieldInput("brand-name", "brand_name", text("Brand name", "브랜드 이름"), theme.BrandName, "")+
+				fieldSelect("font-family", "font_family", text("Font family", "글꼴"), theme.FontFamily, fontOpts, "")+
+				fieldNumber("border-radius", "border_radius", text("Border radius (px)", "모서리 둥글기 (px)"), borderRadiusNum, "0", "32", "1", "")+
+				fieldSelect("logo-alignment", "logo_alignment", text("Logo alignment", "로고 정렬"), logoAlign, alignOpts, "")+
+				fieldNumber("card-width", "card_width", text("Card width (px, 0 for default)", "카드 너비 (px, 기본값 0)"), strconv.Itoa(cardWidth), "0", "1200", "10", ""),
+		) + `</div>`),
 	}) + execTpl("card", map[string]any{
 		"Title": text("Login copy (English / 한국어)", "로그인 문구 (English / 한국어)"),
-		"Body": fieldInput("copy-en-title", "copy_en_title", "English title", copyEN.Title, "") +
-			fieldInput("copy-en-desc", "copy_en_description", "English description", copyEN.Description, "") +
-			fieldInput("copy-en-btn", "copy_en_button", "English button", copyEN.Button, "") +
-			fieldInput("copy-ko-title", "copy_ko_title", "한국어 제목", copyKO.Title, "") +
-			fieldInput("copy-ko-desc", "copy_ko_description", "한국어 설명", copyKO.Description, "") +
-			fieldInput("copy-ko-btn", "copy_ko_button", "한국어 버튼", copyKO.Button, ""),
+		"Body": template.HTML(`<div class="theme-palette-grid">` + string(
+			fieldInput("copy-en-title", "copy_en_title", "English title", copyEN.Title, "")+
+				fieldInput("copy-ko-title", "copy_ko_title", "한국어 제목", copyKO.Title, "")+
+				fieldInput("copy-en-desc", "copy_en_description", "English description", copyEN.Description, "")+
+				fieldInput("copy-ko-desc", "copy_ko_description", "한국어 설명", copyKO.Description, "")+
+				fieldInput("copy-en-btn", "copy_en_button", "English button", copyEN.Button, "")+
+				fieldInput("copy-ko-btn", "copy_ko_button", "한국어 버튼", copyKO.Button, ""),
+		) + `</div>`),
 	})
 
 	var mainBuf bytes.Buffer
