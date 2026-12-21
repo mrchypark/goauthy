@@ -93,3 +93,7 @@ body.email-preview .eyebrow { font-size: 12px; font-weight: 600; letter-spacing:
 body.email-preview a[data-slot="button"] { display: inline-flex; align-items: center; justify-content: center; width: fit-content; padding: 8px 16px; border-radius: var(--border-radius, 8px); background: var(--color-accent); color: var(--on-accent); font-size: 14px; font-weight: 500; text-decoration: none; }
 body.email-preview .email-code { font-size: 24px; font-weight: 600; letter-spacing: .1em; margin-block: 8px; }
 body.email-preview footer { margin-top: 8px; color: var(--color-muted); font-size: 13px; }
+.consent-scopes-section { display: grid; gap: 10px; margin-block: 16px 20px; }
+.consent-scopes-section h2 { margin: 0; font-size: 14px; font-weight: 600; color: var(--color-muted); }
+.consent-scopes { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.consent-scopes li { margin: 0; padding: 0; }

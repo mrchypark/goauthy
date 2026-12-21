@@ -179,8 +179,11 @@ func TestServerRenderedElysduiThemeEditorAndDualLogo(t *testing.T) {
 		if rec.Code != http.StatusOK || !strings.Contains(preview, "client-login-logo--light") || !strings.Contains(preview, "client-login-logo--dark") || !strings.Contains(preview, "variant=dark") {
 			t.Fatalf("preview screen=%s status=%d body=%s", screen.ID, rec.Code, preview)
 		}
-		if !strings.Contains(afterUpload, `data-screen="`+screen.ID+`"`) {
+		if !strings.Contains(afterUpload, `data-screen="`+screen.ID+`"`) || !strings.Contains(afterUpload, `>`+screen.ID+`</span>`) {
 			t.Fatalf("branding page missing preview screen %q", screen.ID)
+		}
+		if screen.ID == "consent" && (!strings.Contains(preview, "Acme ID") || !strings.Contains(preview, ">openid</span>")) {
+			t.Fatalf("consent preview missing brand name or scope badges: %s", preview)
 		}
 	}
 

@@ -695,7 +695,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	for i, screen := range themePreviewScreens {
 		screenLabel := text(screen.LabelEN, screen.LabelKO)
 		screenURL := fmt.Sprintf("%s&screen=%s", previewURL, url.QueryEscape(screen.ID))
-		badge := execTpl("badge", map[string]any{"Label": screen.ID, "Variant": "secondary"})
+		badge := execTpl("badge", map[string]any{"Text": screen.ID, "Variant": "secondary"})
 		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><h4>%d. %s</h4>%s</div><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin" loading="lazy" data-screen="%s"></iframe></section>`,
 			template.HTMLEscapeString(screen.ID),
 			i+1,
@@ -852,10 +852,21 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 			`</form>`
 
 	case "consent":
+		appName := strings.TrimSpace(brand.Name)
+		if appName == "" {
+			appName = "GoAuthy"
+		}
 		eyebrow = tx("SERVICE CONNECTION", "서비스 연결")
 		title = tx("Review Access", "접근 권한 검토")
-		desc = tx("Example App is requesting access to the following.", "Example App 앱이 다음 정보에 접근하려고 합니다.")
-		bodyHTML = `<section><h2>` + template.HTMLEscapeString(tx("Requested scopes", "요청 범위")) + `</h2><ul class="consent-scopes"><li><code>openid</code></li><li><code>profile</code></li><li><code>email</code></li></ul></section>` +
+		if isKo {
+			desc = fmt.Sprintf("%s 앱이 다음 정보에 접근하려고 합니다.", appName)
+		} else {
+			desc = fmt.Sprintf("%s is requesting access to the following.", appName)
+		}
+		scopeBadges := string(execAdminTpl("badge", map[string]any{"Text": "openid", "Variant": "secondary"})) +
+			string(execAdminTpl("badge", map[string]any{"Text": "profile", "Variant": "secondary"})) +
+			string(execAdminTpl("badge", map[string]any{"Text": "email", "Variant": "secondary"}))
+		bodyHTML = `<section class="consent-scopes-section"><h2>` + template.HTMLEscapeString(tx("Requested scopes", "요청 범위")) + `</h2><div class="consent-scopes">` + scopeBadges + `</div></section>` +
 			`<div class="ui-stack">` +
 			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Allow access", "접근 허용"), "Variant": "primary", "Disabled": true})) +
 			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Deny", "거부"), "Variant": "secondary", "Disabled": true})) +
