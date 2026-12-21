@@ -79,7 +79,7 @@ func (u *UI) handleDashboardPage(w http.ResponseWriter, r *http.Request) {
 		areaCards.WriteString(string(execAdminTpl("card", map[string]any{
 			"Title":       area.Title,
 			"Description": area.Desc,
-			"Body":        execAdminTpl("stack", map[string]any{"Body": template.HTML(links.String())}),
+			"Body":        template.HTML(`<div class="actions">` + links.String() + `</div>`),
 		})))
 	}
 

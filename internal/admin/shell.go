@@ -70,14 +70,20 @@ func (u *UI) renderAdminShell(w http.ResponseWriter, r *http.Request, activeHref
 			{"/auth/v1/admin/users", "Service users"},
 			{"/auth/v1/admin/roles", "Roles"},
 			{"/auth/v1/admin/groups", "Groups"},
-		}},
-		{"Clients & security", "연동 · 보안", []navItem{
-			{"/auth/v1/admin/clients", "Clients"},
 			{"/auth/v1/admin/api-keys", "API keys"},
+		}},
+		{"Clients & directory", "연동 · 디렉터리", []navItem{
+			{"/auth/v1/admin/clients", "Clients"},
+			{"/auth/v1/admin/scopes", "Scopes"},
+			{"/auth/v1/admin/attributes", "Attributes"},
+			{"/auth/v1/admin/collections", "Collections"},
+			{"/auth/v1/admin/login-providers", "Login providers"},
+			{"/auth/v1/admin/providers", "Providers"},
+		}},
+		{"Security & branding", "보안 · 브랜딩", []navItem{
 			{"/auth/v1/admin/sessions", "Sessions"},
 			{"/auth/v1/admin/events", "Events"},
-		}},
-		{"Branding", "브랜딩", []navItem{
+			{"/auth/v1/admin/blacklist", "Blacklist"},
 			{"/auth/v1/admin/branding", "Brand"},
 			{"/auth/v1/admin/templates", "Templates"},
 		}},
