@@ -346,7 +346,10 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		if currentURL != "" {
 			fmt.Fprintf(&body, `<img class="theme-logo-preview--%s" src="%s%s" alt="%s">`, variant, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(currentURL), template.HTMLEscapeString(title))
 		}
-		fmt.Fprintf(&body, `<form method="post" action="%s" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="logo-upload"><input type="hidden" name="variant" value="%s">%s%s</form>`,
+		uploadFormID := "logo-upload-" + variant
+		deleteFormID := "logo-delete-" + variant
+		fmt.Fprintf(&body, `<form id="%s" method="post" action="%s" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="logo-upload"><input type="hidden" name="variant" value="%s">%s</form>`,
+			uploadFormID,
 			template.HTMLEscapeString(actionURL),
 			template.HTMLEscapeString(csrf),
 			variant,
@@ -357,16 +360,19 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 				"DropZone": true,
 				"Accept":   "image/png,image/jpeg,image/svg+xml",
 			}),
-			execTpl("button", map[string]any{"Type": "submit", "Label": text("Save logo", "로고 저장"), "Variant": "primary", "Size": "sm"}),
 		)
+		deleteBtn := template.HTML("")
 		if currentURL != "" {
-			fmt.Fprintf(&body, `<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="logo-delete"><input type="hidden" name="variant" value="%s">%s</form>`,
+			fmt.Fprintf(&body, `<form id="%s" method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="logo-delete"><input type="hidden" name="variant" value="%s"></form>`,
+				deleteFormID,
 				template.HTMLEscapeString(actionURL),
 				template.HTMLEscapeString(csrf),
 				variant,
-				execTpl("button", map[string]any{"Type": "submit", "Label": removeLabel, "Variant": "destructive", "Size": "sm"}),
 			)
+			deleteBtn = execTpl("button", map[string]any{"Type": "submit", "Label": removeLabel, "Variant": "destructive", "Size": "sm", "Attrs": map[string]string{"form": deleteFormID}})
 		}
+		saveBtn := execTpl("button", map[string]any{"Type": "submit", "Label": text("Save logo", "로고 저장"), "Variant": "primary", "Size": "sm", "Attrs": map[string]string{"form": uploadFormID}})
+		fmt.Fprintf(&body, `<div class="theme-logo-actions">%s%s</div>`, saveBtn, deleteBtn)
 		return execTpl("card", map[string]any{
 			"Title":       title,
 			"Description": hint,
