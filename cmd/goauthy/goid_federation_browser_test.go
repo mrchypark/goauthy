@@ -414,8 +414,33 @@ func TestGOIDFederationBrowser(t *testing.T) {
 		defer stop()
 		return chromedp.Run(step, actions...)
 	}
+	clickStable := func(selector string) chromedp.Action {
+		return chromedp.ActionFunc(func(ctx context.Context) error {
+			var lastErr error
+			for attempt := 0; attempt < 5; attempt++ {
+				if err := chromedp.WaitVisible(selector, chromedp.ByQuery).Do(ctx); err != nil {
+					lastErr = err
+				} else if err := chromedp.Click(selector, chromedp.ByQuery).Do(ctx); err == nil {
+					return nil
+				} else {
+					lastErr = err
+					if !strings.Contains(err.Error(), "Could not find node with given id") {
+						return err
+					}
+				}
+				timer := time.NewTimer(100 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					timer.Stop()
+					return ctx.Err()
+				case <-timer.C:
+				}
+			}
+			return lastErr
+		})
+	}
 	var current, accountData string
-	err = run(emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}), chromedp.EmulateViewport(1280, 900), chromedp.Navigate(goid.issuer+"/"), chromedp.WaitVisible("#login-management-context", chromedp.ByQuery), capture("00-goauthy-management"), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible("#orbit-product-login", chromedp.ByQuery), capture("00-orbit-product"), chromedp.Click("#orbit-product-login", chromedp.ByQuery), chromedp.WaitVisible("a[href*='/upstream/']", chromedp.ByQuery), capture("01-orbit-login"), chromedp.Click("a[href*='/upstream/']", chromedp.ByQuery), chromedp.WaitVisible("input[name=username]", chromedp.ByQuery), chromedp.Location(&current), capture("02-goid-login"))
+	err = run(emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}), chromedp.EmulateViewport(1280, 900), chromedp.Navigate(goid.issuer+"/"), chromedp.WaitVisible("#login-management-context", chromedp.ByQuery), capture("00-goauthy-management"), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible("#orbit-product-login", chromedp.ByQuery), capture("00-orbit-product"), clickStable("#orbit-product-login"), chromedp.WaitVisible("a[href*='/upstream/']", chromedp.ByQuery), capture("01-orbit-login"), clickStable("a[href*='/upstream/']"), chromedp.WaitVisible("input[name=username]", chromedp.ByQuery), chromedp.Location(&current), capture("02-goid-login"))
 	if err != nil {
 		var body string
 		_ = chromedp.Run(ctx, chromedp.Location(&current), chromedp.Text("body", &body, chromedp.ByQuery), capture("failure"))

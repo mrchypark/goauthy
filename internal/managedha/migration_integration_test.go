@@ -160,9 +160,20 @@ func TestManagedHostStaggeredConcurrentStartupMigration(t *testing.T) {
 					errs[idx] = fmt.Errorf("host %d db: %w", idx, err)
 					return
 				}
-				if err := storage.Migrate(ctx, migrationProbeDatabase{Database: db, t: t, host: idx}); err != nil {
-					errs[idx] = fmt.Errorf("host %d migrate: %w", idx, err)
-					return
+				probeDB := migrationProbeDatabase{Database: db, t: t, host: idx}
+				for {
+					err := storage.Migrate(ctx, probeDB)
+					if err == nil {
+						break
+					}
+					if !errors.Is(err, rhiza.ErrNotReady) || ctx.Err() != nil {
+						errs[idx] = fmt.Errorf("host %d migrate: %w", idx, err)
+						return
+					}
+					if readyErr := waitHostReadyForTest(ctx, h); readyErr != nil {
+						errs[idx] = fmt.Errorf("host %d migrate wait ready after %v: %w", idx, err, readyErr)
+						return
+					}
 				}
 				if err := storage.CheckSchema(ctx, db); err != nil {
 					errs[idx] = fmt.Errorf("host %d check schema: %w", idx, err)
