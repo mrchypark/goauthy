@@ -898,7 +898,7 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 
 	default:
 		screen = "login"
-		eyebrow = "PREVIEW"
+		eyebrow = ""
 		title, desc = tx("Sign in", "로그인"), tx("Enter your account details to continue.", "계정 정보를 입력해 계속하세요.")
 		btn := tx("Continue", "계속")
 		if theme.Login != nil {
@@ -927,8 +927,12 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 			execAdminTpl("alert", map[string]any{"Tone": "warning", "Content": tx("Example warning message", "경고 메시지 예시")})
 		bodyHTML = `<form aria-disabled="true">` + string(emailField) + string(passwordField) + string(submitBtn) + `<div class="ui-stack">` + string(alertsHTML) + `</div></form>`
 	}
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel"><p class="auth-eyebrow">%s</p><h1>%s</h1><p class="auth-intro">%s</p>%s</main></body></html>`,
+	eyebrowHTML := ""
+	if eyebrow != "" {
+		eyebrowHTML = `<p class="auth-eyebrow">` + template.HTMLEscapeString(eyebrow) + `</p>`
+	}
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel">%s<h1>%s</h1><p class="auth-intro">%s</p>%s</main></body></html>`,
 		lang, mode, head.String(), template.HTMLEscapeString(u.basePath), themeLink, mode, lockup.String(),
-		template.HTMLEscapeString(eyebrow), template.HTMLEscapeString(title), template.HTMLEscapeString(desc), bodyHTML,
+		eyebrowHTML, template.HTMLEscapeString(title), template.HTMLEscapeString(desc), bodyHTML,
 	)
 }
