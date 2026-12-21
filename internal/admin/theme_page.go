@@ -778,15 +778,22 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		usedLangs[opt.Code] = true
 	}
 	var copyBlocks bytes.Buffer
-	copyRow := func(id, name, label, val string) string {
+	copyRow := func(id, name, label, val, placeholder string) string {
 		return fmt.Sprintf(`<div class="theme-copy-row"><label class="theme-copy-row-label" for="%s">%s</label>%s</div>`,
 			template.HTMLEscapeString(id+"-ctrl"),
 			template.HTMLEscapeString(label),
-			execTpl("input", map[string]any{"ID": id + "-ctrl", "Name": name, "Value": val}),
+			execTpl("input", map[string]any{"ID": id + "-ctrl", "Name": name, "Value": val, "Placeholder": placeholder}),
 		)
+	}
+	copyPlaceholders := func(code string) (string, string, string) {
+		if code == "ko" {
+			return "로그인", "계정 정보를 입력해 계속하세요.", "계속"
+		}
+		return "Sign in", "Enter your account details to continue.", "Continue"
 	}
 	for _, opt := range copyLangs {
 		c := copyMap[opt.Code]
+		phTitle, phDesc, phBtn := copyPlaceholders(opt.Code)
 		badge := execTpl("badge", map[string]any{"Text": opt.Code, "Variant": "secondary"})
 		removeBtn := template.HTML("")
 		if !i18n.IsSupportedLanguage(opt.Code) {
@@ -799,9 +806,9 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			template.HTMLEscapeString(opt.Label),
 			badge,
 			removeBtn,
-			copyRow("copy-"+opt.Code+"-title", "copy_"+opt.Code+"_title", text("Title", "제목"), c.Title),
-			copyRow("copy-"+opt.Code+"-desc", "copy_"+opt.Code+"_description", text("Description", "설명"), c.Description),
-			copyRow("copy-"+opt.Code+"-btn", "copy_"+opt.Code+"_button", text("Button", "버튼"), c.Button),
+			copyRow("copy-"+opt.Code+"-title", "copy_"+opt.Code+"_title", text("Title", "제목"), c.Title, phTitle),
+			copyRow("copy-"+opt.Code+"-desc", "copy_"+opt.Code+"_description", text("Description", "설명"), c.Description, phDesc),
+			copyRow("copy-"+opt.Code+"-btn", "copy_"+opt.Code+"_button", text("Button", "버튼"), c.Button, phBtn),
 		)
 	}
 	addOpts := make([]map[string]any, 0, len(knownThemeLanguages))
@@ -812,12 +819,9 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	}
 	addLangRow := ""
 	if len(addOpts) > 0 {
-		addLangRow = fmt.Sprintf(`<div class="theme-copy-add-form">%s%s</div>`,
-			execTpl("field", map[string]any{
-				"ID": "copy-add-lang", "For": "copy-add-lang-ctrl",
-				"Label": text("Add language", "언어 추가"), "HideOptional": true,
-				"Body": execTpl("select", map[string]any{"ID": "copy-add-lang-ctrl", "Name": "lang_code", "Options": addOpts}),
-			}),
+		addLangRow = fmt.Sprintf(`<div class="theme-copy-add-form"><label class="theme-copy-row-label" for="copy-add-lang-ctrl">%s</label><div class="theme-copy-add-controls">%s%s</div></div>`,
+			template.HTMLEscapeString(text("Add language", "언어 추가")),
+			execTpl("select", map[string]any{"ID": "copy-add-lang-ctrl", "Name": "lang_code", "Options": addOpts}),
 			execTpl("button", map[string]any{"Type": "submit", "Name": "copy_add", "Value": "1", "Label": text("Add", "추가"), "Variant": "outline"}),
 		)
 	}
@@ -831,8 +835,9 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 				fieldNumber("card-width", "card_width", text("Card width (px, 320–640)", "카드 너비 (px, 320–640)"), strconv.Itoa(displayCardWidth), "320", "640", "10", ""),
 		) + `</div>`),
 	}) + execTpl("card", map[string]any{
-		"Title": text("Login copy (multi-language)", "로그인 문구 (다국어)"),
-		"Body":  template.HTML(`<div class="theme-copy-langs">` + copyBlocks.String() + `</div>` + addLangRow),
+		"Title":       text("Login copy (multi-language)", "로그인 문구 (다국어)"),
+		"Description": text("Customize the title, description, and button text shown on the sign-in screen. Leave blank to use the default copy.", "로그인 화면의 제목, 설명, 버튼 문구를 언어별로 수정합니다. 비워 두면 기본 문구가 표시됩니다."),
+		"Body":        template.HTML(`<div class="theme-copy-langs">` + copyBlocks.String() + `</div>` + addLangRow),
 	})
 
 	var mainBuf bytes.Buffer
