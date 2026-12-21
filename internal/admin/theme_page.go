@@ -206,6 +206,16 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 		if r.Form.Has("card_width") {
 			if cw := strings.TrimSpace(r.FormValue("card_width")); cw != "" {
 				if n, convErr := strconv.Atoi(cw); convErr == nil {
+					if n != 0 && (n < 320 || n > 640) {
+						if r.Header.Get("X-Requested-With") == "fetch" {
+							w.Header().Set("Content-Type", "application/json")
+							w.WriteHeader(http.StatusBadRequest)
+							fmt.Fprintf(w, `{"ok":false,"error":%q}`, "Card width must be 320–640px.")
+							return
+						}
+						u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Card width must be 320–640px.")
+						return
+					}
 					loaded.Login.CardWidth = n
 				}
 			} else {
@@ -593,6 +603,10 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if _, err := strconv.Atoi(borderRadiusNum); err != nil {
 		borderRadiusNum = "5"
 	}
+	displayCardWidth := cardWidth
+	if displayCardWidth == 0 {
+		displayCardWidth = 420
+	}
 	copyPanel := execTpl("card", map[string]any{
 		"Title": text("Brand & layout", "브랜드 및 레이아웃"),
 		"Body": template.HTML(`<div class="theme-palette-grid">` + string(
@@ -600,7 +614,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 				fieldSelect("font-family", "font_family", text("Font family", "글꼴"), selectedFont, fontOpts, "")+
 				fieldNumber("border-radius", "border_radius", text("Border radius (px)", "모서리 둥글기 (px)"), borderRadiusNum, "0", "32", "1", "")+
 				fieldSelect("logo-alignment", "logo_alignment", text("Logo alignment", "로고 정렬"), selectedAlign, alignOpts, "")+
-				fieldNumber("card-width", "card_width", text("Card width (px, 0 for default)", "카드 너비 (px, 기본값 0)"), strconv.Itoa(cardWidth), "0", "640", "10", ""),
+				fieldNumber("card-width", "card_width", text("Card width (px, 320–640)", "카드 너비 (px, 320–640)"), strconv.Itoa(displayCardWidth), "320", "640", "10", ""),
 		) + `</div>`),
 	}) + execTpl("card", map[string]any{
 		"Title": text("Login copy (English / 한국어)", "로그인 문구 (English / 한국어)"),
