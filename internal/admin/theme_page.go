@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
@@ -387,6 +388,71 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			"Body":         execTpl("input", map[string]any{"ID": id + "-ctrl", "Name": name, "Value": val}),
 		})
 	}
+	fieldSelect := func(id, name, label, val string, opts []map[string]any, desc string) template.HTML {
+		return execTpl("field", map[string]any{
+			"ID":           id,
+			"For":          id + "-ctrl",
+			"Label":        label,
+			"HideOptional": true,
+			"Description":  desc,
+			"Body":         execTpl("select", map[string]any{"ID": id + "-ctrl", "Name": name, "Value": val, "Options": opts}),
+		})
+	}
+	hslToHex := func(vals []uint16) string {
+		if len(vals) != 3 {
+			return "#888888"
+		}
+		h := math.Mod(float64(vals[0]), 360)
+		if h < 0 {
+			h += 360
+		}
+		s := math.Max(0, math.Min(100, float64(vals[1]))) / 100
+		l := math.Max(0, math.Min(100, float64(vals[2]))) / 100
+		c := (1 - math.Abs(2*l-1)) * s
+		x := c * (1 - math.Abs(math.Mod(h/60, 2)-1))
+		m := l - c/2
+		var r, g, b float64
+		switch {
+		case h < 60:
+			r, g, b = c, x, 0
+		case h < 120:
+			r, g, b = x, c, 0
+		case h < 180:
+			r, g, b = 0, c, x
+		case h < 240:
+			r, g, b = 0, x, c
+		case h < 300:
+			r, g, b = x, 0, c
+		default:
+			r, g, b = c, 0, x
+		}
+		clamp := func(v float64) int {
+			return int(math.Round(math.Max(0, math.Min(1, v+m)) * 255))
+		}
+		return fmt.Sprintf("#%02x%02x%02x", clamp(r), clamp(g), clamp(b))
+	}
+	colorHex := func(raw string) string {
+		s := strings.TrimSpace(raw)
+		if len(s) == 7 && s[0] == '#' {
+			return s
+		}
+		return "#181613"
+	}
+	fieldColorHSL := func(id, name, label string, val []uint16) template.HTML {
+		picker := execTpl("color-picker", map[string]any{
+			"ID":    id + "-picker",
+			"Name":  name + "_hex",
+			"Value": hslToHex(val),
+		})
+		ctrl := execTpl("input", map[string]any{"ID": id + "-ctrl", "Name": name, "Value": hslStr(val)})
+		return execTpl("field", map[string]any{
+			"ID":           id,
+			"For":          id + "-ctrl",
+			"Label":        label,
+			"HideOptional": true,
+			"Body":         template.HTML(fmt.Sprintf(`<div class="theme-color-row">%s%s</div>`, picker, ctrl)),
+		})
+	}
 	hslFields := func(prefix string, v branding.ThemeCSS) template.HTML {
 		var b bytes.Buffer
 		for _, pair := range []struct {
@@ -402,21 +468,46 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			{"approved", text("Approved (H S L, optional)", "승인/성공 (H S L, 선택)"), v.Approved},
 			{"warning", text("Warning (H S L, optional)", "경고 (H S L, 선택)"), v.Warning},
 		} {
-			b.WriteString(string(fieldInput(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, hslStr(pair.Val), "")))
+			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val)))
 		}
-		b.WriteString(string(fieldInput(prefix+"-btn-text", prefix+"_btn_text", text("Button text color", "버튼 텍스트 색상"), v.BtnText, "")))
+		btnPicker := execTpl("color-picker", map[string]any{
+			"ID":    prefix + "-btn-text-picker",
+			"Name":  prefix + "_btn_text_hex",
+			"Value": colorHex(v.BtnText),
+		})
+		btnCtrl := execTpl("input", map[string]any{"ID": prefix + "-btn-text-ctrl", "Name": prefix + "_btn_text", "Value": v.BtnText})
+		b.WriteString(string(execTpl("field", map[string]any{
+			"ID":           prefix + "-btn-text",
+			"For":          prefix + "-btn-text-ctrl",
+			"Label":        text("Button text color", "버튼 텍스트 색상"),
+			"HideOptional": true,
+			"Body":         template.HTML(fmt.Sprintf(`<div class="theme-color-row">%s%s</div>`, btnPicker, btnCtrl)),
+		})))
 		return template.HTML(b.String())
 	}
 
 	colorsPanel := execTpl("card", map[string]any{"Title": text("Light palette", "라이트 팔레트"), "Body": hslFields("light", theme.Light)}) +
 		execTpl("card", map[string]any{"Title": text("Dark palette", "다크 팔레트"), "Body": hslFields("dark", theme.Dark)})
 
+	fontOpts := []map[string]any{
+		{"Value": "", "Label": text("Default", "기본값")},
+		{"Value": "system", "Label": "System"},
+		{"Value": "geist", "Label": "Geist"},
+		{"Value": "pretendard", "Label": "Pretendard"},
+		{"Value": "inter", "Label": "Inter"},
+		{"Value": "mono", "Label": "Monospace"},
+	}
+	alignOpts := []map[string]any{
+		{"Value": "", "Label": text("Default", "기본값")},
+		{"Value": "start", "Label": text("Start (Left)", "왼쪽")},
+		{"Value": "center", "Label": text("Center", "가운데")},
+	}
 	copyPanel := execTpl("card", map[string]any{
 		"Title": text("Brand & layout", "브랜드 및 레이아웃"),
 		"Body": fieldInput("brand-name", "brand_name", text("Brand name", "브랜드 이름"), theme.BrandName, "") +
-			fieldInput("font-family", "font_family", text("Font family", "글꼴"), theme.FontFamily, text("default, system, geist, pretendard, inter, or mono", "default, system, geist, pretendard, inter, mono")) +
+			fieldSelect("font-family", "font_family", text("Font family", "글꼴"), theme.FontFamily, fontOpts, "") +
 			fieldInput("border-radius", "border_radius", text("Border radius", "모서리 둥글기"), theme.BorderRadius, "") +
-			fieldInput("logo-alignment", "logo_alignment", text("Logo alignment", "로고 정렬"), logoAlign, text("start or center", "start 또는 center")) +
+			fieldSelect("logo-alignment", "logo_alignment", text("Logo alignment", "로고 정렬"), logoAlign, alignOpts, "") +
 			fieldInput("card-width", "card_width", text("Card width (0 for default)", "카드 너비 (기본값 0)"), strconv.Itoa(cardWidth), ""),
 	}) + execTpl("card", map[string]any{
 		"Title": text("Login copy (English / 한국어)", "로그인 문구 (English / 한국어)"),
