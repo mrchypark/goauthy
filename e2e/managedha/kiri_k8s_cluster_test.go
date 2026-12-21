@@ -640,7 +640,7 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	chart := filepath.Join(moduleDir, "deploy", "helm", "rhiza-operator")
 	k.operatorInstalled = true
 	install := k.helmArgs("install", "rhiza", chart, "--wait", "--timeout", "2m")
-	const pinnedRhizaOperatorImage = "ghcr.io/mrchypark/rhiza-operator@sha256:de6a25bfe9bb4778d0dfbf67ba2d319dab3fa681564386d5b10b90edd150a06a"
+	const pinnedRhizaOperatorImage = "ghcr.io/mrchypark/rhiza-operator@sha256:22d67207b08f823ea8af599318515c547615377d8687cbb5cdfdd555dfd5be1f"
 	opImg := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_OPERATOR_IMAGE"))
 	if k.guarded {
 		if opImg != "" {
@@ -656,7 +656,7 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 				install = append(install, "--set-string", "image.repository="+repo, "--set-string", "image.tag="+tag)
 			}
 		} else {
-			install = append(install, "--set-string", "image.tag=v0.48.7@sha256:de6a25bfe9bb4778d0dfbf67ba2d319dab3fa681564386d5b10b90edd150a06a")
+			install = append(install, "--set-string", "image.tag=v0.49.1@sha256:22d67207b08f823ea8af599318515c547615377d8687cbb5cdfdd555dfd5be1f")
 		}
 	}
 	runCmdOut(k.t, 150*time.Second, k.root, "helm", install...)

@@ -39,7 +39,7 @@ func TestGuardProbeRouting(t *testing.T) {
 func TestGuardRejectsUnmanagedStartup(t *testing.T) {
 	_, err := openAppStorageWithEnv(t.Context(), rhiza.Config{}, false, func(k string) string {
 		if k == operator.GenerationGuardEnv {
-			return operator.GuardOnlyVersion
+			return operator.BeforeAckVersion
 		}
 		return ""
 	})

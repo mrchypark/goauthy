@@ -415,10 +415,10 @@ github.com/mrchypark/elysdui v0.23.1 h1:c5R9zz62K98gOOBohf0A5+03ZI1+rqR+azURorja
 github.com/mrchypark/elysdui v0.23.1/go.mod h1:hY215nJF85Xjy2CvDdMYvkE4nFXXAeCuYorq9VQjvrM=
 github.com/mrchypark/fosite v0.49.0-goauthy.1 h1:qmX+A4WsDTlMdKYIYG5MjGffBykXH1iuIZebOqj7xBg=
 github.com/mrchypark/fosite v0.49.0-goauthy.1/go.mod h1:ZvPcG+J72oeyT6IJEKNrmmdDwIt/xx9sYp79yj/ulmY=
-github.com/mrchypark/latticedb-go v0.17.0 h1:rImzfYMYGuFG5DqaNJZCuPUxWA+WE8e13C0iIxrRgUE=
-github.com/mrchypark/latticedb-go v0.17.0/go.mod h1:0lE7Ig+DYuVRHocNZLNlvAmIEq3xvyJQXIfh83CbHkM=
-github.com/mrchypark/rhiza v0.48.7 h1:uphKn40bfrUwFXBMsXbLTZv4FFhZSpaqKRbCHrBmOmc=
-github.com/mrchypark/rhiza v0.48.7/go.mod h1:f+pWSGbqIQE9eOb0xWhGmbQNvWfhrdeHtQVzMqauWDY=
+github.com/mrchypark/latticedb-go v0.17.2 h1:G8rLHnbr2UMM45T3EzZ4AJPIuT4WLWSCuAcdjjKP1FY=
+github.com/mrchypark/latticedb-go v0.17.2/go.mod h1:m/w+Veg+JhzPDccZ0vkOzwZnihYzIZn56g2UFaNmPBI=
+github.com/mrchypark/rhiza v0.49.1 h1:JDJc/J54W5JspvnI48vlQImgaQTbbVtik0WlJUfnAcY=
+github.com/mrchypark/rhiza v0.49.1/go.mod h1:5qlSN/98hmq0KTzdpUXe/Pj+JJai2iNNa8nnVXRwpl0=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
 github.com/mwitkow/go-conntrack v0.0.0-20190716064945-2f068394615f h1:KUppIJq7/+SVif2QVs3tOP0zanoHgBEVAwHxUSIzRqU=
@@ -488,8 +488,8 @@ github.com/prometheus/procfs v0.23.0 h1:ad+S6FTkzwaMgacKLM5h6bNKExS+DMH0YiUwXItH
 github.com/prometheus/procfs v0.23.0/go.mod h1:3AVXO0FqLafyYFU/V/IQRZlC8Rgqz8Dm/x6pKLK+RIk=
 github.com/quic-go/go-ossfuzz-seeds v0.1.0 h1:APacT+iIaNF6fd8AGEiN3bT/Jtkd2jz4v4TzM7MFjy0=
 github.com/quic-go/go-ossfuzz-seeds v0.1.0/go.mod h1:3IOHRbJIc+L6YKMwfDtJAM9Vj9k0YY4muhuyUYk5tbk=
-github.com/quic-go/quic-go v0.66.0 h1:NCsBBGZrI2HZC6aKt4I89T5i4Crt39EYNqkh0w2Wgmg=
-github.com/quic-go/quic-go v0.66.0/go.mod h1:RAro2j2yN9a9EiPACLHT9IB2NXCvGQmmo/alT0yYI0w=
+github.com/quic-go/quic-go v0.67.0 h1:Hkbp3hI0oyGE3yAo/+HlqLNnxhoxwdW397waplyrXCQ=
+github.com/quic-go/quic-go v0.67.0/go.mod h1:EsGfq90HtWYx4/Spn8YTmFdqUXf0XeyR9nsm+Yz4/LU=
 github.com/rogpeppe/go-internal v1.3.0/go.mod h1:M8bDsm7K2OlrFYOpmOWEs/qY81heoFRclV5y23lUDJ4=
 github.com/rogpeppe/go-internal v1.9.0/go.mod h1:WtVeX8xhTBvf0smdhujwtBcq4Qrzq/fJaraNFVN+nFs=
 github.com/rogpeppe/go-internal v1.16.0 h1:O9DK+vNMDVGLr2BeZqmpLeMjiMNkuXfcqntWbZV6S5g=
