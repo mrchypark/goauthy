@@ -1278,8 +1278,8 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 			"ID": "preview-password", "For": "preview-password-input", "Label": sc("login", "password_label", "Password", "비밀번호"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-password-input", "Type": "password", "Value": "sample-password", "Disabled": true}),
 		})
-		submitBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": btn, "Variant": "primary", "Disabled": true})
-		passkeyBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("login", "passkey_button", "Sign in with a passkey", "패스키로 로그인"), "Variant": "secondary", "Disabled": true})
+		submitBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": btn, "Variant": "primary"})
+		passkeyBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("login", "passkey_button", "Sign in with a passkey", "패스키로 로그인"), "Variant": "secondary"})
 		alertsHTML := execAdminTpl("alert", map[string]any{"Tone": "error", "Content": tx("Example error message", "오류 메시지 예시")}) +
 			execAdminTpl("alert", map[string]any{"Tone": "success", "Content": tx("Example approved message", "승인/성공 메시지 예시")}) +
 			execAdminTpl("alert", map[string]any{"Tone": "warning", "Content": tx("Example warning message", "경고 메시지 예시")})
