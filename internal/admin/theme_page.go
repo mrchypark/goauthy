@@ -849,14 +849,14 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			Key, Label string
 			Val        []uint16
 		}{
-			{"text", text("Body text", "본문 텍스트"), v.Text},
-			{"text_high", text("Strong text", "강조 텍스트"), v.TextHigh},
-			{"bg", text("Background", "배경"), v.Bg},
-			{"bg_high", text("Raised background", "카드 배경"), v.BgHigh},
-			{"action", text("Action", "액션"), v.Action},
-			{"error", text("Error", "오류"), v.Error},
-			{"approved", text("Approved (optional)", "승인/성공 (선택)"), v.Approved},
-			{"warning", text("Warning (optional)", "경고 (선택)"), v.Warning},
+			{"text", text("Secondary text", "보조 글자"), v.Text},
+			{"text_high", text("Primary text", "제목·본문 글자"), v.TextHigh},
+			{"bg", text("Page background", "페이지 배경"), v.Bg},
+			{"bg_high", text("Card background", "입력·카드 배경"), v.BgHigh},
+			{"action", text("Button background", "버튼 배경"), v.Action},
+			{"error", text("Error alert", "오류 알림"), v.Error},
+			{"approved", text("Success alert (optional)", "성공 알림 (선택)"), v.Approved},
+			{"warning", text("Warning alert (optional)", "경고 알림 (선택)"), v.Warning},
 		} {
 			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val)))
 		}
@@ -870,7 +870,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		b.WriteString(string(execTpl("field", map[string]any{
 			"ID":           prefix + "-btn-text",
 			"For":          prefix + "-btn-text-ctrl",
-			"Label":        text("Button text", "버튼 텍스트"),
+			"Label":        text("Button text", "버튼 글자"),
 			"HideOptional": true,
 			"Body":         template.HTML(fmt.Sprintf(`<div class="theme-color-row">%s%s</div>`, btnPicker, btnCtrl)),
 		})))
