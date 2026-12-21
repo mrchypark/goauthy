@@ -14,6 +14,7 @@ import (
 func TestConnectionUseGrantCatalog(t *testing.T) {
 	components := openapi3.NewComponents()
 	components.Schemas = openapi3.Schemas{}
+	components.SecuritySchemes = testOpenAPISecuritySchemes()
 	doc := &openapi3.T{OpenAPI: "3.0.3", Info: &openapi3.Info{Title: "test", Version: "test"}, Paths: openapi3.NewPaths(), Components: &components}
 	if err := addConnectionUseGrantOperations(doc); err != nil {
 		t.Fatal(err)
@@ -322,6 +323,7 @@ func TestConnectionUseGrantCatalog(t *testing.T) {
 func TestConnectionHandoffReviewMatchesSaaSPublicJSON(t *testing.T) {
 	components := openapi3.NewComponents()
 	components.Schemas = openapi3.Schemas{}
+	components.SecuritySchemes = testOpenAPISecuritySchemes()
 	doc := &openapi3.T{OpenAPI: "3.0.3", Info: &openapi3.Info{Title: "test", Version: "test"}, Paths: openapi3.NewPaths(), Components: &components}
 	if err := addConnectionUseGrantOperations(doc); err != nil {
 		t.Fatal(err)

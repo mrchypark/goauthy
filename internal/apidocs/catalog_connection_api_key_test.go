@@ -8,7 +8,7 @@ import (
 )
 
 func TestConnectionAPIKeyCatalogContract(t *testing.T) {
-	doc := &openapi3.T{OpenAPI: "3.0.3", Info: &openapi3.Info{Title: "test", Version: "test"}, Paths: openapi3.NewPaths(), Components: &openapi3.Components{Schemas: openapi3.Schemas{}}}
+	doc := &openapi3.T{OpenAPI: "3.0.3", Info: &openapi3.Info{Title: "test", Version: "test"}, Paths: openapi3.NewPaths(), Components: &openapi3.Components{Schemas: openapi3.Schemas{}, SecuritySchemes: testOpenAPISecuritySchemes()}}
 	if err := addConnectionAPIKeyOperations(doc); err != nil {
 		t.Fatal(err)
 	}
