@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/branding"
 	"github.com/mrchypark/goauthy/internal/i18n"
 	"github.com/mrchypark/goauthy/internal/ui"
@@ -16,7 +17,7 @@ import (
 	"strings"
 )
 
-//go:embed admin.html admin.css locale.js module_locale.js elysdui.js admin.js dashboard.js catalog.js sessions.js collections.js login_collections.js clients.js themes.js providers.js login_providers.js blacklist.js events.js templates.js
+//go:embed admin.html theme_page.html admin.css locale.js module_locale.js elysdui.js admin.js dashboard.js catalog.js sessions.js collections.js login_collections.js clients.js themes.js providers.js login_providers.js blacklist.js events.js templates.js
 var uiFS embed.FS
 
 var adminShellMessages = map[string]string{
@@ -84,6 +85,10 @@ type UI struct {
 	csrf         CSRFTokenProvider
 	templates    EmailTemplateProvider
 	brand        func(context.Context) (branding.Brand, error)
+	themes       *branding.ThemeStore
+	logos        *branding.ClientLogoStore
+	apiKeys      *apikey.Store
+	csrfToken    func(*http.Request) string
 }
 
 func NewUI(browserAdmin BrowserAdministrator) (*UI, error) {
@@ -126,7 +131,13 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
-	if r == nil || r.URL == nil || r.Method != http.MethodGet {
+	if r == nil || r.URL == nil {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	clientID, isGlobal, isThemeRoute := parseThemeEditorRoute(r.URL.Path)
+	isThemePreview := r.URL.Path == "/auth/v1/admin/theme-preview"
+	if r.Method != http.MethodGet && !(u.themes != nil && isThemeRoute && r.Method == http.MethodPost) {
 		w.Header().Set("Allow", http.MethodGet)
 		w.WriteHeader(http.StatusMethodNotAllowed)
 		return
@@ -143,9 +154,21 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if htmlPage {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	}
-	if !u.browserAdmin(w, authRequest, false) {
-		if htmlPage {
+	if !u.browserAdmin(w, authRequest, r.Method == http.MethodPost) {
+		if htmlPage && r.Method == http.MethodGet {
 			renderAccessPage(w, r, u.basePath, branding.ResolveOptional(r.Context(), u.brand))
+		}
+		return
+	}
+	if u.themes != nil && isThemePreview && r.Method == http.MethodGet {
+		u.handleThemePreview(w, r)
+		return
+	}
+	if u.themes != nil && isThemeRoute {
+		if r.Method == http.MethodPost {
+			u.handleThemeEditor(w, authRequest, clientID, isGlobal)
+		} else {
+			u.handleThemeEditor(w, r, clientID, isGlobal)
 		}
 		return
 	}

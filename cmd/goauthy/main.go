@@ -943,6 +943,7 @@ func run() (err error) {
 		loginLocationSender.SetThemeResolver(themeStore.GetGlobal)
 	}
 	adminUI.SetCSRFTokenProvider(adminCSRFTokenProvider(issuer))
+	adminUI.SetThemeEditor(themeStore, clientLogoStore, apiKeyStore, adminCSRFTokenValue(issuer))
 	emailTemplatesFile := os.Getenv("GOAUTHY_EMAIL_TEMPLATES_FILE")
 	emailTemplates, tplErr := recovery.LoadEmailTemplates(emailTemplatesFile)
 	if tplErr != nil && emailTemplatesFile != "" {

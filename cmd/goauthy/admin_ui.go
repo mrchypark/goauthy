@@ -31,3 +31,21 @@ func adminCSRFTokenProvider(issuer string) admin.CSRFTokenProvider {
 		return json.NewEncoder(w).Encode(map[string]string{"token": token}) == nil
 	}
 }
+
+func adminCSRFTokenValue(issuer string) func(*http.Request) string {
+	name, nameErr := browser.CookieName(issuer)
+	return func(r *http.Request) string {
+		if nameErr != nil || r == nil {
+			return ""
+		}
+		cookie, err := r.Cookie(name)
+		if err != nil {
+			return ""
+		}
+		token, err := browser.DeriveCSRFToken(cookie.Value)
+		if err != nil {
+			return ""
+		}
+		return token
+	}
+}

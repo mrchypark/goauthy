@@ -1,0 +1,165 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/png"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"net/textproto"
+	"net/url"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/mrchypark/goauthy/internal/apikey"
+	"github.com/mrchypark/goauthy/internal/branding"
+	"github.com/mrchypark/goauthy/internal/storage"
+	"github.com/mrchypark/rhiza"
+)
+
+func testPNGBytes(t *testing.T, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 96, 96))
+	for y := range 96 {
+		for x := range 96 {
+			img.Set(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func TestServerRenderedElysduiThemeEditorAndDualLogo(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db, err := rhiza.Open(ctx, rhiza.Config{NodeID: "node-1", DataDir: filepath.Join(t.TempDir(), "db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	if err := storage.Migrate(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	themes, err := branding.NewThemeStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	logos, err := branding.NewClientLogoStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := apikey.NewStore(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui, err := NewUI(func(w http.ResponseWriter, r *http.Request, requireCSRF bool) bool {
+		if requireCSRF && r.FormValue("csrf_token") != "ok-csrf" {
+			http.Error(w, "Forbidden", http.StatusForbidden)
+			return false
+		}
+		return true
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui.SetThemeEditor(themes, logos, keys, func(*http.Request) string { return "ok-csrf" })
+
+	// 1. GET renders real elysdui v0.23.1 layout/components without app.js/themes.js.
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/auth/v1/admin/branding", nil)
+	req.Header.Set("Accept", "text/html")
+	ui.ServeHTTP(rec, req)
+	body := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET branding status=%d body=%s", rec.Code, body)
+	}
+	for _, want := range []string{
+		`data-ui-component="app-shell"`,
+		`class="ely-app-sidebar"`,
+		`data-ui-component="app-toolbar"`,
+		`class="ui-breadcrumb"`,
+		`data-ui-component="tabs"`,
+		`data-ui-component="file-dropzone"`,
+		`class="ui-card"`,
+		`data-slot="field"`,
+		`name="csrf_token" value="ok-csrf"`,
+		`/auth/v1/admin/theme-preview`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("theme editor HTML missing %q", want)
+		}
+	}
+	for _, forbidden := range []string{`app.js`, `themes.js`, `unsafe-inline`, `unsafe-eval`} {
+		if strings.Contains(body, forbidden) || strings.Contains(rec.Header().Get("Content-Security-Policy"), forbidden) {
+			t.Fatalf("theme editor response unexpectedly contained %q", forbidden)
+		}
+	}
+	if csp := rec.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "form-action 'self'") {
+		t.Fatalf("expected form-action 'self' in CSP, got %q", csp)
+	}
+
+	// 2. POST save theme persists brand_name via PRG redirect.
+	form := url.Values{
+		"csrf_token":  {"ok-csrf"},
+		"action":      {"save"},
+		"brand_name":  {"Acme ID"},
+		"font_family": {"geist"},
+		"border_radius": {"8px"},
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/auth/v1/admin/branding", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	ui.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "status=saved") {
+		t.Fatalf("POST save status=%d loc=%q body=%s", rec.Code, rec.Header().Get("Location"), rec.Body.String())
+	}
+	saved, err := themes.GetGlobal(ctx)
+	if err != nil || saved.BrandName != "Acme ID" {
+		t.Fatalf("saved theme=%+v err=%v", saved, err)
+	}
+
+	// 3. POST light & dark logo upload via multipart form.
+	for _, variant := range []string{"light", "dark"} {
+		var mp bytes.Buffer
+		mw := multipart.NewWriter(&mp)
+		_ = mw.WriteField("csrf_token", "ok-csrf")
+		_ = mw.WriteField("action", "logo-upload")
+		_ = mw.WriteField("variant", variant)
+		h := make(textproto.MIMEHeader)
+		h.Set("Content-Disposition", `form-data; name="file"; filename="logo.png"`)
+		h.Set("Content-Type", "image/png")
+		pw, err := mw.CreatePart(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := color.RGBA{R: 20, G: 40, B: 60, A: 255}
+		if variant == "dark" {
+			c = color.RGBA{R: 240, G: 240, B: 240, A: 255}
+		}
+		_, _ = pw.Write(testPNGBytes(t, c))
+		_ = mw.Close()
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodPost, "/auth/v1/admin/branding", &mp)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		ui.ServeHTTP(rec, req)
+		if rec.Code != http.StatusSeeOther || !strings.Contains(rec.Header().Get("Location"), "status=logo-saved") {
+			t.Fatalf("POST logo-upload (%s) status=%d loc=%q body=%s", variant, rec.Code, rec.Header().Get("Location"), rec.Body.String())
+		}
+	}
+
+	// 4. GET preview iframe includes both light & dark goauthy-brand logos.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/auth/v1/admin/theme-preview?mode=dark&lang=ko", nil)
+	ui.ServeHTTP(rec, req)
+	preview := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(preview, "client-login-logo--light") || !strings.Contains(preview, "client-login-logo--dark") || !strings.Contains(preview, "variant=dark") {
+		t.Fatalf("preview status=%d body=%s", rec.Code, preview)
+	}
+}
