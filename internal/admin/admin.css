@@ -183,6 +183,18 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 .theme-email-templates h2{margin:0;font-size:16px}
 .theme-email-templates>p,.theme-email-templates .toolbar{margin:0}
 .theme-preview iframe{display:block;width:100%;height:760px;border:1px solid var(--color-line);border-radius:10px;background:var(--surface)}
+.theme-preview-list{display:grid;gap:20px}
+.theme-preview-item{display:grid;gap:8px;min-width:0}
+.theme-preview-item-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.theme-preview-item-head h4{margin:0;font-size:13px;font-weight:600;color:var(--color-ink)}
+.theme-preview-item iframe[data-screen="login"]{height:700px}
+.theme-preview-item iframe[data-screen="passkey"]{height:420px}
+.theme-preview-item iframe[data-screen="otp"]{height:480px}
+.theme-preview-item iframe[data-screen="register"]{height:560px}
+.theme-preview-item iframe[data-screen="password_reset"]{height:460px}
+.theme-preview-item iframe[data-screen="consent"]{height:540px}
+.theme-preview-item iframe[data-screen="device"]{height:460px}
+.theme-preview-item iframe[data-screen="profile"]{height:500px}
 .theme-preview .hint{margin-top:10px}
 .theme-workspace .actions{flex-wrap:wrap}
 .theme-actions{padding-top:0;margin-bottom:20px}

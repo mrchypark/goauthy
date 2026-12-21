@@ -1,6 +1,6 @@
 (() => {
   const statusEl = document.getElementById('theme-autosave-status');
-  const frame = document.querySelector('.theme-preview-frame');
+  const frames = () => document.querySelectorAll('.theme-preview-frame');
   const isKo = document.documentElement.lang === 'ko';
   const msg = (en, ko) => isKo ? ko : en;
   const setStatus = (text, tone) => {
@@ -34,11 +34,12 @@
           return;
         }
         setStatus(msg('Saved', '저장됨'), 'success');
-        if (frame) {
+        const ts = String(Date.now());
+        frames().forEach(frame => {
           const u = new URL(frame.src, location.href);
-          u.searchParams.set('t', String(Date.now()));
+          u.searchParams.set('t', ts);
           frame.src = u.pathname + u.search;
-        }
+        });
       } catch (err) {
         setStatus(msg('Save failed', '저장 실패') + (err && err.message ? ': ' + err.message : ''), 'error');
       }

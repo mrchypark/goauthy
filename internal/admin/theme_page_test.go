@@ -170,13 +170,18 @@ func TestServerRenderedElysduiThemeEditorAndDualLogo(t *testing.T) {
 		}
 	}
 
-	// 5. GET preview iframe includes both light & dark goauthy-brand logos.
-	rec = httptest.NewRecorder()
-	req = httptest.NewRequest(http.MethodGet, "/auth/v1/admin/theme-preview?mode=dark&lang=ko", nil)
-	ui.ServeHTTP(rec, req)
-	preview := rec.Body.String()
-	if rec.Code != http.StatusOK || !strings.Contains(preview, "client-login-logo--light") || !strings.Contains(preview, "client-login-logo--dark") || !strings.Contains(preview, "variant=dark") {
-		t.Fatalf("preview status=%d body=%s", rec.Code, preview)
+	// 5. GET preview iframe includes both light & dark goauthy-brand logos and all auth screens render.
+	for _, screen := range themePreviewScreens {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "/auth/v1/admin/theme-preview?screen="+screen.ID+"&mode=dark&lang=ko", nil)
+		ui.ServeHTTP(rec, req)
+		preview := rec.Body.String()
+		if rec.Code != http.StatusOK || !strings.Contains(preview, "client-login-logo--light") || !strings.Contains(preview, "client-login-logo--dark") || !strings.Contains(preview, "variant=dark") {
+			t.Fatalf("preview screen=%s status=%d body=%s", screen.ID, rec.Code, preview)
+		}
+		if !strings.Contains(afterUpload, `data-screen="`+screen.ID+`"`) {
+			t.Fatalf("branding page missing preview screen %q", screen.ID)
+		}
 	}
 
 	// 5. Phase 2: /auth/v1/admin/dashboard uses elysdui app-shell, grid, stat-card, card without app.js.

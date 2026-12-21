@@ -48,6 +48,23 @@ func parseThemeEditorRoute(path string) (clientID string, isGlobal bool, ok bool
 	return "", false, false
 }
 
+type themePreviewScreen struct {
+	ID      string
+	LabelEN string
+	LabelKO string
+}
+
+var themePreviewScreens = []themePreviewScreen{
+	{ID: "login", LabelEN: "Sign in", LabelKO: "로그인"},
+	{ID: "passkey", LabelEN: "Passkey verification", LabelKO: "패스키 확인"},
+	{ID: "otp", LabelEN: "Two-step verification (OTP / TOTP)", LabelKO: "2단계 인증 (OTP / TOTP)"},
+	{ID: "register", LabelEN: "Create account", LabelKO: "계정 만들기"},
+	{ID: "password_reset", LabelEN: "Password reset", LabelKO: "비밀번호 재설정"},
+	{ID: "consent", LabelEN: "Review access (Consent)", LabelKO: "접근 권한 검토 (Consent)"},
+	{ID: "device", LabelEN: "Device verification", LabelKO: "기기 코드 확인"},
+	{ID: "profile", LabelEN: "Update profile", LabelKO: "프로필 업데이트"},
+}
+
 func (u *UI) handleThemeEditor(w http.ResponseWriter, r *http.Request, clientID string, isGlobal bool) {
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
 	if r.Method == http.MethodPost {
@@ -673,12 +690,28 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		langSelect,
 		modeToggle,
 	)
+	var previewList bytes.Buffer
+	previewList.WriteString(`<div class="theme-preview-list">`)
+	for i, screen := range themePreviewScreens {
+		screenLabel := text(screen.LabelEN, screen.LabelKO)
+		screenURL := fmt.Sprintf("%s&screen=%s", previewURL, url.QueryEscape(screen.ID))
+		badge := execTpl("badge", map[string]any{"Label": screen.ID, "Variant": "secondary"})
+		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><h4>%d. %s</h4>%s</div><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin" loading="lazy" data-screen="%s"></iframe></section>`,
+			template.HTMLEscapeString(screen.ID),
+			i+1,
+			template.HTMLEscapeString(screenLabel),
+			badge,
+			template.HTMLEscapeString(screenLabel),
+			template.HTMLEscapeString(screenURL),
+			template.HTMLEscapeString(screen.ID),
+		)
+	}
+	previewList.WriteString(`</div>`)
 	previewCard := execTpl("card", map[string]any{
-		"Body": template.HTML(fmt.Sprintf(`<div class="theme-preview-head"><h3>%s</h3>%s</div><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin"></iframe>`,
+		"Body": template.HTML(fmt.Sprintf(`<div class="theme-preview-head"><h3>%s</h3>%s</div>%s`,
 			template.HTMLEscapeString(text("Preview", "미리보기")),
 			modeLinks,
-			template.HTMLEscapeString(text("Theme preview", "테마 미리보기")),
-			template.HTMLEscapeString(previewURL),
+			previewList.String(),
 		)),
 	})
 	fmt.Fprintf(&mainBuf, `<div class="theme-workspace"><section class="theme-editor">%s%s<span id="theme-autosave-status" class="hint theme-autosave-status" role="status" aria-live="polite"></span></section><section class="theme-preview">%s</section></div>`, resetForm, tabsHTML, previewCard)
@@ -757,40 +790,134 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		cssURL += "?" + enc
 	}
 	themeLink := fmt.Sprintf(`<link rel="stylesheet" href="%s">`, template.HTMLEscapeString(cssURL))
-	title, desc, emailLabel, passwordLabel, btn := "Sign in", "Enter your account details to continue.", "Email", "Password", "Continue"
-	if lang == "ko" {
-		title, desc, emailLabel, passwordLabel, btn = "로그인", "계정 정보를 입력해 계속하세요.", "이메일", "비밀번호", "계속"
+	screen := r.URL.Query().Get("screen")
+	if screen == "" {
+		screen = "login"
 	}
-	if theme.Login != nil {
-		copy := theme.Login.CopyFor(lang)
-		if strings.TrimSpace(copy.Title) != "" {
-			title = copy.Title
+	isKo := lang == "ko"
+	tx := func(en, ko string) string {
+		if isKo {
+			return ko
 		}
-		if strings.TrimSpace(copy.Description) != "" {
-			desc = copy.Description
-		}
-		if strings.TrimSpace(copy.Button) != "" {
-			btn = copy.Button
-		}
+		return en
 	}
-	emailField := execAdminTpl("field", map[string]any{
-		"ID": "preview-email", "For": "preview-email-input", "Label": emailLabel, "HideOptional": true,
-		"Body": execAdminTpl("input", map[string]any{"ID": "preview-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
-	})
-	passwordField := execAdminTpl("field", map[string]any{
-		"ID": "preview-password", "For": "preview-password-input", "Label": passwordLabel, "HideOptional": true,
-		"Body": execAdminTpl("input", map[string]any{"ID": "preview-password-input", "Type": "password", "Value": "sample-password", "Disabled": true}),
-	})
-	submitBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": btn, "Variant": "primary", "Disabled": true})
-	errAlert, okAlert, warnAlert := "Example error message", "Example approved message", "Example warning message"
-	if lang == "ko" {
-		errAlert, okAlert, warnAlert = "오류 메시지 예시", "승인/성공 메시지 예시", "경고 메시지 예시"
+	var eyebrow, title, desc, bodyHTML string
+	switch screen {
+	case "passkey":
+		eyebrow = tx("SECURITY CHECK", "보안 확인")
+		title = tx("Verify with passkey", "패스키로 본인 확인")
+		desc = tx("Complete the security key verification to continue.", "계속하려면 등록된 보안 키로 본인을 확인하세요.")
+		bodyHTML = string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Verify passkey", "패스키 확인"), "Variant": "primary", "Disabled": true})) +
+			`<p class="auth-intro">` + template.HTMLEscapeString(tx("Use Touch ID, Face ID, or a hardware security key.", "Touch ID, Face ID 또는 하드웨어 보안 키를 사용하세요.")) + `</p>`
+
+	case "otp":
+		eyebrow = tx("TWO-STEP VERIFICATION", "2단계 인증")
+		title = tx("Enter verification code", "인증 코드 입력")
+		desc = tx("Enter the 6-digit code from your authenticator app or email.", "인증 앱 또는 이메일로 받은 6자리 코드를 입력하세요.")
+		codeField := execAdminTpl("field", map[string]any{
+			"ID": "preview-otp", "For": "preview-otp-input", "Label": tx("Verification code", "인증 코드"), "HideOptional": true,
+			"Body": execAdminTpl("input", map[string]any{"ID": "preview-otp-input", "Type": "text", "Value": "123456", "Disabled": true}),
+		})
+		bodyHTML = `<form aria-disabled="true">` + string(codeField) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Verify", "확인"), "Variant": "primary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Resend code", "코드 다시 보내기"), "Variant": "secondary", "Disabled": true})) +
+			`</form>`
+
+	case "register":
+		eyebrow = tx("NEW ACCOUNT", "새 계정")
+		title = tx("Create your account", "계정 만들기")
+		desc = tx("Enter your email and choose a password to get started.", "이메일과 비밀번호를 입력해 계정을 만드세요.")
+		emailField := execAdminTpl("field", map[string]any{
+			"ID": "preview-reg-email", "For": "preview-reg-email-input", "Label": tx("Email", "이메일"), "HideOptional": true,
+			"Body": execAdminTpl("input", map[string]any{"ID": "preview-reg-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
+		})
+		pwField := execAdminTpl("field", map[string]any{
+			"ID": "preview-reg-pw", "For": "preview-reg-pw-input", "Label": tx("Password", "비밀번호"), "HideOptional": true,
+			"Body": execAdminTpl("input", map[string]any{"ID": "preview-reg-pw-input", "Type": "password", "Value": "sample-password", "Disabled": true}),
+		})
+		bodyHTML = `<form aria-disabled="true">` + string(emailField) + string(pwField) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Create account", "계정 만들기"), "Variant": "primary", "Disabled": true})) +
+			`</form>`
+
+	case "password_reset":
+		eyebrow = tx("ACCOUNT RECOVERY", "계정 복구")
+		title = tx("A fresh start.", "비밀번호 재설정")
+		desc = tx("Enter your email address and we will send you a reset link.", "이메일 주소를 입력하면 비밀번호 재설정 링크를 보내드립니다.")
+		emailField := execAdminTpl("field", map[string]any{
+			"ID": "preview-reset-email", "For": "preview-reset-email-input", "Label": tx("Email", "이메일"), "HideOptional": true,
+			"Body": execAdminTpl("input", map[string]any{"ID": "preview-reset-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
+		})
+		bodyHTML = `<form aria-disabled="true">` + string(emailField) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Send reset link", "재설정 링크 보내기"), "Variant": "primary", "Disabled": true})) +
+			`</form>`
+
+	case "consent":
+		eyebrow = tx("SERVICE CONNECTION", "서비스 연결")
+		title = tx("Review Access", "접근 권한 검토")
+		desc = tx("Example App is requesting access to the following.", "Example App 앱이 다음 정보에 접근하려고 합니다.")
+		bodyHTML = `<section><h2>` + template.HTMLEscapeString(tx("Requested scopes", "요청 범위")) + `</h2><ul class="consent-scopes"><li><code>openid</code></li><li><code>profile</code></li><li><code>email</code></li></ul></section>` +
+			`<div class="ui-stack">` +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Allow access", "접근 허용"), "Variant": "primary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Deny", "거부"), "Variant": "secondary", "Disabled": true})) +
+			`</div>`
+
+	case "device":
+		eyebrow = tx("DEVICE SIGN-IN", "기기 로그인")
+		title = tx("Enter a device code", "기기 코드 입력")
+		desc = tx("Enter the code displayed on your TV, CLI, or other device.", "TV, CLI 또는 다른 기기에 표시된 코드를 입력하세요.")
+		codeField := execAdminTpl("field", map[string]any{
+			"ID": "preview-device-code", "For": "preview-device-code-input", "Label": tx("User code", "기기 코드"), "HideOptional": true,
+			"Body": execAdminTpl("input", map[string]any{"ID": "preview-device-code-input", "Type": "text", "Value": "WDJB-MJHT", "Disabled": true}),
+		})
+		bodyHTML = `<form aria-disabled="true">` + string(codeField) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Continue", "계속"), "Variant": "primary", "Disabled": true})) +
+			`</form>`
+
+	case "profile":
+		eyebrow = tx("YOUR ACCOUNT", "내 계정")
+		title = tx("Update Profile", "프로필 업데이트")
+		desc = tx("Review and update your account profile details.", "계정 프로필 정보를 확인하고 수정하세요.")
+		nameField := execAdminTpl("field", map[string]any{
+			"ID": "preview-profile-name", "For": "preview-profile-name-input", "Label": tx("Display name", "표시 이름"), "HideOptional": true,
+			"Body": execAdminTpl("input", map[string]any{"ID": "preview-profile-name-input", "Type": "text", "Value": "Alex Kim", "Disabled": true}),
+		})
+		bodyHTML = `<form aria-disabled="true">` + string(nameField) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Save", "저장"), "Variant": "primary", "Disabled": true})) +
+			`</form>`
+
+	default:
+		screen = "login"
+		eyebrow = "PREVIEW"
+		title, desc = tx("Sign in", "로그인"), tx("Enter your account details to continue.", "계정 정보를 입력해 계속하세요.")
+		btn := tx("Continue", "계속")
+		if theme.Login != nil {
+			copy := theme.Login.CopyFor(lang)
+			if strings.TrimSpace(copy.Title) != "" {
+				title = copy.Title
+			}
+			if strings.TrimSpace(copy.Description) != "" {
+				desc = copy.Description
+			}
+			if strings.TrimSpace(copy.Button) != "" {
+				btn = copy.Button
+			}
+		}
+		emailField := execAdminTpl("field", map[string]any{
+			"ID": "preview-email", "For": "preview-email-input", "Label": tx("Email", "이메일"), "HideOptional": true,
+			"Body": execAdminTpl("input", map[string]any{"ID": "preview-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
+		})
+		passwordField := execAdminTpl("field", map[string]any{
+			"ID": "preview-password", "For": "preview-password-input", "Label": tx("Password", "비밀번호"), "HideOptional": true,
+			"Body": execAdminTpl("input", map[string]any{"ID": "preview-password-input", "Type": "password", "Value": "sample-password", "Disabled": true}),
+		})
+		submitBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": btn, "Variant": "primary", "Disabled": true})
+		alertsHTML := execAdminTpl("alert", map[string]any{"Tone": "error", "Content": tx("Example error message", "오류 메시지 예시")}) +
+			execAdminTpl("alert", map[string]any{"Tone": "success", "Content": tx("Example approved message", "승인/성공 메시지 예시")}) +
+			execAdminTpl("alert", map[string]any{"Tone": "warning", "Content": tx("Example warning message", "경고 메시지 예시")})
+		bodyHTML = `<form aria-disabled="true">` + string(emailField) + string(passwordField) + string(submitBtn) + `<div class="ui-stack">` + string(alertsHTML) + `</div></form>`
 	}
-	alertsHTML := execAdminTpl("alert", map[string]any{"Tone": "error", "Content": errAlert}) +
-		execAdminTpl("alert", map[string]any{"Tone": "success", "Content": okAlert}) +
-		execAdminTpl("alert", map[string]any{"Tone": "warning", "Content": warnAlert})
-	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel"><p class="auth-eyebrow">PREVIEW</p><h1>%s</h1><p class="auth-intro">%s</p><form aria-disabled="true">%s%s%s<div class="ui-stack">%s</div></form></main></body></html>`,
+	_, _ = fmt.Fprintf(w, `<!doctype html><html lang="%s" data-theme="%s"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">%s<link rel="stylesheet" href="%s/auth/v1/theme/global.css">%s</head><body class="auth-page theme-%s"><header class="auth-topbar"><a class="auth-brand">%s</a></header><main class="auth-panel"><p class="auth-eyebrow">%s</p><h1>%s</h1><p class="auth-intro">%s</p>%s</main></body></html>`,
 		lang, mode, head.String(), template.HTMLEscapeString(u.basePath), themeLink, mode, lockup.String(),
-		template.HTMLEscapeString(title), template.HTMLEscapeString(desc), emailField, passwordField, submitBtn, alertsHTML,
+		template.HTMLEscapeString(eyebrow), template.HTMLEscapeString(title), template.HTMLEscapeString(desc), bodyHTML,
 	)
 }
