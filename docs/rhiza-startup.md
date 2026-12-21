@@ -2,7 +2,7 @@
 
 The current integration candidate pins Rhiza `v0.49.1`, resolving to upstream
 commit
-[`a7b053f3ecfde8d86f273a6bd9c55921a737bd5d`](https://github.com/mrchypark/rhiza/commit/a7b053f3ecfde8d86f273a6bd9c55921a737bd5d).
+[`ffb993607b8d7fb1eb97056641034cfbd35c4a48`](https://github.com/mrchypark/rhiza/commit/ffb993607b8d7fb1eb97056641034cfbd35c4a48).
 
 ## Embedded GuardOnly
 
@@ -128,7 +128,7 @@ Older documentation cited the official Rhiza `v0.19.0` release (commit
 [`abb87a0336cba8fee3fd1d9e5a0bf797de5b25b8`](https://github.com/mrchypark/rhiza/commit/abb87a0336cba8fee3fd1d9e5a0bf797de5b25b8),
 [release tag](https://github.com/mrchypark/rhiza/releases/tag/v0.19.0)); that citation
 and the related v0.19.1 pseudo-version describe an earlier build.
-This build uses `github.com/mrchypark/latticedb-go v0.17.0` with a fresh `DataDir`,
+This build uses `github.com/mrchypark/latticedb-go v0.17.2` with a fresh `DataDir`,
 unused cluster ID, and unused object-store namespace. Existing-data migration is
 out of scope and unsupported. Before an upgrade, create and retain a backup: a
 Graph catalog written by LatticeDB Go v0.17.0 cannot be reopened by v0.16.1.
