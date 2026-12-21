@@ -203,14 +203,41 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 				Button:      r.FormValue("copy_" + lang + "_button"),
 			}
 		}
-		parseHSL := func(key string, fallback []uint16) []uint16 {
-			raw := strings.Fields(strings.TrimSpace(r.FormValue(key)))
+		parseColorHSL := func(key string, fallback []uint16) []uint16 {
+			s := strings.TrimSpace(r.FormValue(key))
+			if len(s) == 7 && s[0] == '#' {
+				if rgb, convErr := strconv.ParseUint(s[1:], 16, 32); convErr == nil {
+					rf := float64((rgb>>16)&0xff) / 255
+					gf := float64((rgb>>8)&0xff) / 255
+					bf := float64(rgb&0xff) / 255
+					maxC := math.Max(rf, math.Max(gf, bf))
+					minC := math.Min(rf, math.Min(gf, bf))
+					l := (maxC + minC) / 2
+					var h, sat float64
+					if d := maxC - minC; d > 0 {
+						sat = d / (1 - math.Abs(2*l-1))
+						switch maxC {
+						case rf:
+							h = 60 * math.Mod((gf-bf)/d, 6)
+						case gf:
+							h = 60 * ((bf-rf)/d + 2)
+						default:
+							h = 60 * ((rf-gf)/d + 4)
+						}
+						if h < 0 {
+							h += 360
+						}
+					}
+					return []uint16{uint16(math.Round(h)), uint16(math.Round(sat * 100)), uint16(math.Round(l * 100))}
+				}
+			}
+			raw := strings.Fields(s)
 			if len(raw) != 3 {
 				return fallback
 			}
 			out := make([]uint16, 3)
-			for i, s := range raw {
-				v, convErr := strconv.Atoi(s)
+			for i, part := range raw {
+				v, convErr := strconv.Atoi(part)
 				if convErr != nil || v < 0 || v > 360 {
 					return fallback
 				}
@@ -219,14 +246,14 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			return out
 		}
 		applyVariant := func(prefix string, dst *branding.ThemeCSS) {
-			dst.Text = parseHSL(prefix+"_text", dst.Text)
-			dst.TextHigh = parseHSL(prefix+"_text_high", dst.TextHigh)
-			dst.Bg = parseHSL(prefix+"_bg", dst.Bg)
-			dst.BgHigh = parseHSL(prefix+"_bg_high", dst.BgHigh)
-			dst.Action = parseHSL(prefix+"_action", dst.Action)
-			dst.Error = parseHSL(prefix+"_error", dst.Error)
-			dst.Approved = parseHSL(prefix+"_approved", dst.Approved)
-			dst.Warning = parseHSL(prefix+"_warning", dst.Warning)
+			dst.Text = parseColorHSL(prefix+"_text", dst.Text)
+			dst.TextHigh = parseColorHSL(prefix+"_text_high", dst.TextHigh)
+			dst.Bg = parseColorHSL(prefix+"_bg", dst.Bg)
+			dst.BgHigh = parseColorHSL(prefix+"_bg_high", dst.BgHigh)
+			dst.Action = parseColorHSL(prefix+"_action", dst.Action)
+			dst.Error = parseColorHSL(prefix+"_error", dst.Error)
+			dst.Approved = parseColorHSL(prefix+"_approved", dst.Approved)
+			dst.Warning = parseColorHSL(prefix+"_warning", dst.Warning)
 			if v := strings.TrimSpace(r.FormValue(prefix + "_btn_text")); v != "" {
 				dst.BtnText = v
 			}
@@ -314,13 +341,6 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	}
 
 	execTpl := execAdminTpl
-	hslStr := func(vals []uint16) string {
-		parts := make([]string, len(vals))
-		for i, v := range vals {
-			parts[i] = strconv.Itoa(int(v))
-		}
-		return strings.Join(parts, " ")
-	}
 	var copyEN, copyKO branding.LoginCopy
 	var logoAlign string
 	var cardWidth int
@@ -439,12 +459,13 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		return "#181613"
 	}
 	fieldColorHSL := func(id, name, label string, val []uint16) template.HTML {
+		hexVal := hslToHex(val)
 		picker := execTpl("color-picker", map[string]any{
 			"ID":    id + "-picker",
 			"Name":  name + "_hex",
-			"Value": hslToHex(val),
+			"Value": hexVal,
 		})
-		ctrl := execTpl("input", map[string]any{"ID": id + "-ctrl", "Name": name, "Value": hslStr(val)})
+		ctrl := execTpl("input", map[string]any{"ID": id + "-ctrl", "Name": name, "Value": hexVal, "Placeholder": "#rrggbb"})
 		return execTpl("field", map[string]any{
 			"ID":           id,
 			"For":          id + "-ctrl",
@@ -455,18 +476,19 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	}
 	hslFields := func(prefix string, v branding.ThemeCSS) template.HTML {
 		var b bytes.Buffer
+		b.WriteString(`<div class="theme-palette-grid">`)
 		for _, pair := range []struct {
 			Key, Label string
 			Val        []uint16
 		}{
-			{"text", text("Body text (H S L)", "본문 텍스트 (H S L)"), v.Text},
-			{"text_high", text("Strong text (H S L)", "강조 텍스트 (H S L)"), v.TextHigh},
-			{"bg", text("Background (H S L)", "배경 (H S L)"), v.Bg},
-			{"bg_high", text("Raised background (H S L)", "카드 배경 (H S L)"), v.BgHigh},
-			{"action", text("Action (H S L)", "액션 (H S L)"), v.Action},
-			{"error", text("Error (H S L)", "오류 (H S L)"), v.Error},
-			{"approved", text("Approved (H S L, optional)", "승인/성공 (H S L, 선택)"), v.Approved},
-			{"warning", text("Warning (H S L, optional)", "경고 (H S L, 선택)"), v.Warning},
+			{"text", text("Body text", "본문 텍스트"), v.Text},
+			{"text_high", text("Strong text", "강조 텍스트"), v.TextHigh},
+			{"bg", text("Background", "배경"), v.Bg},
+			{"bg_high", text("Raised background", "카드 배경"), v.BgHigh},
+			{"action", text("Action", "액션"), v.Action},
+			{"error", text("Error", "오류"), v.Error},
+			{"approved", text("Approved (optional)", "승인/성공 (선택)"), v.Approved},
+			{"warning", text("Warning (optional)", "경고 (선택)"), v.Warning},
 		} {
 			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val)))
 		}
@@ -475,14 +497,15 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			"Name":  prefix + "_btn_text_hex",
 			"Value": colorHex(v.BtnText),
 		})
-		btnCtrl := execTpl("input", map[string]any{"ID": prefix + "-btn-text-ctrl", "Name": prefix + "_btn_text", "Value": v.BtnText})
+		btnCtrl := execTpl("input", map[string]any{"ID": prefix + "-btn-text-ctrl", "Name": prefix + "_btn_text", "Value": v.BtnText, "Placeholder": "#rrggbb"})
 		b.WriteString(string(execTpl("field", map[string]any{
 			"ID":           prefix + "-btn-text",
 			"For":          prefix + "-btn-text-ctrl",
-			"Label":        text("Button text color", "버튼 텍스트 색상"),
+			"Label":        text("Button text", "버튼 텍스트"),
 			"HideOptional": true,
 			"Body":         template.HTML(fmt.Sprintf(`<div class="theme-color-row">%s%s</div>`, btnPicker, btnCtrl)),
 		})))
+		b.WriteString(`</div>`)
 		return template.HTML(b.String())
 	}
 
