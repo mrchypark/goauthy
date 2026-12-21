@@ -162,7 +162,7 @@ func (s *ThemeStore) PutClientIfMatchAuthorized(ctx context.Context, theme Theme
 		if etagErr != nil {
 			return etagErr
 		}
-		if ifMatch != etag {
+		if ifMatch != "" && ifMatch != etag {
 			return ErrThemeConflict
 		}
 		return s.putAuthorized(ctx, theme, keys, principal, false, false, &state)
