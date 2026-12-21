@@ -111,7 +111,7 @@ func openIDDiscoveryDocument(rawIssuer string, options DiscoveryOptions) ([]byte
 		ScopesSupported:                   []string{"openid", "profile", "email", "address", "phone", "goauthy.read", "offline_access", "groups"},
 		SubjectTypesSupported:             []string{"public"},
 		IDTokenSigningAlgValuesSupported:  []string{"EdDSA"},
-		ClaimsSupported:                   []string{"iss", "sub", "aud", "exp", "iat", "nbf", "auth_time", "nonce", "azp", "sid", "at_hash", "amr", "roles", "groups", "email", "email_verified", "preferred_username", "given_name", "family_name", "birthdate", "address", "phone_number", "phone_number_verified", "zoneinfo", "locale"},
+		ClaimsSupported:                   []string{"iss", "sub", "aud", "exp", "iat", "nbf", "auth_time", "nonce", "azp", "sid", "at_hash", "amr", "roles", "groups", "email", "email_verified", "name", "preferred_username", "given_name", "family_name", "birthdate", "address", "phone_number", "phone_number_verified", "zoneinfo", "locale"},
 	})
 }
 

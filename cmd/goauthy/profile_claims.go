@@ -18,6 +18,21 @@ func oidcProfileClaims(p identity.ProfileClaims, emailFallback bool) oidc.Profil
 	if out.PreferredUsername == nil && emailFallback {
 		out.PreferredUsername = p.Email
 	}
+	var nameParts []string
+	if p.GivenName != nil {
+		if v := strings.TrimSpace(*p.GivenName); v != "" {
+			nameParts = append(nameParts, v)
+		}
+	}
+	if p.FamilyName != nil {
+		if v := strings.TrimSpace(*p.FamilyName); v != "" {
+			nameParts = append(nameParts, v)
+		}
+	}
+	if len(nameParts) > 0 {
+		full := strings.Join(nameParts, " ")
+		out.Name = &full
+	}
 	if p.Phone != nil {
 		verified := false // No SMS verification provider is configured.
 		out.PhoneNumberVerified = &verified

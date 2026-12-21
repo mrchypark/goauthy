@@ -30,7 +30,7 @@ var reservedIDTokenClaimNames = map[string]struct{}{
 	"iss": {}, "sub": {}, "aud": {}, "exp": {}, "nbf": {}, "iat": {}, "jti": {},
 	"nonce": {}, "auth_time": {}, "azp": {}, "sid": {}, "at_hash": {}, "amr": {},
 	"acr": {}, "roles": {}, "groups": {}, "custom": {}, "cnf": {}, "typ": {}, "scope": {},
-	"did": {}, "act": {}, "allowed_origins": {}, "webid": {}, "email": {}, "email_verified": {},
+	"did": {}, "act": {}, "allowed_origins": {}, "webid": {}, "email": {}, "email_verified": {}, "name": {},
 	"preferred_username": {}, "given_name": {}, "family_name": {}, "birthdate": {}, "address": {},
 	"phone_number": {}, "phone_number_verified": {}, "zoneinfo": {}, "locale": {},
 }
