@@ -62,13 +62,14 @@ assert.equal(context.GoAuthyI18n.t('delete'), '삭제');
 assert.equal(context.GoAuthyI18n.t('API-key permissions do not grant API-key management. Manage keys with an administrator browser session.'), 'API 키 권한으로는 API 키를 관리할 수 없습니다. 관리자 브라우저 세션으로 관리하세요.');
 assert.equal(context.GoAuthyI18n.t('Manage access rights and expiry. Plaintext secrets are shown once and are not stored.'), '접근 권한과 만료 시간을 관리합니다. 평문 비밀 값은 한 번만 표시되며 저장되지 않습니다.');
 const html = fs.readFileSync(__dirname + '/admin.html', 'utf8');
+const shellGo = fs.readFileSync(__dirname + '/shell.go', 'utf8');
 assert.match(html, /src="\/auth\/v1\/branding\/locale\.js" defer/);
-assert.match(html, /data-language-select/);
+assert.match(shellGo, /data-language-select/);
 // Rendered Ely menu attributes are checked by TestElyAdminScreensPreserveNavigationAndAssets.
 assert.equal(context.GoAuthyI18n.t('Menu'), '메뉴');
-assert.match(html, /<nav id="admin-navigation"/);
+assert.match(shellGo, /<nav class="theme-nav"/);
 assert.match(html, /<body\b[^>]* data-locale-mode="reload"/);
-assert.match(html, /href="\/oidc\/logout"/);
+assert.match(shellGo, /\/oidc\/logout/);
 assert.match(adminJS, /document\.documentElement\?\.dataset\?\.basePath/);
 assert.match(adminJS, /GoAuthyI18n\?\.setBusy\?\.\(true\)/);
 assert.ok(adminJS.includes("if(e.target.id!=='admin-menu-toggle')return"));
