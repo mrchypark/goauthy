@@ -172,6 +172,14 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	if u.themes != nil && r.Method == http.MethodGet && (r.URL.Path == "/auth/v1/admin/dashboard" || r.URL.Path == "/auth/v1/admin/") {
+		u.handleDashboardPage(w, r)
+		return
+	}
+	if u.themes != nil && r.Method == http.MethodGet && r.URL.Path == "/auth/v1/admin/templates" {
+		u.handleTemplatesPage(w, r)
+		return
+	}
 	if r.URL.Path == "/auth/v1/admin/csrf" {
 		if u.csrf == nil {
 			w.WriteHeader(http.StatusServiceUnavailable)

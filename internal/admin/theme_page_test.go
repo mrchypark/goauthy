@@ -162,4 +162,32 @@ func TestServerRenderedElysduiThemeEditorAndDualLogo(t *testing.T) {
 	if rec.Code != http.StatusOK || !strings.Contains(preview, "client-login-logo--light") || !strings.Contains(preview, "client-login-logo--dark") || !strings.Contains(preview, "variant=dark") {
 		t.Fatalf("preview status=%d body=%s", rec.Code, preview)
 	}
+
+	// 5. Phase 2: /auth/v1/admin/dashboard uses elysdui app-shell, grid, stat-card, card without app.js.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/auth/v1/admin/dashboard", nil)
+	req.Header.Set("Accept", "text/html")
+	ui.ServeHTTP(rec, req)
+	dash := rec.Body.String()
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET dashboard status=%d body=%s", rec.Code, dash)
+	}
+	for _, want := range []string{`data-ui-component="app-shell"`, `ui-stat-card`, `ui-grid`, `ui-card`} {
+		if !strings.Contains(dash, want) {
+			t.Fatalf("dashboard HTML missing %q", want)
+		}
+	}
+	if strings.Contains(dash, `app.js`) {
+		t.Fatalf("dashboard unexpectedly loaded app.js")
+	}
+
+	// 6. Phase 2: /auth/v1/admin/templates uses elysdui empty-state when no provider is configured.
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/auth/v1/admin/templates", nil)
+	req.Header.Set("Accept", "text/html")
+	ui.ServeHTTP(rec, req)
+	tpls := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(tpls, `ui-empty`) || strings.Contains(tpls, `app.js`) {
+		t.Fatalf("templates empty-state status=%d body=%s", rec.Code, tpls)
+	}
 }

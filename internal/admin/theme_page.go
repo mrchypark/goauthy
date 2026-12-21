@@ -14,14 +14,9 @@ import (
 	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/branding"
 	"github.com/mrchypark/goauthy/internal/i18n"
-	"github.com/mrchypark/goauthy/internal/ui"
 )
 
 const themeEditorUploadLimit int64 = 10 << 20
-
-var themeEditorTemplate = template.Must(template.Must(ui.NewTemplates("theme_page.html")).Funcs(template.FuncMap{
-	"t": adminShellText,
-}).ParseFS(uiFS, "theme_page.html"))
 
 // SetThemeEditor enables the server-rendered elysdui theme editor at
 // /auth/v1/admin/branding and /auth/v1/admin/clients/{id}/theme.
@@ -315,13 +310,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		previewURL += "&client=" + url.QueryEscape(clientID)
 	}
 
-	execTpl := func(name string, data any) template.HTML {
-		var buf bytes.Buffer
-		if err := themeEditorTemplate.ExecuteTemplate(&buf, name, data); err != nil {
-			return ""
-		}
-		return template.HTML(buf.String())
-	}
+	execTpl := execAdminTpl
 	hslStr := func(vals []uint16) string {
 		parts := make([]string, len(vals))
 		for i, v := range vals {
@@ -341,49 +330,15 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		}
 	}
 
-	// Build sidebar via elysdui app-sidebar
-	var navBuf bytes.Buffer
-	navItems := []struct{ Href, Key string }{
-		{"/auth/v1/admin/dashboard", "Dashboard"},
-		{"/auth/v1/admin/operators", "Operators"},
-		{"/auth/v1/admin/users", "Service users"},
-		{"/auth/v1/admin/branding", "Brand"},
-		{"/auth/v1/admin/clients", "Clients"},
-		{"/auth/v1/admin/roles", "Roles"},
-		{"/auth/v1/admin/groups", "Groups"},
-		{"/auth/v1/admin/api-keys", "API keys"},
-		{"/auth/v1/admin/sessions", "Sessions"},
-		{"/auth/v1/admin/events", "Events"},
-	}
-	navBuf.WriteString(`<nav class="theme-nav" aria-label="Primary">`)
-	for _, item := range navItems {
-		current := ""
-		if (isGlobal && item.Href == "/auth/v1/admin/branding") || (!isGlobal && item.Href == "/auth/v1/admin/clients") {
-			current = ` aria-current="page"`
-		}
-		fmt.Fprintf(&navBuf, `<a href="%s%s"%s>%s</a>`, template.HTMLEscapeString(u.basePath), item.Href, current, template.HTMLEscapeString(adminShellText(lang, item.Key)))
-	}
-	navBuf.WriteString(`</nav>`)
-	brandHeader := execTpl("goauthy-brand", map[string]any{"Base": u.basePath, "LogoURL": brand.LogoURL, "LogoDarkURL": brand.LogoDarkURL, "Name": brand.Name})
-	sidebarHTML := execTpl("app-sidebar", map[string]any{
-		"Label":   text("Administration", "관리"),
-		"Header":  template.HTML(fmt.Sprintf(`<a class="auth-brand" href="%s/auth/v1/admin">%s</a>`, template.HTMLEscapeString(u.basePath), brandHeader)),
-		"Content": template.HTML(navBuf.String()),
-		"Footer":  template.HTML(fmt.Sprintf(`<a href="%s/account">%s</a> · <a href="%s/oidc/logout">%s</a>`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(adminShellText(lang, "My account ↗")), template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(adminShellText(lang, "Log out")))),
-	})
-
-	// Build toolbar via elysdui app-toolbar + breadcrumb
 	crumbs := []map[string]any{{"Label": text("Admin", "관리"), "Href": u.basePath + "/auth/v1/admin"}}
 	pageTitle := text("Brand", "브랜드")
+	activeHref := "/auth/v1/admin/branding"
 	if !isGlobal {
 		crumbs = append(crumbs, map[string]any{"Label": text("Clients", "클라이언트"), "Href": u.basePath + "/auth/v1/admin/clients"})
 		pageTitle = clientID
+		activeHref = "/auth/v1/admin/clients"
 	}
 	crumbs = append(crumbs, map[string]any{"Label": pageTitle})
-	toolbarHTML := execTpl("app-toolbar", map[string]any{
-		"Leading":  execTpl("breadcrumb", map[string]any{"Items": crumbs}),
-		"Trailing": template.HTML(string(execTpl("button", map[string]any{"Type": "button", "Variant": "outline", "Size": "icon", "AriaLabel": text("Switch theme", "테마 전환"), "Class": "theme-toggle-btn", "Attrs": map[string]string{"data-theme-cycle": ""}}))),
-	})
 
 	// Build Logo cards with elysdui file-dropzone
 	logoCard := func(variant, title, hint, currentURL, removeLabel string) template.HTML {
@@ -501,30 +456,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	})
 	fmt.Fprintf(&mainBuf, `<div class="theme-workspace"><section class="theme-editor">%s%s</section><section class="theme-preview">%s</section></div>`, tabsHTML, resetForm, previewCard)
 
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Language", lang)
-	w.Header().Add("Vary", "Accept-Language")
-	w.Header().Add("Vary", "Cookie")
-	var out bytes.Buffer
-	if err := themeEditorTemplate.Execute(&out, struct {
-		Language, BasePath, PageTitle, SidebarLabel string
-		Brand                                       branding.Brand
-		SidebarHTML, ToolbarHTML                    template.HTML
-		MainHTML                                    template.HTML
-	}{
-		Language:     lang,
-		BasePath:     u.basePath,
-		PageTitle:    pageTitle,
-		SidebarLabel: text("Administration", "관리"),
-		Brand:        brand,
-		SidebarHTML:  sidebarHTML,
-		ToolbarHTML:  toolbarHTML,
-		MainHTML:     template.HTML(mainBuf.String()),
-	}); err != nil {
-		http.Error(w, "Theme editor unavailable", http.StatusServiceUnavailable)
-		return
-	}
-	_, _ = w.Write(out.Bytes())
+	u.renderAdminShell(w, r, activeHref, pageTitle, crumbs, brand, template.HTML(mainBuf.String()))
 }
 
 func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
@@ -546,12 +478,12 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var head bytes.Buffer
-	if err := themeEditorTemplate.ExecuteTemplate(&head, "goauthy-head", u.basePath); err != nil {
+	if err := adminPageTemplate.ExecuteTemplate(&head, "goauthy-head", u.basePath); err != nil {
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	var lockup bytes.Buffer
-	if err := themeEditorTemplate.ExecuteTemplate(&lockup, "goauthy-brand", map[string]any{
+	if err := adminPageTemplate.ExecuteTemplate(&lockup, "goauthy-brand", map[string]any{
 		"Base": u.basePath, "LogoURL": brand.LogoURL, "LogoDarkURL": brand.LogoDarkURL, "Name": brand.Name,
 	}); err != nil {
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
