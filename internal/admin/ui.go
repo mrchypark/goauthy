@@ -222,27 +222,30 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	brand := branding.Brand{Name: "GoAuthy"}
-	if u.brand != nil {
-		var err error
-		brand, err = u.brand(r.Context())
-		if err != nil {
-			http.Error(w, "Brand unavailable", http.StatusServiceUnavailable)
-			return
-		}
-		if strings.TrimSpace(brand.Name) == "" {
-			brand.Name = "GoAuthy"
-		}
+	brand, err := u.resolveAdminBrand(r, "")
+	if err != nil {
+		http.Error(w, "Brand unavailable", http.StatusServiceUnavailable)
+		return
 	}
 	language := i18n.UILanguageFromRequest(r)
 	w.Header().Set("Content-Language", language)
 	w.Header().Add("Vary", "Accept-Language")
 	w.Header().Add("Vary", "Cookie")
+	sidebarHTML := u.buildAdminSidebar(language, r.URL.Path, brand)
+	crumbs := []map[string]any{
+		{"Label": adminShellText(language, "Admin"), "Href": u.basePath + "/auth/v1/admin"},
+	}
+	toolbarHTML := execAdminTpl("app-toolbar", map[string]any{
+		"Leading":  execAdminTpl("breadcrumb", map[string]any{"Items": crumbs}),
+		"Trailing": execAdminTpl("button", map[string]any{"Type": "button", "Variant": "outline", "Size": "icon", "AriaLabel": "Switch theme", "Class": "theme-toggle-btn", "Attrs": map[string]string{"data-theme-cycle": ""}}),
+	})
+	mainHTML := template.HTML(fmt.Sprintf(`<div id="app"><p class="state" data-i18n="Loading administration console…">%s</p></div>`, template.HTMLEscapeString(adminShellText(language, "Loading administration console…"))))
 	var data bytes.Buffer
 	if err := adminTemplate.Execute(&data, struct {
-		Language, BasePath string
-		Brand              branding.Brand
-	}{language, u.basePath, brand}); err != nil {
+		Language, BasePath, SidebarLabel      string
+		Brand                                 branding.Brand
+		SidebarHTML, ToolbarHTML, MainHTML    template.HTML
+	}{language, u.basePath, adminShellText(language, "Administration"), brand, sidebarHTML, toolbarHTML, mainHTML}); err != nil {
 		http.Error(w, "Brand unavailable", http.StatusServiceUnavailable)
 		return
 	}

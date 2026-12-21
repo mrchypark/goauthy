@@ -49,8 +49,7 @@ func (u *UI) resolveAdminBrand(r *http.Request, clientID string) (branding.Brand
 	return brand, nil
 }
 
-func (u *UI) renderAdminShell(w http.ResponseWriter, r *http.Request, activeHref, pageTitle string, crumbs []map[string]any, brand branding.Brand, mainHTML template.HTML) {
-	lang := i18n.UILanguageFromRequest(r)
+func (u *UI) buildAdminSidebar(lang, activeHref string, brand branding.Brand) template.HTML {
 	text := func(en, ko string) string {
 		if lang == "ko" {
 			return ko
@@ -94,7 +93,7 @@ func (u *UI) renderAdminShell(w http.ResponseWriter, r *http.Request, activeHref
 		fmt.Fprintf(&navBuf, `<div class="theme-nav-group"><p class="theme-nav-heading">%s</p>`, template.HTMLEscapeString(text(group.LabelEN, group.LabelKO)))
 		for _, item := range group.Items {
 			current := ""
-			if item.Href == activeHref {
+			if activeHref == item.Href || strings.HasPrefix(activeHref, item.Href+"/") {
 				current = ` aria-current="page"`
 			}
 			fmt.Fprintf(&navBuf, `<a href="%s%s"%s>%s</a>`, template.HTMLEscapeString(u.basePath), item.Href, current, template.HTMLEscapeString(adminShellText(lang, item.Key)))
@@ -105,12 +104,23 @@ func (u *UI) renderAdminShell(w http.ResponseWriter, r *http.Request, activeHref
 	brandHeader := execAdminTpl("goauthy-brand", map[string]any{
 		"Base": u.basePath, "LogoURL": brand.LogoURL, "LogoDarkURL": brand.LogoDarkURL, "Name": brand.Name,
 	})
-	sidebarHTML := execAdminTpl("app-sidebar", map[string]any{
+	return execAdminTpl("app-sidebar", map[string]any{
 		"Label":   text("Administration", "관리"),
 		"Header":  template.HTML(fmt.Sprintf(`<a class="auth-brand" href="%s/auth/v1/admin">%s</a>`, template.HTMLEscapeString(u.basePath), brandHeader)),
 		"Content": template.HTML(navBuf.String()),
 		"Footer":  template.HTML(fmt.Sprintf(`<div class="theme-nav-footer"><a href="%s/account">%s</a><a href="%s/oidc/logout">%s</a></div>`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(adminShellText(lang, "My account ↗")), template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(adminShellText(lang, "Log out")))),
 	})
+}
+
+func (u *UI) renderAdminShell(w http.ResponseWriter, r *http.Request, activeHref, pageTitle string, crumbs []map[string]any, brand branding.Brand, mainHTML template.HTML) {
+	lang := i18n.UILanguageFromRequest(r)
+	text := func(en, ko string) string {
+		if lang == "ko" {
+			return ko
+		}
+		return en
+	}
+	sidebarHTML := u.buildAdminSidebar(lang, activeHref, brand)
 	toolbarHTML := execAdminTpl("app-toolbar", map[string]any{
 		"Leading":  execAdminTpl("breadcrumb", map[string]any{"Items": crumbs}),
 		"Trailing": execAdminTpl("button", map[string]any{"Type": "button", "Variant": "outline", "Size": "icon", "AriaLabel": text("Switch theme", "테마 전환"), "Class": "theme-toggle-btn", "Attrs": map[string]string{"data-theme-cycle": ""}}),
