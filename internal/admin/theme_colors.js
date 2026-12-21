@@ -15,14 +15,17 @@
     setStatus(msg('Saving…', '저장 중…'), '');
     timer = setTimeout(async () => {
       try {
-        const res = await fetch(form.action || location.href, {
+        const res = await fetch(form.getAttribute('action') || location.href, {
           method: 'POST',
-          body: new FormData(form),
-          headers: { 'X-Requested-With': 'fetch' },
+          body: new URLSearchParams(new FormData(form)),
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+            'X-Requested-With': 'fetch',
+          },
           credentials: 'same-origin',
         });
         if (!res.ok) {
-          let errText = msg('Save failed', '저장 실패');
+          let errText = msg(`Save failed (${res.status})`, `저장 실패 (${res.status})`);
           try {
             const data = await res.json();
             if (data && data.error) errText = data.error;
@@ -36,8 +39,8 @@
           u.searchParams.set('t', String(Date.now()));
           frame.src = u.pathname + u.search;
         }
-      } catch (_) {
-        setStatus(msg('Save failed', '저장 실패'), 'error');
+      } catch (err) {
+        setStatus(msg('Save failed', '저장 실패') + (err && err.message ? ': ' + err.message : ''), 'error');
       }
     }, 350);
   };
