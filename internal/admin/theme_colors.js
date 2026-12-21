@@ -83,9 +83,20 @@
     previewLang.addEventListener('change', () => {
       const mode = previewLang.dataset.previewMode || 'light';
       const u = new URL(location.href);
+      u.searchParams.delete('status');
       u.searchParams.set('mode', mode);
       u.searchParams.set('lang', previewLang.value);
       location.href = u.pathname + u.search;
     });
+  }
+
+  const pageURL = new URL(location.href);
+  if (pageURL.searchParams.has('status')) {
+    pageURL.searchParams.delete('status');
+    history.replaceState(null, '', pageURL.pathname + (pageURL.search || ''));
+    const okBanner = document.querySelector('.ui-alert[data-tone="success"]');
+    if (okBanner) {
+      setTimeout(() => okBanner.remove(), 3000);
+    }
   }
 })();
