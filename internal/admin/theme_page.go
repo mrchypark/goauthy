@@ -53,30 +53,6 @@ func themeLanguageLabel(code string) string {
 	return code
 }
 
-func themeCopyLanguages(theme branding.Theme) []i18n.LanguageOption {
-	builtIn := i18n.SupportedLanguages()
-	seen := make(map[string]bool, len(builtIn))
-	out := make([]i18n.LanguageOption, 0, len(builtIn))
-	for _, opt := range builtIn {
-		seen[opt.Code] = true
-		out = append(out, i18n.LanguageOption{Code: opt.Code, Label: themeLanguageLabel(opt.Code)})
-	}
-	if theme.Login != nil && theme.Login.Copy != nil {
-		var extra []string
-		for code := range theme.Login.Copy {
-			if !seen[code] {
-				seen[code] = true
-				extra = append(extra, code)
-			}
-		}
-		sort.Strings(extra)
-		for _, code := range extra {
-			out = append(out, i18n.LanguageOption{Code: code, Label: themeLanguageLabel(code)})
-		}
-	}
-	return out
-}
-
 // SetThemeEditor enables the server-rendered elysdui theme editor at
 // /auth/v1/admin/branding and /auth/v1/admin/clients/{id}/theme.
 func (u *UI) SetThemeEditor(themes *branding.ThemeStore, logos *branding.ClientLogoStore, apiKeys *apikey.Store, csrfToken func(*http.Request) string) {
@@ -106,21 +82,148 @@ func parseThemeEditorRoute(path string) (clientID string, isGlobal bool, ok bool
 	return "", false, false
 }
 
+type themeCopyFieldSpec struct {
+	Key       string
+	LabelEN   string
+	LabelKO   string
+	DefaultEN string
+	DefaultKO string
+}
+
 type themePreviewScreen struct {
 	ID      string
 	LabelEN string
 	LabelKO string
+	Fields  []themeCopyFieldSpec
 }
 
 var themePreviewScreens = []themePreviewScreen{
-	{ID: "login", LabelEN: "Sign in", LabelKO: "로그인"},
-	{ID: "passkey", LabelEN: "Passkey verification", LabelKO: "패스키 확인"},
-	{ID: "otp", LabelEN: "Two-step verification (OTP / TOTP)", LabelKO: "2단계 인증 (OTP / TOTP)"},
-	{ID: "register", LabelEN: "Create account", LabelKO: "계정 만들기"},
-	{ID: "password_reset", LabelEN: "Password reset", LabelKO: "비밀번호 재설정"},
-	{ID: "consent", LabelEN: "Review access (Consent)", LabelKO: "접근 권한 검토 (Consent)"},
-	{ID: "device", LabelEN: "Device verification", LabelKO: "기기 코드 확인"},
-	{ID: "profile", LabelEN: "Update profile", LabelKO: "프로필 업데이트"},
+	{
+		ID: "login", LabelEN: "Sign in", LabelKO: "로그인",
+		Fields: []themeCopyFieldSpec{
+			{"title", "Title", "제목", "Sign in", "로그인"},
+			{"description", "Description", "설명", "Enter your account details to continue.", "계정 정보를 입력해 계속하세요."},
+			{"email_label", "Email label", "이메일 라벨", "Email", "이메일"},
+			{"password_label", "Password label", "비밀번호 라벨", "Password", "비밀번호"},
+			{"button", "Button", "버튼", "Continue", "계속"},
+			{"passkey_button", "Passkey button", "패스키 버튼", "Sign in with a passkey", "패스키로 로그인"},
+		},
+	},
+	{
+		ID: "passkey", LabelEN: "Passkey verification", LabelKO: "패스키 확인",
+		Fields: []themeCopyFieldSpec{
+			{"eyebrow", "Eyebrow", "상단 라벨", "SECURITY CHECK", "보안 확인"},
+			{"title", "Title", "제목", "Verify with passkey", "패스키로 본인 확인"},
+			{"description", "Description", "설명", "Complete the security key verification to continue.", "계속하려면 등록된 보안 키로 본인을 확인하세요."},
+			{"button", "Button", "버튼", "Verify passkey", "패스키 확인"},
+			{"hint", "Hint", "안내 문구", "Use Touch ID, Face ID, or a hardware security key.", "Touch ID, Face ID 또는 하드웨어 보안 키를 사용하세요."},
+		},
+	},
+	{
+		ID: "otp", LabelEN: "Two-step verification (OTP / TOTP)", LabelKO: "2단계 인증 (OTP / TOTP)",
+		Fields: []themeCopyFieldSpec{
+			{"eyebrow", "Eyebrow", "상단 라벨", "TWO-STEP VERIFICATION", "2단계 인증"},
+			{"title", "Title", "제목", "Enter verification code", "인증 코드 입력"},
+			{"description", "Description", "설명", "Enter the 6-digit code from your authenticator app or email.", "인증 앱 또는 이메일로 받은 6자리 코드를 입력하세요."},
+			{"code_label", "Code label", "인증 코드 라벨", "Verification code", "인증 코드"},
+			{"button", "Verify button", "확인 버튼", "Verify", "확인"},
+			{"secondary_button", "Resend button", "재전송 버튼", "Resend code", "코드 다시 보내기"},
+		},
+	},
+	{
+		ID: "register", LabelEN: "Create account", LabelKO: "계정 만들기",
+		Fields: []themeCopyFieldSpec{
+			{"eyebrow", "Eyebrow", "상단 라벨", "NEW ACCOUNT", "새 계정"},
+			{"title", "Title", "제목", "Create your account", "계정 만들기"},
+			{"description", "Description", "설명", "Enter your email and choose a password to get started.", "이메일과 비밀번호를 입력해 계정을 만드세요."},
+			{"email_label", "Email label", "이메일 라벨", "Email", "이메일"},
+			{"password_label", "Password label", "비밀번호 라벨", "Password", "비밀번호"},
+			{"button", "Button", "버튼", "Create account", "계정 만들기"},
+		},
+	},
+	{
+		ID: "password_reset", LabelEN: "Password reset", LabelKO: "비밀번호 재설정",
+		Fields: []themeCopyFieldSpec{
+			{"eyebrow", "Eyebrow", "상단 라벨", "ACCOUNT RECOVERY", "계정 복구"},
+			{"title", "Title", "제목", "A fresh start.", "비밀번호 재설정"},
+			{"description", "Description", "설명", "Enter your email address and we will send you a reset link.", "이메일 주소를 입력하면 비밀번호 재설정 링크를 보내드립니다."},
+			{"email_label", "Email label", "이메일 라벨", "Email", "이메일"},
+			{"button", "Button", "버튼", "Send reset link", "재설정 링크 보내기"},
+		},
+	},
+	{
+		ID: "consent", LabelEN: "Review access (Consent)", LabelKO: "접근 권한 검토 (Consent)",
+		Fields: []themeCopyFieldSpec{
+			{"eyebrow", "Eyebrow", "상단 라벨", "SERVICE CONNECTION", "서비스 연결"},
+			{"title", "Title", "제목", "Review Access", "접근 권한 검토"},
+			{"description", "Description", "설명", "is requesting access to the following.", "앱이 다음 정보에 접근하려고 합니다."},
+			{"scopes_heading", "Scopes heading", "요청 범위 제목", "Requested scopes", "요청 범위"},
+			{"button", "Allow button", "허용 버튼", "Allow access", "접근 허용"},
+			{"secondary_button", "Deny button", "거부 버튼", "Deny", "거부"},
+		},
+	},
+	{
+		ID: "device", LabelEN: "Device verification", LabelKO: "기기 코드 확인",
+		Fields: []themeCopyFieldSpec{
+			{"eyebrow", "Eyebrow", "상단 라벨", "DEVICE SIGN-IN", "기기 로그인"},
+			{"title", "Title", "제목", "Enter a device code", "기기 코드 입력"},
+			{"description", "Description", "설명", "Enter the code displayed on your TV, CLI, or other device.", "TV, CLI 또는 다른 기기에 표시된 코드를 입력하세요."},
+			{"code_label", "Code label", "기기 코드 라벨", "User code", "기기 코드"},
+			{"button", "Button", "버튼", "Continue", "계속"},
+		},
+	},
+	{
+		ID: "profile", LabelEN: "Update profile", LabelKO: "프로필 업데이트",
+		Fields: []themeCopyFieldSpec{
+			{"eyebrow", "Eyebrow", "상단 라벨", "YOUR ACCOUNT", "내 계정"},
+			{"title", "Title", "제목", "Update Profile", "프로필 업데이트"},
+			{"description", "Description", "설명", "Review and update your account profile details.", "계정 프로필 정보를 확인하고 수정하세요."},
+			{"name_label", "Display name label", "표시 이름 라벨", "Display name", "표시 이름"},
+			{"button", "Button", "버튼", "Save", "저장"},
+		},
+	},
+}
+
+func themeCopyLanguages(theme branding.Theme) []i18n.LanguageOption {
+	builtIn := i18n.SupportedLanguages()
+	seen := make(map[string]bool, len(builtIn))
+	out := make([]i18n.LanguageOption, 0, len(builtIn))
+	for _, opt := range builtIn {
+		seen[opt.Code] = true
+		out = append(out, i18n.LanguageOption{Code: opt.Code, Label: themeLanguageLabel(opt.Code)})
+	}
+	var extra []string
+	if theme.Login != nil {
+		for code := range theme.Login.Copy {
+			if !seen[code] {
+				seen[code] = true
+				extra = append(extra, code)
+			}
+		}
+		for code := range theme.Login.Screens {
+			if !seen[code] {
+				seen[code] = true
+				extra = append(extra, code)
+			}
+		}
+	}
+	sort.Strings(extra)
+	for _, code := range extra {
+		out = append(out, i18n.LanguageOption{Code: code, Label: themeLanguageLabel(code)})
+	}
+	return out
+}
+
+func resolveScreenText(theme branding.Theme, lang, screenID string, spec themeCopyFieldSpec) string {
+	if theme.Login != nil {
+		if v := theme.Login.ScreenCopyFor(lang, screenID, spec.Key); v != "" {
+			return v
+		}
+	}
+	if lang == "ko" {
+		return spec.DefaultKO
+	}
+	return spec.DefaultEN
 }
 
 func (u *UI) handleThemeEditor(w http.ResponseWriter, r *http.Request, clientID string, isGlobal bool) {
@@ -179,6 +282,9 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 		}
 		if loaded.Login != nil && loaded.Login.Copy != nil {
 			delete(loaded.Login.Copy, code)
+		}
+		if loaded.Login != nil && loaded.Login.Screens != nil {
+			delete(loaded.Login.Screens, code)
 		}
 		if isGlobal {
 			loaded.ClientID = branding.GlobalBrandID
@@ -314,7 +420,7 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
 			return
 		}
-		http.Redirect(w, r, redirectBase+"?status=saved", http.StatusSeeOther)
+		http.Redirect(w, r, redirectBase+"?status=saved&lang="+url.QueryEscape(code), http.StatusSeeOther)
 		return
 
 	case "save":
@@ -392,6 +498,58 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 				Description: r.FormValue("copy_" + code + "_description"),
 				Button:      r.FormValue("copy_" + code + "_button"),
 			}
+		}
+		for key := range r.Form {
+			if !strings.HasPrefix(key, "screen_copy_") {
+				continue
+			}
+			// Format: screen_copy_<lang>_<screen>_<field>
+			rest := strings.TrimPrefix(key, "screen_copy_")
+			langCode := r.FormValue("copy_lang")
+			if !themeLangTagPattern.MatchString(langCode) || !strings.HasPrefix(rest, langCode+"_") {
+				continue
+			}
+			rest = strings.TrimPrefix(rest, langCode+"_")
+			screenID := r.FormValue("copy_screen")
+			if !strings.HasPrefix(rest, screenID+"_") {
+				continue
+			}
+			field := strings.TrimPrefix(rest, screenID+"_")
+			val := strings.TrimSpace(r.FormValue(key))
+			if screenID == "login" && (field == "title" || field == "description" || field == "button") {
+				c := loaded.Login.Copy[langCode]
+				switch field {
+				case "title":
+					c.Title = val
+				case "description":
+					c.Description = val
+				case "button":
+					c.Button = val
+				}
+				loaded.Login.Copy[langCode] = c
+			}
+			if val == "" {
+				if loaded.Login.Screens != nil && loaded.Login.Screens[langCode] != nil && loaded.Login.Screens[langCode][screenID] != nil {
+					delete(loaded.Login.Screens[langCode][screenID], field)
+					if len(loaded.Login.Screens[langCode][screenID]) == 0 {
+						delete(loaded.Login.Screens[langCode], screenID)
+					}
+					if len(loaded.Login.Screens[langCode]) == 0 {
+						delete(loaded.Login.Screens, langCode)
+					}
+				}
+				continue
+			}
+			if loaded.Login.Screens == nil {
+				loaded.Login.Screens = map[string]map[string]branding.ScreenCopy{}
+			}
+			if loaded.Login.Screens[langCode] == nil {
+				loaded.Login.Screens[langCode] = map[string]branding.ScreenCopy{}
+			}
+			if loaded.Login.Screens[langCode][screenID] == nil {
+				loaded.Login.Screens[langCode][screenID] = branding.ScreenCopy{}
+			}
+			loaded.Login.Screens[langCode][screenID][field] = val
 		}
 		parseColorHSL := func(key string, fallback []uint16) []uint16 {
 			s := strings.TrimSpace(r.FormValue(key))
@@ -552,13 +710,9 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	execTpl := execAdminTpl
 	var logoAlign string
 	var cardWidth int
-	copyMap := map[string]branding.LoginCopy{}
 	if theme.Login != nil {
 		logoAlign = theme.Login.LogoAlignment
 		cardWidth = theme.Login.CardWidth
-		if theme.Login.Copy != nil {
-			copyMap = theme.Login.Copy
-		}
 	}
 	copyLangs := themeCopyLanguages(theme)
 
@@ -777,54 +931,6 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	for _, opt := range copyLangs {
 		usedLangs[opt.Code] = true
 	}
-	var copyBlocks bytes.Buffer
-	copyRow := func(id, name, label, val, placeholder string) string {
-		return fmt.Sprintf(`<div class="theme-copy-row"><label class="theme-copy-row-label" for="%s">%s</label>%s</div>`,
-			template.HTMLEscapeString(id+"-ctrl"),
-			template.HTMLEscapeString(label),
-			execTpl("input", map[string]any{"ID": id + "-ctrl", "Name": name, "Value": val, "Placeholder": placeholder}),
-		)
-	}
-	copyPlaceholders := func(code string) (string, string, string) {
-		if code == "ko" {
-			return "로그인", "계정 정보를 입력해 계속하세요.", "계속"
-		}
-		return "Sign in", "Enter your account details to continue.", "Continue"
-	}
-	for _, opt := range copyLangs {
-		c := copyMap[opt.Code]
-		phTitle, phDesc, phBtn := copyPlaceholders(opt.Code)
-		badge := execTpl("badge", map[string]any{"Text": opt.Code, "Variant": "secondary"})
-		removeBtn := template.HTML("")
-		if !i18n.IsSupportedLanguage(opt.Code) {
-			removeBtn = execTpl("button", map[string]any{
-				"Type": "submit", "Name": "copy_delete", "Value": opt.Code,
-				"Label": text("Remove", "삭제"), "Variant": "outline", "Size": "sm",
-			})
-		}
-		fmt.Fprintf(&copyBlocks, `<section class="theme-copy-lang-block"><div class="theme-copy-lang-head"><h4>%s</h4>%s%s</div><div class="theme-copy-fields">%s%s%s</div></section>`,
-			template.HTMLEscapeString(opt.Label),
-			badge,
-			removeBtn,
-			copyRow("copy-"+opt.Code+"-title", "copy_"+opt.Code+"_title", text("Title", "제목"), c.Title, phTitle),
-			copyRow("copy-"+opt.Code+"-desc", "copy_"+opt.Code+"_description", text("Description", "설명"), c.Description, phDesc),
-			copyRow("copy-"+opt.Code+"-btn", "copy_"+opt.Code+"_button", text("Button", "버튼"), c.Button, phBtn),
-		)
-	}
-	addOpts := make([]map[string]any, 0, len(knownThemeLanguages))
-	for _, opt := range knownThemeLanguages {
-		if !usedLangs[opt.Code] {
-			addOpts = append(addOpts, map[string]any{"Value": opt.Code, "Label": fmt.Sprintf("%s · %s", opt.Label, opt.Code)})
-		}
-	}
-	addLangRow := ""
-	if len(addOpts) > 0 {
-		addLangRow = fmt.Sprintf(`<div class="theme-copy-add-form"><label class="theme-copy-row-label" for="copy-add-lang-ctrl">%s</label><div class="theme-copy-add-controls">%s%s</div></div>`,
-			template.HTMLEscapeString(text("Add language", "언어 추가")),
-			execTpl("select", map[string]any{"ID": "copy-add-lang-ctrl", "Name": "lang_code", "Options": addOpts}),
-			execTpl("button", map[string]any{"Type": "submit", "Name": "copy_add", "Value": "1", "Label": text("Add", "추가"), "Variant": "outline"}),
-		)
-	}
 	copyPanel := execTpl("card", map[string]any{
 		"Title": text("Brand & layout", "브랜드 및 레이아웃"),
 		"Body": template.HTML(`<div class="theme-palette-grid">` + string(
@@ -834,10 +940,6 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 				fieldSelect("logo-alignment", "logo_alignment", text("Logo alignment", "로고 정렬"), selectedAlign, alignOpts, "")+
 				fieldNumber("card-width", "card_width", text("Card width (px, 320–640)", "카드 너비 (px, 320–640)"), strconv.Itoa(displayCardWidth), "320", "640", "10", ""),
 		) + `</div>`),
-	}) + execTpl("card", map[string]any{
-		"Title":       text("Login copy (multi-language)", "로그인 문구 (다국어)"),
-		"Description": text("Customize the title, description, and button text shown on the sign-in screen. Leave blank to use the default copy.", "로그인 화면의 제목, 설명, 버튼 문구를 언어별로 수정합니다. 비워 두면 기본 문구가 표시됩니다."),
-		"Body":        template.HTML(`<div class="theme-copy-langs">` + copyBlocks.String() + `</div>` + addLangRow),
 	})
 
 	var mainBuf bytes.Buffer
@@ -850,7 +952,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		"Items": []map[string]any{
 			{"Label": text("Logos", "로고"), "Value": "logos", "Content": logosPanel},
 			{"Label": text("Colors", "색상"), "Value": "colors", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), colorsPanel))},
-			{"Label": text("Copy & layout", "문구·레이아웃"), "Value": "copy", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), copyPanel))},
+			{"Label": text("Layout", "레이아웃"), "Value": "copy", "Content": template.HTML(fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save">%s</form>`, template.HTMLEscapeString(actionURL), template.HTMLEscapeString(csrf), copyPanel))},
 		},
 	})
 	resetForm := fmt.Sprintf(`<form class="theme-reset-form" method="post" action="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="reset">%s</form>`,
@@ -869,7 +971,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	langSelect := execTpl("select", map[string]any{
 		"ID":        "preview-lang-select",
 		"Class":     "theme-preview-lang",
-		"AriaLabel": text("Preview language", "미리보기 언어"),
+		"AriaLabel": text("Edit & preview language", "편집·미리보기 언어"),
 		"Value":     previewLang,
 		"Options":   langOpts,
 		"Attrs":     map[string]string{"data-preview-mode": previewMode},
@@ -879,18 +981,88 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		template.HTMLEscapeString(modeLabel),
 		template.HTMLEscapeString(modeLabel),
 	)
-	modeLinks := fmt.Sprintf(`<nav class="theme-preview-modes" aria-label="%s">%s%s</nav>`,
+	addOpts := make([]map[string]any, 0, len(knownThemeLanguages))
+	for _, opt := range knownThemeLanguages {
+		if !usedLangs[opt.Code] {
+			addOpts = append(addOpts, map[string]any{"Value": opt.Code, "Label": fmt.Sprintf("%s · %s", opt.Label, opt.Code)})
+		}
+	}
+	addLangToolbar := ""
+	if len(addOpts) > 0 {
+		addLangToolbar = fmt.Sprintf(`<form class="theme-copy-add-inline" method="post" action="%s"><input type="hidden" name="csrf_token" value="%s">%s%s</form>`,
+			template.HTMLEscapeString(actionURL),
+			template.HTMLEscapeString(csrf),
+			execTpl("select", map[string]any{"ID": "copy-add-lang-ctrl", "Name": "lang_code", "AriaLabel": text("Add language", "언어 추가"), "Options": addOpts}),
+			execTpl("button", map[string]any{"Type": "submit", "Name": "copy_add", "Value": "1", "Label": text("Add", "추가"), "Variant": "outline", "Size": "sm"}),
+		)
+	}
+	delLangToolbar := ""
+	if !i18n.IsSupportedLanguage(previewLang) {
+		delLangToolbar = fmt.Sprintf(`<form method="post" action="%s"><input type="hidden" name="csrf_token" value="%s">%s</form>`,
+			template.HTMLEscapeString(actionURL),
+			template.HTMLEscapeString(csrf),
+			execTpl("button", map[string]any{"Type": "submit", "Name": "copy_delete", "Value": previewLang, "Label": text("Remove language", "언어 삭제"), "Variant": "outline", "Size": "sm"}),
+		)
+	}
+	modeLinks := fmt.Sprintf(`<nav class="theme-preview-modes" aria-label="%s">%s%s%s</nav>`,
 		template.HTMLEscapeString(text("Preview controls", "미리보기 설정")),
 		langSelect,
+		delLangToolbar,
 		modeToggle,
 	)
+	copyRow := func(id, name, label, val, placeholder string) string {
+		return fmt.Sprintf(`<div class="theme-copy-row"><label class="theme-copy-row-label" for="%s">%s</label>%s</div>`,
+			template.HTMLEscapeString(id),
+			template.HTMLEscapeString(label),
+			execTpl("input", map[string]any{"ID": id, "Name": name, "Value": val, "Placeholder": placeholder}),
+		)
+	}
 	var previewList bytes.Buffer
 	previewList.WriteString(`<div class="theme-preview-list">`)
 	for i, screen := range themePreviewScreens {
 		screenLabel := text(screen.LabelEN, screen.LabelKO)
 		screenURL := fmt.Sprintf("%s&screen=%s", previewURL, url.QueryEscape(screen.ID))
 		badge := execTpl("badge", map[string]any{"Text": screen.ID, "Variant": "secondary"})
-		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><h4>%d. %s</h4>%s</div><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin" loading="lazy" data-screen="%s"></iframe></section>`,
+		var fieldsBuf bytes.Buffer
+		for _, spec := range screen.Fields {
+			currentVal := ""
+			if theme.Login != nil {
+				if screen.ID == "login" && (spec.Key == "title" || spec.Key == "description" || spec.Key == "button") {
+					if theme.Login.Copy != nil {
+						c := theme.Login.Copy[previewLang]
+						switch spec.Key {
+						case "title":
+							currentVal = c.Title
+						case "description":
+							currentVal = c.Description
+						case "button":
+							currentVal = c.Button
+						}
+					}
+				}
+				if theme.Login.Screens != nil && theme.Login.Screens[previewLang] != nil && theme.Login.Screens[previewLang][screen.ID] != nil {
+					if v, ok := theme.Login.Screens[previewLang][screen.ID][spec.Key]; ok {
+						currentVal = v
+					}
+				}
+			}
+			ph := spec.DefaultEN
+			if previewLang == "ko" {
+				ph = spec.DefaultKO
+			}
+			fieldName := fmt.Sprintf("screen_copy_%s_%s_%s", previewLang, screen.ID, spec.Key)
+			fieldID := fmt.Sprintf("sc-%s-%s-%s", previewLang, screen.ID, spec.Key)
+			fieldsBuf.WriteString(copyRow(fieldID, fieldName, text(spec.LabelEN, spec.LabelKO), currentVal, ph))
+		}
+		copyForm := fmt.Sprintf(`<form class="theme-screen-copy-form" method="post" action="%s" data-screen="%s"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="action" value="save"><input type="hidden" name="copy_lang" value="%s"><input type="hidden" name="copy_screen" value="%s"><div class="theme-copy-fields">%s</div></form>`,
+			template.HTMLEscapeString(actionURL),
+			template.HTMLEscapeString(screen.ID),
+			template.HTMLEscapeString(csrf),
+			template.HTMLEscapeString(previewLang),
+			template.HTMLEscapeString(screen.ID),
+			fieldsBuf.String(),
+		)
+		fmt.Fprintf(&previewList, `<section class="theme-preview-item" id="preview-%s"><div class="theme-preview-item-head"><h4>%d. %s</h4>%s</div><iframe class="theme-preview-frame" title="%s" src="%s" sandbox="allow-same-origin" loading="lazy" data-screen="%s"></iframe>%s</section>`,
 			template.HTMLEscapeString(screen.ID),
 			i+1,
 			template.HTMLEscapeString(screenLabel),
@@ -898,13 +1070,15 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			template.HTMLEscapeString(screenLabel),
 			template.HTMLEscapeString(screenURL),
 			template.HTMLEscapeString(screen.ID),
+			copyForm,
 		)
 	}
 	previewList.WriteString(`</div>`)
 	previewCard := execTpl("card", map[string]any{
-		"Body": template.HTML(fmt.Sprintf(`<div class="theme-preview-head"><h3>%s</h3>%s</div>%s`,
-			template.HTMLEscapeString(text("Preview", "미리보기")),
+		"Body": template.HTML(fmt.Sprintf(`<div class="theme-preview-head"><h3>%s</h3>%s</div>%s%s`,
+			template.HTMLEscapeString(text("Preview & copy", "미리보기 · 문구")),
 			modeLinks,
+			addLangToolbar,
 			previewList.String(),
 		)),
 	})
@@ -1000,54 +1174,58 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		}
 		return en
 	}
+	sc := func(screenID, field, defEN, defKO string) string {
+		spec := themeCopyFieldSpec{Key: field, DefaultEN: defEN, DefaultKO: defKO}
+		return resolveScreenText(theme, lang, screenID, spec)
+	}
 	var eyebrow, title, desc, bodyHTML string
 	switch screen {
 	case "passkey":
-		eyebrow = tx("SECURITY CHECK", "보안 확인")
-		title = tx("Verify with passkey", "패스키로 본인 확인")
-		desc = tx("Complete the security key verification to continue.", "계속하려면 등록된 보안 키로 본인을 확인하세요.")
-		bodyHTML = string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Verify passkey", "패스키 확인"), "Variant": "primary", "Disabled": true})) +
-			`<p class="auth-intro">` + template.HTMLEscapeString(tx("Use Touch ID, Face ID, or a hardware security key.", "Touch ID, Face ID 또는 하드웨어 보안 키를 사용하세요.")) + `</p>`
+		eyebrow = sc("passkey", "eyebrow", "SECURITY CHECK", "보안 확인")
+		title = sc("passkey", "title", "Verify with passkey", "패스키로 본인 확인")
+		desc = sc("passkey", "description", "Complete the security key verification to continue.", "계속하려면 등록된 보안 키로 본인을 확인하세요.")
+		bodyHTML = string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("passkey", "button", "Verify passkey", "패스키 확인"), "Variant": "primary", "Disabled": true})) +
+			`<p class="auth-intro">` + template.HTMLEscapeString(sc("passkey", "hint", "Use Touch ID, Face ID, or a hardware security key.", "Touch ID, Face ID 또는 하드웨어 보안 키를 사용하세요.")) + `</p>`
 
 	case "otp":
-		eyebrow = tx("TWO-STEP VERIFICATION", "2단계 인증")
-		title = tx("Enter verification code", "인증 코드 입력")
-		desc = tx("Enter the 6-digit code from your authenticator app or email.", "인증 앱 또는 이메일로 받은 6자리 코드를 입력하세요.")
+		eyebrow = sc("otp", "eyebrow", "TWO-STEP VERIFICATION", "2단계 인증")
+		title = sc("otp", "title", "Enter verification code", "인증 코드 입력")
+		desc = sc("otp", "description", "Enter the 6-digit code from your authenticator app or email.", "인증 앱 또는 이메일로 받은 6자리 코드를 입력하세요.")
 		codeField := execAdminTpl("field", map[string]any{
-			"ID": "preview-otp", "For": "preview-otp-input", "Label": tx("Verification code", "인증 코드"), "HideOptional": true,
+			"ID": "preview-otp", "For": "preview-otp-input", "Label": sc("otp", "code_label", "Verification code", "인증 코드"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-otp-input", "Type": "text", "Value": "123456", "Disabled": true}),
 		})
 		bodyHTML = `<form aria-disabled="true">` + string(codeField) +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Verify", "확인"), "Variant": "primary", "Disabled": true})) +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Resend code", "코드 다시 보내기"), "Variant": "secondary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("otp", "button", "Verify", "확인"), "Variant": "primary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("otp", "secondary_button", "Resend code", "코드 다시 보내기"), "Variant": "secondary", "Disabled": true})) +
 			`</form>`
 
 	case "register":
-		eyebrow = tx("NEW ACCOUNT", "새 계정")
-		title = tx("Create your account", "계정 만들기")
-		desc = tx("Enter your email and choose a password to get started.", "이메일과 비밀번호를 입력해 계정을 만드세요.")
+		eyebrow = sc("register", "eyebrow", "NEW ACCOUNT", "새 계정")
+		title = sc("register", "title", "Create your account", "계정 만들기")
+		desc = sc("register", "description", "Enter your email and choose a password to get started.", "이메일과 비밀번호를 입력해 계정을 만드세요.")
 		emailField := execAdminTpl("field", map[string]any{
-			"ID": "preview-reg-email", "For": "preview-reg-email-input", "Label": tx("Email", "이메일"), "HideOptional": true,
+			"ID": "preview-reg-email", "For": "preview-reg-email-input", "Label": sc("register", "email_label", "Email", "이메일"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-reg-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
 		})
 		pwField := execAdminTpl("field", map[string]any{
-			"ID": "preview-reg-pw", "For": "preview-reg-pw-input", "Label": tx("Password", "비밀번호"), "HideOptional": true,
+			"ID": "preview-reg-pw", "For": "preview-reg-pw-input", "Label": sc("register", "password_label", "Password", "비밀번호"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-reg-pw-input", "Type": "password", "Value": "sample-password", "Disabled": true}),
 		})
 		bodyHTML = `<form aria-disabled="true">` + string(emailField) + string(pwField) +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Create account", "계정 만들기"), "Variant": "primary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("register", "button", "Create account", "계정 만들기"), "Variant": "primary", "Disabled": true})) +
 			`</form>`
 
 	case "password_reset":
-		eyebrow = tx("ACCOUNT RECOVERY", "계정 복구")
-		title = tx("A fresh start.", "비밀번호 재설정")
-		desc = tx("Enter your email address and we will send you a reset link.", "이메일 주소를 입력하면 비밀번호 재설정 링크를 보내드립니다.")
+		eyebrow = sc("password_reset", "eyebrow", "ACCOUNT RECOVERY", "계정 복구")
+		title = sc("password_reset", "title", "A fresh start.", "비밀번호 재설정")
+		desc = sc("password_reset", "description", "Enter your email address and we will send you a reset link.", "이메일 주소를 입력하면 비밀번호 재설정 링크를 보내드립니다.")
 		emailField := execAdminTpl("field", map[string]any{
-			"ID": "preview-reset-email", "For": "preview-reset-email-input", "Label": tx("Email", "이메일"), "HideOptional": true,
+			"ID": "preview-reset-email", "For": "preview-reset-email-input", "Label": sc("password_reset", "email_label", "Email", "이메일"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-reset-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
 		})
 		bodyHTML = `<form aria-disabled="true">` + string(emailField) +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Send reset link", "재설정 링크 보내기"), "Variant": "primary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("password_reset", "button", "Send reset link", "재설정 링크 보내기"), "Variant": "primary", "Disabled": true})) +
 			`</form>`
 
 	case "consent":
@@ -1055,76 +1233,62 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 		if appName == "" {
 			appName = "GoAuthy"
 		}
-		eyebrow = tx("SERVICE CONNECTION", "서비스 연결")
-		title = tx("Review Access", "접근 권한 검토")
-		if isKo {
-			desc = fmt.Sprintf("%s 앱이 다음 정보에 접근하려고 합니다.", appName)
-		} else {
-			desc = fmt.Sprintf("%s is requesting access to the following.", appName)
-		}
+		eyebrow = sc("consent", "eyebrow", "SERVICE CONNECTION", "서비스 연결")
+		title = sc("consent", "title", "Review Access", "접근 권한 검토")
+		desc = fmt.Sprintf("%s %s", appName, sc("consent", "description", "is requesting access to the following.", "앱이 다음 정보에 접근하려고 합니다."))
 		scopeBadges := string(execAdminTpl("badge", map[string]any{"Text": "openid", "Variant": "secondary"})) +
 			string(execAdminTpl("badge", map[string]any{"Text": "profile", "Variant": "secondary"})) +
 			string(execAdminTpl("badge", map[string]any{"Text": "email", "Variant": "secondary"}))
-		bodyHTML = `<section class="consent-scopes-section"><h2>` + template.HTMLEscapeString(tx("Requested scopes", "요청 범위")) + `</h2><div class="consent-scopes">` + scopeBadges + `</div></section>` +
+		bodyHTML = `<section class="consent-scopes-section"><h2>` + template.HTMLEscapeString(sc("consent", "scopes_heading", "Requested scopes", "요청 범위")) + `</h2><div class="consent-scopes">` + scopeBadges + `</div></section>` +
 			`<div class="ui-stack">` +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Allow access", "접근 허용"), "Variant": "primary", "Disabled": true})) +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Deny", "거부"), "Variant": "secondary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("consent", "button", "Allow access", "접근 허용"), "Variant": "primary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("consent", "secondary_button", "Deny", "거부"), "Variant": "secondary", "Disabled": true})) +
 			`</div>`
 
 	case "device":
-		eyebrow = tx("DEVICE SIGN-IN", "기기 로그인")
-		title = tx("Enter a device code", "기기 코드 입력")
-		desc = tx("Enter the code displayed on your TV, CLI, or other device.", "TV, CLI 또는 다른 기기에 표시된 코드를 입력하세요.")
+		eyebrow = sc("device", "eyebrow", "DEVICE SIGN-IN", "기기 로그인")
+		title = sc("device", "title", "Enter a device code", "기기 코드 입력")
+		desc = sc("device", "description", "Enter the code displayed on your TV, CLI, or other device.", "TV, CLI 또는 다른 기기에 표시된 코드를 입력하세요.")
 		codeField := execAdminTpl("field", map[string]any{
-			"ID": "preview-device-code", "For": "preview-device-code-input", "Label": tx("User code", "기기 코드"), "HideOptional": true,
+			"ID": "preview-device-code", "For": "preview-device-code-input", "Label": sc("device", "code_label", "User code", "기기 코드"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-device-code-input", "Type": "text", "Value": "WDJB-MJHT", "Disabled": true}),
 		})
 		bodyHTML = `<form aria-disabled="true">` + string(codeField) +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Continue", "계속"), "Variant": "primary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("device", "button", "Continue", "계속"), "Variant": "primary", "Disabled": true})) +
 			`</form>`
 
 	case "profile":
-		eyebrow = tx("YOUR ACCOUNT", "내 계정")
-		title = tx("Update Profile", "프로필 업데이트")
-		desc = tx("Review and update your account profile details.", "계정 프로필 정보를 확인하고 수정하세요.")
+		eyebrow = sc("profile", "eyebrow", "YOUR ACCOUNT", "내 계정")
+		title = sc("profile", "title", "Update Profile", "프로필 업데이트")
+		desc = sc("profile", "description", "Review and update your account profile details.", "계정 프로필 정보를 확인하고 수정하세요.")
 		nameField := execAdminTpl("field", map[string]any{
-			"ID": "preview-profile-name", "For": "preview-profile-name-input", "Label": tx("Display name", "표시 이름"), "HideOptional": true,
+			"ID": "preview-profile-name", "For": "preview-profile-name-input", "Label": sc("profile", "name_label", "Display name", "표시 이름"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-profile-name-input", "Type": "text", "Value": "Alex Kim", "Disabled": true}),
 		})
 		bodyHTML = `<form aria-disabled="true">` + string(nameField) +
-			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": tx("Save", "저장"), "Variant": "primary", "Disabled": true})) +
+			string(execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("profile", "button", "Save", "저장"), "Variant": "primary", "Disabled": true})) +
 			`</form>`
 
 	default:
 		screen = "login"
 		eyebrow = ""
-		title, desc = tx("Sign in", "로그인"), tx("Enter your account details to continue.", "계정 정보를 입력해 계속하세요.")
-		btn := tx("Continue", "계속")
-		if theme.Login != nil {
-			copy := theme.Login.CopyFor(lang)
-			if strings.TrimSpace(copy.Title) != "" {
-				title = copy.Title
-			}
-			if strings.TrimSpace(copy.Description) != "" {
-				desc = copy.Description
-			}
-			if strings.TrimSpace(copy.Button) != "" {
-				btn = copy.Button
-			}
-		}
+		title = sc("login", "title", "Sign in", "로그인")
+		desc = sc("login", "description", "Enter your account details to continue.", "계정 정보를 입력해 계속하세요.")
+		btn := sc("login", "button", "Continue", "계속")
 		emailField := execAdminTpl("field", map[string]any{
-			"ID": "preview-email", "For": "preview-email-input", "Label": tx("Email", "이메일"), "HideOptional": true,
+			"ID": "preview-email", "For": "preview-email-input", "Label": sc("login", "email_label", "Email", "이메일"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-email-input", "Type": "email", "Value": "alex@example.test", "Disabled": true}),
 		})
 		passwordField := execAdminTpl("field", map[string]any{
-			"ID": "preview-password", "For": "preview-password-input", "Label": tx("Password", "비밀번호"), "HideOptional": true,
+			"ID": "preview-password", "For": "preview-password-input", "Label": sc("login", "password_label", "Password", "비밀번호"), "HideOptional": true,
 			"Body": execAdminTpl("input", map[string]any{"ID": "preview-password-input", "Type": "password", "Value": "sample-password", "Disabled": true}),
 		})
 		submitBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": btn, "Variant": "primary", "Disabled": true})
+		passkeyBtn := execAdminTpl("button", map[string]any{"Type": "button", "Label": sc("login", "passkey_button", "Sign in with a passkey", "패스키로 로그인"), "Variant": "secondary", "Disabled": true})
 		alertsHTML := execAdminTpl("alert", map[string]any{"Tone": "error", "Content": tx("Example error message", "오류 메시지 예시")}) +
 			execAdminTpl("alert", map[string]any{"Tone": "success", "Content": tx("Example approved message", "승인/성공 메시지 예시")}) +
 			execAdminTpl("alert", map[string]any{"Tone": "warning", "Content": tx("Example warning message", "경고 메시지 예시")})
-		bodyHTML = `<form aria-disabled="true">` + string(emailField) + string(passwordField) + string(submitBtn) + `<div class="ui-stack">` + string(alertsHTML) + `</div></form>`
+		bodyHTML = `<form aria-disabled="true">` + string(emailField) + string(passwordField) + string(submitBtn) + string(passkeyBtn) + `<div class="ui-stack">` + string(alertsHTML) + `</div></form>`
 	}
 	eyebrowHTML := ""
 	if eyebrow != "" {

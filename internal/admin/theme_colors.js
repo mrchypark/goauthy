@@ -35,7 +35,11 @@
         }
         setStatus(msg('Saved', '저장됨'), 'success');
         const ts = String(Date.now());
-        frames().forEach(frame => {
+        const targetScreen = form.dataset.screen;
+        const targets = targetScreen
+          ? document.querySelectorAll(`.theme-preview-frame[data-screen="${targetScreen}"]`)
+          : frames();
+        targets.forEach(frame => {
           const u = new URL(frame.src, location.href);
           u.searchParams.set('t', ts);
           frame.src = u.pathname + u.search;
@@ -61,7 +65,7 @@
     });
   });
 
-  document.querySelectorAll('.theme-editor form').forEach(form => {
+  document.querySelectorAll('.theme-editor form, .theme-screen-copy-form').forEach(form => {
     const actionInput = form.querySelector('input[name="action"]');
     if (!actionInput || actionInput.value !== 'save') return;
     form.addEventListener('change', e => {

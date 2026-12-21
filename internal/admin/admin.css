@@ -228,6 +228,10 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 .theme-copy-row [data-slot="input"]{width:100%;min-width:0}
 @media(max-width:540px){.theme-copy-row{grid-template-columns:1fr;gap:4px}}
 .theme-copy-add-form{display:grid;gap:8px;margin-top:12px;padding-top:14px;border-top:1px solid var(--color-line)}
+.theme-copy-add-inline{display:flex;align-items:center;gap:8px;margin-bottom:14px}
+.theme-copy-add-inline [data-slot="select"]{flex:1;min-width:0}
+.theme-copy-add-inline [data-slot="button"]{flex:none;white-space:nowrap}
+.theme-screen-copy-form{margin-top:4px;padding:12px;border:1px solid var(--color-line);border-radius:8px;background:var(--surface)}
 .theme-copy-add-controls{display:flex;align-items:center;gap:10px}
 .theme-copy-add-controls [data-slot="select"]{flex:1;min-width:0}
 .theme-copy-add-controls [data-slot="button"]{flex:none;white-space:nowrap}

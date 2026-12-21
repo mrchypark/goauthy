@@ -50,10 +50,63 @@ type Theme struct {
 	Login        *LoginAppearance `json:"login,omitempty"`
 }
 
+// ScreenCopy holds optional per-field text overrides for an auth screen.
+type ScreenCopy map[string]string
+
 type LoginAppearance struct {
-	Copy          map[string]LoginCopy `json:"copy,omitempty"`
-	LogoAlignment string               `json:"logo_alignment,omitempty"`
-	CardWidth     int                  `json:"card_width,omitempty"`
+	Copy          map[string]LoginCopy             `json:"copy,omitempty"`
+	Screens       map[string]map[string]ScreenCopy `json:"screens,omitempty"`
+	LogoAlignment string                           `json:"logo_alignment,omitempty"`
+	CardWidth     int                              `json:"card_width,omitempty"`
+}
+
+func validCopyScreenID(id string) bool {
+	switch id {
+	case "login", "passkey", "otp", "register", "password_reset", "consent", "device", "profile":
+		return true
+	default:
+		return false
+	}
+}
+
+// ScreenCopyFor returns the configured text override for a language, screen,
+// and field, falling back to Copy[lang]/Copy["en"] for login title/description/button
+// and to English for any unset field.
+func (a LoginAppearance) ScreenCopyFor(language, screenID, field string) string {
+	lookup := func(lang string) string {
+		if a.Screens != nil {
+			if byScreen, ok := a.Screens[lang]; ok {
+				if v := strings.TrimSpace(byScreen[screenID][field]); v != "" {
+					return v
+				}
+			}
+		}
+		if screenID == "login" && a.Copy != nil {
+			c := a.Copy[lang]
+			switch field {
+			case "title":
+				if v := strings.TrimSpace(c.Title); v != "" {
+					return v
+				}
+			case "description":
+				if v := strings.TrimSpace(c.Description); v != "" {
+					return v
+				}
+			case "button":
+				if v := strings.TrimSpace(c.Button); v != "" {
+					return v
+				}
+			}
+		}
+		return ""
+	}
+	if v := lookup(language); v != "" {
+		return v
+	}
+	if language != "en" {
+		return lookup("en")
+	}
+	return ""
 }
 
 type LoginCopy struct {
@@ -136,6 +189,24 @@ func (t Theme) Validate() error {
 		for language, copy := range t.Login.Copy {
 			if !langTagPattern.MatchString(language) || utf8.RuneCountInString(copy.Title) > 120 || utf8.RuneCountInString(copy.Description) > 500 || utf8.RuneCountInString(copy.Button) > 60 {
 				return ErrInvalidTheme
+			}
+		}
+		if len(t.Login.Screens) > 32 {
+			return ErrInvalidTheme
+		}
+		for language, byScreen := range t.Login.Screens {
+			if !langTagPattern.MatchString(language) {
+				return ErrInvalidTheme
+			}
+			for screenID, fields := range byScreen {
+				if !validCopyScreenID(screenID) || len(fields) > 24 {
+					return ErrInvalidTheme
+				}
+				for field, val := range fields {
+					if field == "" || len(field) > 40 || utf8.RuneCountInString(val) > 500 {
+						return ErrInvalidTheme
+					}
+				}
 			}
 		}
 	}

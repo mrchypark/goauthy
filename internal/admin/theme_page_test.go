@@ -170,6 +170,29 @@ func TestServerRenderedElysduiThemeEditorAndDualLogo(t *testing.T) {
 		}
 	}
 
+	// 2c. Per-screen copy override (consent) saves and renders in consent preview.
+	saveConsent := url.Values{
+		"csrf_token":                          {"ok-csrf"},
+		"action":                              {"save"},
+		"copy_lang":                           {"ko"},
+		"copy_screen":                         {"consent"},
+		"screen_copy_ko_consent_title":        {"권한 승인 확인"},
+		"screen_copy_ko_consent_scopes_heading": {"허용할 권한"},
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "/auth/v1/admin/branding", strings.NewReader(saveConsent.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	ui.ServeHTTP(rec, req)
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("POST save consent copy status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodGet, "/auth/v1/admin/theme-preview?screen=consent&lang=ko", nil)
+	ui.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "권한 승인 확인") || !strings.Contains(rec.Body.String(), "허용할 권한") {
+		t.Fatalf("consent preview missing custom copy: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
 	// 3. POST light & dark logo upload via multipart form.
 	for _, variant := range []string{"light", "dark"} {
 		var mp bytes.Buffer
