@@ -457,12 +457,25 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		}
 		return fmt.Sprintf("#%02x%02x%02x", clamp(r), clamp(g), clamp(b))
 	}
-	colorHex := func(raw string) string {
-		s := strings.TrimSpace(raw)
+	colorHex := func(raw string, v branding.ThemeCSS) string {
+		s := strings.TrimSpace(strings.ToLower(raw))
 		if len(s) == 7 && s[0] == '#' {
 			return s
 		}
-		return "#181613"
+		switch s {
+		case "black":
+			return "#000000"
+		case "white":
+			return "#ffffff"
+		case "hsl(var(--bg))":
+			return hslToHex(v.Bg)
+		case "hsl(var(--text))":
+			return hslToHex(v.Text)
+		case "hsl(var(--text-high))":
+			return hslToHex(v.TextHigh)
+		default:
+			return "#181613"
+		}
 	}
 	fieldColorHSL := func(id, name, label string, val []uint16) template.HTML {
 		hexVal := hslToHex(val)
@@ -498,12 +511,13 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		} {
 			b.WriteString(string(fieldColorHSL(prefix+"-"+pair.Key, prefix+"_"+pair.Key, pair.Label, pair.Val)))
 		}
+		btnHex := colorHex(v.BtnText, v)
 		btnPicker := execTpl("color-picker", map[string]any{
 			"ID":    prefix + "-btn-text-picker",
 			"Name":  prefix + "_btn_text_hex",
-			"Value": colorHex(v.BtnText),
+			"Value": btnHex,
 		})
-		btnCtrl := execTpl("input", map[string]any{"ID": prefix + "-btn-text-ctrl", "Name": prefix + "_btn_text", "Value": v.BtnText, "Placeholder": "#rrggbb"})
+		btnCtrl := execTpl("input", map[string]any{"ID": prefix + "-btn-text-ctrl", "Name": prefix + "_btn_text", "Value": btnHex, "Placeholder": "#rrggbb"})
 		b.WriteString(string(execTpl("field", map[string]any{
 			"ID":           prefix + "-btn-text",
 			"For":          prefix + "-btn-text-ctrl",

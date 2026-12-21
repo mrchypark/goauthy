@@ -17,7 +17,7 @@ import (
 	"strings"
 )
 
-//go:embed admin.html theme_page.html admin.css locale.js module_locale.js elysdui.js admin.js dashboard.js catalog.js sessions.js collections.js login_collections.js clients.js themes.js providers.js login_providers.js blacklist.js events.js templates.js
+//go:embed admin.html theme_page.html theme_colors.js admin.css locale.js module_locale.js elysdui.js admin.js dashboard.js catalog.js sessions.js collections.js login_collections.js clients.js themes.js providers.js login_providers.js blacklist.js events.js templates.js
 var uiFS embed.FS
 
 var adminShellMessages = map[string]string{
@@ -208,6 +208,12 @@ func (u *UI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/auth/v1/admin/admin.css" {
 		w.Header().Set("Content-Type", "text/css; charset=utf-8")
 		data, _ := uiFS.ReadFile("admin.css")
+		_, _ = w.Write(data)
+		return
+	}
+	if r.URL.Path == "/auth/v1/admin/theme-colors.js" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		data, _ := uiFS.ReadFile("theme_colors.js")
 		_, _ = w.Write(data)
 		return
 	}
