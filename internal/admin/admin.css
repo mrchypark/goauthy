@@ -222,6 +222,11 @@ pre { overflow-x: auto; max-width: 100%; padding: 16px; background: var(--accent
 .theme-copy-lang-block:last-child{padding-bottom:0;border-bottom:0}
 .theme-copy-lang-head{display:flex;align-items:center;gap:8px}
 .theme-copy-lang-head h4{margin:0;font-size:13px;font-weight:600;color:var(--color-ink)}
+.theme-copy-fields{display:grid;gap:8px}
+.theme-copy-row{display:grid;grid-template-columns:88px minmax(0,1fr);align-items:center;gap:12px}
+.theme-copy-row-label{font-size:13px;font-weight:500;color:var(--color-muted);margin:0}
+.theme-copy-row [data-slot="input"]{width:100%;min-width:0}
+@media(max-width:540px){.theme-copy-row{grid-template-columns:1fr;gap:4px}}
 .theme-copy-add-form{display:flex;align-items:flex-end;gap:10px;margin-top:12px;padding-top:14px;border-top:1px solid var(--color-line)}
 .theme-copy-add-form [data-slot="field"]{flex:1;min-width:0}
 .theme-color-row{display:flex;align-items:center;gap:10px}

@@ -23,13 +23,43 @@ const themeEditorUploadLimit int64 = 10 << 20
 
 var themeLangTagPattern = regexp.MustCompile(`^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8}){0,2}$`)
 
+var knownThemeLanguages = []i18n.LanguageOption{
+	{Code: "en", Label: "English"},
+	{Code: "ko", Label: "한국어 (Korean)"},
+	{Code: "ja", Label: "日本語 (Japanese)"},
+	{Code: "zh-CN", Label: "中文 简体 (Chinese Simplified)"},
+	{Code: "zh-TW", Label: "中文 繁體 (Chinese Traditional)"},
+	{Code: "fr", Label: "Français (French)"},
+	{Code: "de", Label: "Deutsch (German)"},
+	{Code: "es", Label: "Español (Spanish)"},
+	{Code: "pt", Label: "Português (Portuguese)"},
+	{Code: "it", Label: "Italiano (Italian)"},
+	{Code: "vi", Label: "Tiếng Việt (Vietnamese)"},
+	{Code: "th", Label: "ไทย (Thai)"},
+	{Code: "id", Label: "Bahasa Indonesia (Indonesian)"},
+	{Code: "ru", Label: "Русский (Russian)"},
+	{Code: "ar", Label: "العربية (Arabic)"},
+	{Code: "nl", Label: "Nederlands (Dutch)"},
+	{Code: "pl", Label: "Polski (Polish)"},
+	{Code: "tr", Label: "Türkçe (Turkish)"},
+}
+
+func themeLanguageLabel(code string) string {
+	for _, opt := range knownThemeLanguages {
+		if opt.Code == code {
+			return opt.Label
+		}
+	}
+	return code
+}
+
 func themeCopyLanguages(theme branding.Theme) []i18n.LanguageOption {
 	builtIn := i18n.SupportedLanguages()
 	seen := make(map[string]bool, len(builtIn))
 	out := make([]i18n.LanguageOption, 0, len(builtIn))
 	for _, opt := range builtIn {
 		seen[opt.Code] = true
-		out = append(out, opt)
+		out = append(out, i18n.LanguageOption{Code: opt.Code, Label: themeLanguageLabel(opt.Code)})
 	}
 	if theme.Login != nil && theme.Login.Copy != nil {
 		var extra []string
@@ -41,7 +71,7 @@ func themeCopyLanguages(theme branding.Theme) []i18n.LanguageOption {
 		}
 		sort.Strings(extra)
 		for _, code := range extra {
-			out = append(out, i18n.LanguageOption{Code: code, Label: strings.ToUpper(code)})
+			out = append(out, i18n.LanguageOption{Code: code, Label: themeLanguageLabel(code)})
 		}
 	}
 	return out
@@ -743,7 +773,18 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if displayCardWidth == 0 {
 		displayCardWidth = 420
 	}
+	usedLangs := make(map[string]bool, len(copyLangs))
+	for _, opt := range copyLangs {
+		usedLangs[opt.Code] = true
+	}
 	var copyBlocks bytes.Buffer
+	copyRow := func(id, name, label, val string) string {
+		return fmt.Sprintf(`<div class="theme-copy-row"><label class="theme-copy-row-label" for="%s">%s</label>%s</div>`,
+			template.HTMLEscapeString(id+"-ctrl"),
+			template.HTMLEscapeString(label),
+			execTpl("input", map[string]any{"ID": id + "-ctrl", "Name": name, "Value": val}),
+		)
+	}
 	for _, opt := range copyLangs {
 		c := copyMap[opt.Code]
 		badge := execTpl("badge", map[string]any{"Text": opt.Code, "Variant": "secondary"})
@@ -754,23 +795,32 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 				"Label": text("Remove", "삭제"), "Variant": "outline", "Size": "sm",
 			})
 		}
-		fmt.Fprintf(&copyBlocks, `<section class="theme-copy-lang-block"><div class="theme-copy-lang-head"><h4>%s</h4>%s%s</div><div class="theme-palette-grid">%s%s%s</div></section>`,
+		fmt.Fprintf(&copyBlocks, `<section class="theme-copy-lang-block"><div class="theme-copy-lang-head"><h4>%s</h4>%s%s</div><div class="theme-copy-fields">%s%s%s</div></section>`,
 			template.HTMLEscapeString(opt.Label),
 			badge,
 			removeBtn,
-			fieldInput("copy-"+opt.Code+"-title", "copy_"+opt.Code+"_title", text("Title", "제목"), c.Title, ""),
-			fieldInput("copy-"+opt.Code+"-desc", "copy_"+opt.Code+"_description", text("Description", "설명"), c.Description, ""),
-			fieldInput("copy-"+opt.Code+"-btn", "copy_"+opt.Code+"_button", text("Button", "버튼"), c.Button, ""),
+			copyRow("copy-"+opt.Code+"-title", "copy_"+opt.Code+"_title", text("Title", "제목"), c.Title),
+			copyRow("copy-"+opt.Code+"-desc", "copy_"+opt.Code+"_description", text("Description", "설명"), c.Description),
+			copyRow("copy-"+opt.Code+"-btn", "copy_"+opt.Code+"_button", text("Button", "버튼"), c.Button),
 		)
 	}
-	addLangRow := fmt.Sprintf(`<div class="theme-copy-add-form">%s%s</div>`,
-		execTpl("field", map[string]any{
-			"ID": "copy-add-lang", "For": "copy-add-lang-ctrl",
-			"Label": text("Add language code (e.g. ja, zh-CN, fr)", "언어 코드 추가 (예: ja, zh-CN, fr)"), "HideOptional": true,
-			"Body": execTpl("input", map[string]any{"ID": "copy-add-lang-ctrl", "Name": "lang_code", "Placeholder": "ja"}),
-		}),
-		execTpl("button", map[string]any{"Type": "submit", "Name": "copy_add", "Value": "1", "Label": text("Add language", "언어 추가"), "Variant": "outline"}),
-	)
+	addOpts := make([]map[string]any, 0, len(knownThemeLanguages))
+	for _, opt := range knownThemeLanguages {
+		if !usedLangs[opt.Code] {
+			addOpts = append(addOpts, map[string]any{"Value": opt.Code, "Label": fmt.Sprintf("%s · %s", opt.Label, opt.Code)})
+		}
+	}
+	addLangRow := ""
+	if len(addOpts) > 0 {
+		addLangRow = fmt.Sprintf(`<div class="theme-copy-add-form">%s%s</div>`,
+			execTpl("field", map[string]any{
+				"ID": "copy-add-lang", "For": "copy-add-lang-ctrl",
+				"Label": text("Add language", "언어 추가"), "HideOptional": true,
+				"Body": execTpl("select", map[string]any{"ID": "copy-add-lang-ctrl", "Name": "lang_code", "Options": addOpts}),
+			}),
+			execTpl("button", map[string]any{"Type": "submit", "Name": "copy_add", "Value": "1", "Label": text("Add", "추가"), "Variant": "outline"}),
+		)
+	}
 	copyPanel := execTpl("card", map[string]any{
 		"Title": text("Brand & layout", "브랜드 및 레이아웃"),
 		"Body": template.HTML(`<div class="theme-palette-grid">` + string(
