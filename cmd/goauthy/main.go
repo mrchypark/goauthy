@@ -1249,6 +1249,9 @@ func run() (err error) {
 		if brand.LogoURL != "" {
 			result.LogoURL = issuerBasePath + brand.LogoURL
 		}
+		if brand.LogoDarkURL != "" {
+			result.LogoDarkURL = issuerBasePath + brand.LogoDarkURL
+		}
 		return result, nil
 	})
 	loginHandler.SetBrowserIDPolicy(browserIDPolicy)

@@ -74,16 +74,44 @@ func (h *ClientLogoHandler) GlobalLogo(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func logoVariant(r *http.Request) (dark bool, err error) {
+	values, present := r.URL.Query()["variant"]
+	if !present {
+		return false, nil
+	}
+	if len(values) != 1 {
+		return false, errors.New("invalid variant parameter")
+	}
+	switch values[0] {
+	case "", "light":
+		return false, nil
+	case "dark":
+		return true, nil
+	default:
+		return false, errors.New("invalid variant parameter")
+	}
+}
+
 func (h *ClientLogoHandler) get(w http.ResponseWriter, r *http.Request, id string, global bool) {
 	_, cached, err := clientLogoUpdated(r)
 	if err != nil {
 		http.Error(w, "Bad Request", http.StatusBadRequest)
 		return
 	}
+	dark, err := logoVariant(r)
+	if err != nil {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
 	var logo StoredLogo
-	if global {
+	switch {
+	case global && dark:
+		logo, err = h.store.GetDarkGlobal(r.Context())
+	case global:
 		logo, err = h.store.GetGlobal(r.Context())
-	} else {
+	case dark:
+		logo, err = h.store.GetDarkFallback(r.Context(), id)
+	default:
 		logo, err = h.store.GetFallback(r.Context(), id)
 	}
 	if errors.Is(err, ErrLogoNotFound) {
@@ -104,6 +132,11 @@ func (h *ClientLogoHandler) get(w http.ResponseWriter, r *http.Request, id strin
 }
 
 func (h *ClientLogoHandler) put(w http.ResponseWriter, r *http.Request, id string, global bool) {
+	dark, err := logoVariant(r)
+	if err != nil {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
 	principal, ok := h.authorize(w, r)
 	if !ok {
 		return
@@ -117,9 +150,14 @@ func (h *ClientLogoHandler) put(w http.ResponseWriter, r *http.Request, id strin
 		http.Error(w, "Bad Request", http.StatusBadRequest)
 		return
 	}
-	if global {
+	switch {
+	case global && dark:
+		err = h.store.ReplaceGlobalDarkAuthorized(r.Context(), assets, h.apiKeys, principal)
+	case global:
 		err = h.store.ReplaceGlobalAuthorized(r.Context(), assets, h.apiKeys, principal)
-	} else {
+	case dark:
+		err = h.store.ReplaceDarkAuthorized(r.Context(), id, assets, h.apiKeys, principal)
+	default:
 		err = h.store.ReplaceAuthorized(r.Context(), id, assets, h.apiKeys, principal)
 	}
 	if err != nil {
@@ -131,14 +169,23 @@ func (h *ClientLogoHandler) put(w http.ResponseWriter, r *http.Request, id strin
 }
 
 func (h *ClientLogoHandler) delete(w http.ResponseWriter, r *http.Request, id string, global bool) {
+	dark, err := logoVariant(r)
+	if err != nil {
+		http.Error(w, "Bad Request", http.StatusBadRequest)
+		return
+	}
 	principal, ok := h.authorize(w, r)
 	if !ok {
 		return
 	}
-	var err error
-	if global {
+	switch {
+	case global && dark:
+		err = h.store.DeleteGlobalDarkAuthorized(r.Context(), h.apiKeys, principal)
+	case global:
 		err = h.store.DeleteGlobalAuthorized(r.Context(), h.apiKeys, principal)
-	} else {
+	case dark:
+		err = h.store.DeleteDarkAuthorized(r.Context(), id, h.apiKeys, principal)
+	default:
 		err = h.store.DeleteAuthorized(r.Context(), id, h.apiKeys, principal)
 	}
 	if err != nil {

@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="{{.BasePath}}/auth/v1/branding/brand.css">{{if .Brand.ThemeURL}}<link rel="stylesheet" href="{{.BasePath}}{{.Brand.ThemeURL}}">{{end}}</head>
 <body class="common-brand">
   <main class="ui-card ui-stack">
-    <p class="brand-lockup">{{template "goauthy-brand" (dict "Base" .BasePath "LogoURL" .Brand.LogoURL "Name" .Brand.Name)}}</p><h1>Administration</h1><p class="lede">Manage identities, applications and access.</p>
+    <p class="brand-lockup">{{template "goauthy-brand" (dict "Base" .BasePath "LogoURL" .Brand.LogoURL "LogoDarkURL" .Brand.LogoDarkURL "Name" .Brand.Name)}}</p><h1>Administration</h1><p class="lede">Manage identities, applications and access.</p>
     <nav class="index-nav" aria-label="Administration">
       <ul class="ui-stack ui-stack--row">
         {{range .Routes}}<li>{{template "button" (dict "Href" .Path "Label" .Label "Variant" "outline" "Size" "sm")}}</li>{{end}}

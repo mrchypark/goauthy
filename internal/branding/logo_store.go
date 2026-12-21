@@ -286,3 +286,158 @@ func brandingClientExists(clientID string) (string, []any) {
 func claimEmptyBranding(exists string, args []any, requestID string) rhiza.SQLStatement {
 	return rhiza.SQLStatement{SQL: `INSERT OR IGNORE INTO branding_legacy_resolution(singleton) SELECT 1 WHERE ` + exists + ` AND ` + apikey.GuardExistsSQL(), Args: append(append([]any{}, args...), requestID)}
 }
+
+// FindDark returns the requested client dark-mode logo asset, falling back to
+// its dark SVG asset when the requested raster resolution is absent.
+func (s *ClientLogoStore) FindDark(ctx context.Context, clientID, resolution string) (StoredLogo, error) {
+	if s == nil || storage.IsNilDatabase(s.db) || !validClientID(clientID) || !validLogoResolution(resolution) || resolution == "favicon" {
+		return StoredLogo{}, ErrLogoNotFound
+	}
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{
+		SQL:         `SELECT res,content_type,data,updated FROM brand_dark_logos WHERE scope='client' AND client_id=? AND res IN (?, 'svg') ORDER BY CASE WHEN res=? THEN 0 ELSE 1 END LIMIT 1`,
+		Args:        []any{clientID, resolution, resolution},
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return StoredLogo{}, err
+	}
+	if len(result.Rows) == 0 {
+		return StoredLogo{}, ErrLogoNotFound
+	}
+	return storedLogoFromRow(result.Rows[0])
+}
+
+// GetDarkFallback returns the public client dark-mode logo: small for the
+// requested client, then small for the canonical global brand.
+func (s *ClientLogoStore) GetDarkFallback(ctx context.Context, clientID string) (StoredLogo, error) {
+	if s == nil || storage.IsNilDatabase(s.db) || !validClientID(clientID) {
+		return StoredLogo{}, ErrLogoNotFound
+	}
+	logo, err := s.FindDark(ctx, clientID, "small")
+	if err == nil || !errors.Is(err, ErrLogoNotFound) {
+		return logo, err
+	}
+	return s.GetDarkGlobal(ctx)
+}
+
+// GetDarkGlobal reads the common dark-mode logo without consulting client records.
+func (s *ClientLogoStore) GetDarkGlobal(ctx context.Context) (StoredLogo, error) {
+	if s == nil || storage.IsNilDatabase(s.db) {
+		return StoredLogo{}, ErrLogoNotFound
+	}
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{
+		SQL:         `SELECT res,content_type,data,updated FROM brand_dark_logos WHERE scope='global' AND client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`,
+		Args:        []any{GlobalBrandID},
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return StoredLogo{}, err
+	}
+	if len(result.Rows) == 0 {
+		return StoredLogo{}, ErrLogoNotFound
+	}
+	return storedLogoFromRow(result.Rows[0])
+}
+
+func (s *ClientLogoStore) ReplaceDarkAuthorized(ctx context.Context, clientID string, assets []LogoAsset, keys *apikey.Store, principal *apikey.Principal) error {
+	return s.replaceDarkAuthorized(ctx, clientID, assets, keys, principal, false)
+}
+
+func (s *ClientLogoStore) ReplaceGlobalDarkAuthorized(ctx context.Context, assets []LogoAsset, keys *apikey.Store, principal *apikey.Principal) error {
+	return s.replaceDarkAuthorized(ctx, GlobalBrandID, assets, keys, principal, true)
+}
+
+func (s *ClientLogoStore) replaceDarkAuthorized(ctx context.Context, clientID string, assets []LogoAsset, keys *apikey.Store, principal *apikey.Principal, global bool) error {
+	if s == nil || storage.IsNilDatabase(s.db) || !validClientID(clientID) {
+		return ErrInvalidLogo
+	}
+	if keys == nil {
+		return apikey.ErrForbidden
+	}
+	validated, err := validateLogoBatch(assets)
+	if err != nil {
+		return err
+	}
+	requestID, err := brandingRequestID("branding-dark-logo-replace")
+	if err != nil {
+		return err
+	}
+	scope := "client"
+	exists, existsArgs := brandingClientExists(clientID)
+	if global {
+		scope, exists, existsArgs = "global", "1", nil
+	}
+	proofArgs := append([]any{requestID}, existsArgs...)
+	proofArgs = append(proofArgs, requestID)
+	statements := []rhiza.SQLStatement{{
+		SQL:  `UPDATE api_key_mutation_guards SET request_id=request_id WHERE request_id=? AND ` + exists + ` AND ` + apikey.GuardExistsSQL(),
+		Args: proofArgs,
+	}, {
+		SQL:  `DELETE FROM brand_dark_logos WHERE scope=? AND client_id=? AND ` + exists + ` AND ` + apikey.GuardExistsSQL(),
+		Args: append([]any{scope, clientID}, append(existsArgs, requestID)...),
+	}}
+	updated := s.now().UTC().UnixMilli()
+	for _, asset := range validated {
+		statements = append(statements, rhiza.SQLStatement{
+			SQL:  `INSERT INTO brand_dark_logos(scope,client_id,res,content_type,data,updated) SELECT ?,?,?,?,?,? WHERE ` + exists + ` AND ` + apikey.GuardExistsSQL(),
+			Args: append([]any{scope, clientID, asset.Resolution, asset.ContentType, append([]byte(nil), asset.Data...), updated}, append(existsArgs, requestID)...),
+		})
+	}
+	response, authorized, err := keys.RunMutation(ctx, principal, "Clients", apikey.Update, requestID, statements)
+	if err != nil {
+		return err
+	}
+	if !authorized {
+		return apikey.ErrForbidden
+	}
+	if response.RowsAffected < 3 {
+		return clients.ErrNotFound
+	}
+	return nil
+}
+
+func (s *ClientLogoStore) DeleteDarkAuthorized(ctx context.Context, clientID string, keys *apikey.Store, principal *apikey.Principal) error {
+	return s.deleteDarkAuthorized(ctx, clientID, keys, principal, false)
+}
+
+func (s *ClientLogoStore) DeleteGlobalDarkAuthorized(ctx context.Context, keys *apikey.Store, principal *apikey.Principal) error {
+	return s.deleteDarkAuthorized(ctx, GlobalBrandID, keys, principal, true)
+}
+
+func (s *ClientLogoStore) deleteDarkAuthorized(ctx context.Context, clientID string, keys *apikey.Store, principal *apikey.Principal, global bool) error {
+	if s == nil || storage.IsNilDatabase(s.db) || !validClientID(clientID) {
+		return ErrLogoNotFound
+	}
+	if keys == nil {
+		return apikey.ErrForbidden
+	}
+	requestID, err := brandingRequestID("branding-dark-logo-delete")
+	if err != nil {
+		return err
+	}
+	scope := "client"
+	exists, existsArgs := brandingClientExists(clientID)
+	if global {
+		scope, exists, existsArgs = "global", "1", nil
+	}
+	proofArgs := append([]any{requestID}, existsArgs...)
+	proofArgs = append(proofArgs, requestID)
+	statements := []rhiza.SQLStatement{{
+		SQL:  `UPDATE api_key_mutation_guards SET request_id=request_id WHERE request_id=? AND ` + exists + ` AND ` + apikey.GuardExistsSQL(),
+		Args: proofArgs,
+	}, {
+		SQL:  `DELETE FROM brand_dark_logos WHERE scope=? AND client_id=? AND ` + exists + ` AND ` + apikey.GuardExistsSQL(),
+		Args: append([]any{scope, clientID}, append(existsArgs, requestID)...),
+	}}
+	response, authorized, err := keys.RunMutation(ctx, principal, "Clients", apikey.Update, requestID, statements)
+	if err != nil {
+		return err
+	}
+	if !authorized {
+		return apikey.ErrForbidden
+	}
+	if response.RowsAffected < 3 {
+		return clients.ErrNotFound
+	}
+	return nil
+}

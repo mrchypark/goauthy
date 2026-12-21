@@ -64,6 +64,15 @@ dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .theme-toggle-btn::before { content: ""; display: inline-block; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("ely/icons/monitor.svg") center/contain no-repeat; mask: url("ely/icons/monitor.svg") center/contain no-repeat; }
 html[data-theme-pref="light"] .theme-toggle-btn::before { -webkit-mask-image: url("ely/icons/sun.svg"); mask-image: url("ely/icons/sun.svg"); }
 html[data-theme-pref="dark"] .theme-toggle-btn::before { -webkit-mask-image: url("ely/icons/moon.svg"); mask-image: url("ely/icons/moon.svg"); }
+.client-login-logo--dark { display: none; }
+@media (prefers-color-scheme: dark) {
+  .client-login-logo--light { display: none; }
+  .client-login-logo--dark { display: inline-block; }
+  html[data-theme="light"] .client-login-logo--light, body.theme-light .client-login-logo--light { display: inline-block; }
+  html[data-theme="light"] .client-login-logo--dark, body.theme-light .client-login-logo--dark { display: none; }
+}
+html[data-theme="dark"] .client-login-logo--light, body.theme-dark .client-login-logo--light { display: none; }
+html[data-theme="dark"] .client-login-logo--dark, body.theme-dark .client-login-logo--dark { display: inline-block; }
 html:has(> body.email-preview) { height: 100%; }
 body.email-preview { min-height: 100dvh; box-sizing: border-box; margin: 0; padding: 28px; display: grid; align-content: start; gap: 12px; }
 body.email-preview h1 { margin: 0; font-size: 24px; line-height: 1.3; font-weight: 600; }

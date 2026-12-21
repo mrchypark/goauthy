@@ -9,6 +9,7 @@ import (
 type LoginBranding struct {
 	Name            string
 	LogoURL         string
+	LogoDarkURL     string
 	English, Korean branding.LoginCopy
 }
 

@@ -300,15 +300,23 @@ func addAdminOperations(doc *openapi3.T, features Features) error {
 	sessionDelete.Description = "Requires an API key with Sessions:delete or a direct browser administrator with a CSRF token. Delegated administrators are not allowed. session_id is a canonical stored 32-byte base64url digest, not the raw browser cookie. Atomically removes this browser session and interactions, invalidates its session-bound OAuth artifacts, and queues registered back-channel deliveries. Other sessions, including the same user's other sessions and sessionless grants, remain unchanged. No ForcedLogout event is emitted. Success is an empty 200 response; a missing session returns 404. External relying parties must process logout or otherwise validate token revocation; the response does not wait for external delivery. No query parameters or body are accepted."
 	logoutAll := add("DELETE", "/auth/v1/sessions", "Log out all existing sessions", nil, nil, write)
 	logoutAll.Description = "Requires an API key with Sessions:delete or a direct browser administrator with a CSRF token. Delegated administrators are not allowed. Atomically revokes all browser sessions, outstanding authorization codes and issued access/refresh tokens, including sessionless client-credentials tokens, and queues one subject-only back-channel delivery per known user/client login. Browser rows are retained as LoggedOut. Identity/client/API-key credentials and pending device authorizations remain usable; this is not an issuance shutdown. No ForcedLogout event is emitted. Success is an empty 200 response, including when no sessions exist, and does not wait for external delivery. External relying parties must process logout or otherwise validate token revocation. No query parameters or body are accepted."
+	variantParam := func() *openapi3.Parameter {
+		s := openapi3.NewStringSchema()
+		s.Enum = []any{"light", "dark"}
+		return openapi3.NewQueryParameter("variant").WithSchema(s)
+	}
 	logo := add("GET", "/auth/v1/clients/{id}/logo", "Read public client logo", nil, nil, nil)
-	logo.Description = "Returns the client small raster or SVG logo, falling back to the global GoAuthy logo. An updated query value enables public cache headers."
+	logo.Description = "Returns the client small raster or SVG logo, falling back to the global GoAuthy logo. An updated query value enables public cache headers. Optional variant selects light (default) or dark."
 	logo.AddParameter(openapi3.NewQueryParameter("updated").WithSchema(openapi3.NewInt64Schema()))
+	logo.AddParameter(variantParam())
 	logo.Responses.Status(200).Value.Content = openapi3.Content{"image/webp": {Schema: &openapi3.SchemaRef{Value: openapi3.NewStringSchema().WithFormat("binary")}}, "image/svg+xml": {Schema: &openapi3.SchemaRef{Value: openapi3.NewStringSchema().WithFormat("binary")}}}
 	logoPut := add("PUT", "/auth/v1/clients/{id}/logo", "Replace client logo (Clients:update)", nil, nil, write)
-	logoPut.Description = "Processes the first multipart field as PNG, JPEG or SVG; the request is limited to 10 MiB. Atomically replaces logo resolutions while preserving favicon."
+	logoPut.AddParameter(variantParam())
+	logoPut.Description = "Processes the first multipart field as PNG, JPEG or SVG; the request is limited to 10 MiB. Atomically replaces logo resolutions for the selected variant (light by default, or dark) while preserving favicon."
 	logoPut.RequestBody = &openapi3.RequestBodyRef{Value: openapi3.NewRequestBody().WithRequired(true).WithSchema(obj(map[string]*openapi3.Schema{"file": openapi3.NewStringSchema().WithFormat("binary")}, "file"), []string{"multipart/form-data"})}
 	clientLogoDelete := add("DELETE", "/auth/v1/clients/{id}/logo", "Delete client logo (Clients:update)", nil, nil, write)
-	clientLogoDelete.Description = "Deletes nonfavicon logo resolutions, preserves the separately managed favicon, and returns Clear-Site-Data: cache."
+	clientLogoDelete.AddParameter(variantParam())
+	clientLogoDelete.Description = "Deletes nonfavicon logo resolutions for the selected variant (light by default, or dark), preserves the separately managed favicon, and returns Clear-Site-Data: cache."
 	clientLogoDelete.Responses.Status(200).Value.Headers = openapi3.Headers{"Clear-Site-Data": {Value: &openapi3.Header{Schema: &openapi3.SchemaRef{Value: openapi3.NewStringSchema()}, Description: "Cache invalidation directive: \"cache\"."}}}
 	icon := add("GET", "/auth/v1/clients/{id}/favicon", "Read client favicon", nil, nil, nil)
 	icon.Description = "Exact client favicon lookup with no global fallback. An updated query value enables public cache headers; legacy PNG/ICO assets remain readable after migration."
@@ -410,19 +418,22 @@ func addAdminOperations(doc *openapi3.T, features Features) error {
 	header(commonCSS, "Vary", "Accept-Encoding")
 	commonLogo := add("GET", "/auth/v1/branding/logo", "Read public common logo", nil, nil, nil)
 	statuses(commonLogo, 200, 400, 404, 503)
-	commonLogo.Description = "Public small raster or SVG common logo; missing logo returns 404. Optional signed int64 updated query value enables public cache headers."
+	commonLogo.Description = "Public small raster or SVG common logo; missing logo returns 404. Optional signed int64 updated query value enables public cache headers. Optional variant selects light (default) or dark."
 	commonLogo.AddParameter(openapi3.NewQueryParameter("updated").WithSchema(openapi3.NewInt64Schema()))
+	commonLogo.AddParameter(variantParam())
 	commonLogo.Responses.Status(200).Value.Content = logo.Responses.Status(200).Value.Content
 	header(commonLogo, "Cache-Control", "Only when updated is supplied: max-age=31104000, stale-while-revalidate=2592000, public")
 	header(commonLogo, "Content-Security-Policy", "connect-src 'none'; script-src 'none'; frame-ancestors 'none'; object-src 'none';")
 	commonLogoPut := add("PUT", "/auth/v1/branding/logo", "Replace common logo (Clients:update)", nil, nil, write)
 	statuses(commonLogoPut, 200, 400, 401, 403, 503)
 	commonLogoPut.RequestBody = logoPut.RequestBody
-	commonLogoPut.Description = "Browser administrator with CSRF or Clients:update API key. First multipart field accepts PNG/JPEG or sanitized SVG; known Content-Length and maximum 10 MiB required. Replaces only common nonfavicon logo resolutions. Empty 200 with Clear-Site-Data: cache."
+	commonLogoPut.AddParameter(variantParam())
+	commonLogoPut.Description = "Browser administrator with CSRF or Clients:update API key. First multipart field accepts PNG/JPEG or sanitized SVG; known Content-Length and maximum 10 MiB required. Replaces only common nonfavicon logo resolutions for the selected variant (light by default, or dark). Empty 200 with Clear-Site-Data: cache."
 	header(commonLogoPut, "Clear-Site-Data", "Cache invalidation directive: \"cache\".")
 	commonLogoDelete := add("DELETE", "/auth/v1/branding/logo", "Delete common logo (Clients:update)", nil, nil, write)
-	statuses(commonLogoDelete, 200, 401, 403, 503)
-	commonLogoDelete.Description = "Browser administrator with CSRF or Clients:update API key. Empty 200 with Clear-Site-Data: cache, including when no common logo exists; client logos and favicons are preserved."
+	statuses(commonLogoDelete, 200, 400, 401, 403, 503)
+	commonLogoDelete.AddParameter(variantParam())
+	commonLogoDelete.Description = "Browser administrator with CSRF or Clients:update API key. Empty 200 with Clear-Site-Data: cache, including when no common logo exists for the selected variant (light by default, or dark); client logos and favicons are preserved."
 	header(commonLogoDelete, "Clear-Site-Data", "Cache invalidation directive: \"cache\".")
 	legacyStatusSchema := obj(map[string]*openapi3.Schema{"resolved": openapi3.NewBoolSchema(), "legacy_theme": openapi3.NewBoolSchema(), "legacy_logo": openapi3.NewBoolSchema(), "global_theme": openapi3.NewBoolSchema(), "global_logo": openapi3.NewBoolSchema()}, "resolved", "legacy_theme", "legacy_logo", "global_theme", "global_logo")
 	legacyStatus := add("GET", "/auth/v1/branding/legacy", "Inspect legacy branding state (Clients:read)", nil, legacyStatusSchema, read)

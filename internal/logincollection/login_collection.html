@@ -1,6 +1,6 @@
 {{define "login-collection"}}<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">{{template "goauthy-head" .IssuerPath}}<link rel="stylesheet" href="{{.IssuerPath}}/auth/v1/theme/global.css">{{if .Brand.ThemeURL}}<link rel="stylesheet" href="{{.IssuerPath}}{{.Brand.ThemeURL}}">{{end}}<title>{{.Collection.Name}}</title></head>
-<body class="auth-page"><header class="auth-topbar"><a class="auth-brand" href="{{.HomeURL}}">{{template "goauthy-brand" (dict "Base" "" "LogoURL" .Brand.LogoURL "Name" .Brand.Name)}}</a></header>
+<body class="auth-page"><header class="auth-topbar"><a class="auth-brand" href="{{.HomeURL}}">{{template "goauthy-brand" (dict "Base" "" "LogoURL" .Brand.LogoURL "LogoDarkURL" .Brand.LogoDarkURL "Name" .Brand.Name)}}</a></header>
 <main class="auth-panel">
 {{if .Collection.ID}}<p class="auth-eyebrow">{{.Collection.Name}}</p>{{end}}
 {{if .Error}}<p class="auth-error" role="alert">{{.Error}}</p>{{end}}

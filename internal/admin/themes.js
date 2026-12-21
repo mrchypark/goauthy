@@ -4,6 +4,8 @@ async function clientTheme(id, common = false) {
   const h = (key, values) => esc(t(key, values));
   const clientID = String(id ?? ''), endpoint = common ? '/auth/v1/branding/theme' : '/auth/v1/theme/' + encodeURIComponent(clientID);
   const logoEndpoint = common ? '/auth/v1/branding/logo' : `/auth/v1/clients/${encodeURIComponent(clientID)}/logo`;
+  const logoSlot = (variant, prefix, title, hint, alt, uploadLabel, removeLabel, confirmText) =>
+    `<div class="theme-logo-slot" data-slot="card" data-logo-variant="${variant}"><h4>${h(title)}</h4>${hint ? `<p class="hint">${h(hint)}</p>` : ''}<img id="${prefix}-image" class="theme-logo-preview--${variant}" alt="${h(alt)}" hidden><label>${h(uploadLabel)}<input id="${prefix}-upload" data-slot="input" type="file" accept="image/png,image/jpeg,image/svg+xml"></label><button id="${prefix}-delete" type="button" data-slot="button" data-variant="secondary">${h(removeLabel)}</button><div id="${prefix}-remove-review" hidden><p class="warning">${h(confirmText)}</p><div class="actions"><button id="${prefix}-remove-confirm" data-slot="button" type="button">${h('Confirm removal')}</button><button id="${prefix}-remove-cancel" type="button" data-slot="button" data-variant="secondary">${h('Cancel')}</button></div></div><div id="${prefix}-status" class="theme-status" role="status"></div></div>`;
   const colorFields = ['text', 'text_high', 'bg', 'bg_high', 'action', 'error'];
   const optionalColorFields = ['approved', 'warning'];
   const optionalColorDefaults = {
@@ -17,7 +19,7 @@ async function clientTheme(id, common = false) {
   const colorsOf = theme => JSON.stringify([theme.light, theme.dark]);
 
   shell(t(common ? 'Brand' : 'Client login theme'), t(common ? 'Brand the central account and administration pages. Apps inherit these settings unless they have an override.' : 'Customize the sign-in logo, text, layout, and appearance for this OAuth client.'),
-    `${common ? '' : `<p><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/clients">${h('Back to clients')}</a></p>`}<div class="theme-workspace"><section class="panel theme-editor"><p id="theme-notice" class="hint theme-notice" role="status"></p><div id="theme-status" class="theme-status" role="status"></div><div class="theme-editor-controls"><button id="theme-mode-toggle" type="button" data-slot="button" data-variant="outline" data-size="icon" class="theme-toggle-btn theme-preview-toggle" data-preview-mode="light" aria-label="${h('Preview mode')}"></button><select id="theme-copy-language" data-slot="select" class="language-select" data-theme-copy-language aria-label="${h('Copy language')}"><option value="en">English</option><option value="ko">한국어</option></select></div><section class="theme-logo"><h3>${h(common ? 'Logo' : 'Client logo')}</h3><p class="hint">${h('Logo changes save immediately and are separate from theme settings.')}</p><img id="theme-logo-image" alt="${h(common ? 'Current logo' : 'Current client logo')}" hidden><label>${h('Upload logo (PNG, JPEG, or SVG; up to 10 MiB)')}<input id="theme-logo-upload" type="file" accept="image/png,image/jpeg,image/svg+xml"></label><button id="theme-logo-delete" type="button" data-slot="button" data-variant="secondary">${h('Remove client logo')}</button><div id="theme-logo-remove-review" hidden><p class="warning">${h(common ? 'Remove this logo?' : 'Remove this client logo?')}</p><div class="actions"><button id="theme-logo-remove-confirm" type="button">${h('Confirm removal')}</button><button id="theme-logo-remove-cancel" type="button" data-slot="button" data-variant="secondary">${h('Cancel')}</button></div></div><div id="theme-logo-status" class="theme-status" role="status"></div></section><div id="theme-fields"></div><div class="theme-actions actions"><button id="theme-save" type="button">${h('Save theme')}</button><button id="theme-reload" data-slot="button" data-variant="secondary" type="button">${h('Reload saved')}</button><button id="theme-reset" data-slot="button" data-variant="secondary" type="button">${h('Reset to inherited theme')}</button></div><div id="theme-reset-review" hidden><p class="warning">${h('Remove this client theme and inherit the global theme?')}</p><div class="actions"><button id="theme-reset-confirm" type="button">${h('Confirm reset')}</button><button id="theme-reset-cancel" type="button" data-slot="button" data-variant="secondary">${h('Cancel')}</button></div></div></section><section class="theme-preview" aria-label="${h('Sign-in preview sample')}"><h2>${h('Preview')}</h2><p class="hint">${h('Sample only. It does not submit credentials or represent the full sign-in flow.')}</p><iframe id="theme-preview-frame" class="theme-preview-frame" title="${h('Client theme preview')}" sandbox="allow-same-origin"></iframe>${common ? '<section id="theme-email-templates" class="theme-email-templates"></section>' : ''}</section></div>`);
+    `${common ? '' : `<p><a data-slot="button" data-variant="secondary" href="/auth/v1/admin/clients">${h('Back to clients')}</a></p>`}<div class="theme-workspace"><section class="panel theme-editor"><p id="theme-notice" class="hint theme-notice" role="status"></p><div id="theme-status" class="theme-status" role="status"></div><div class="theme-editor-controls"><button id="theme-mode-toggle" type="button" data-slot="button" data-variant="outline" data-size="icon" class="theme-toggle-btn theme-preview-toggle" data-preview-mode="light" aria-label="${h('Preview mode')}"></button><select id="theme-copy-language" data-slot="select" class="language-select" data-theme-copy-language aria-label="${h('Copy language')}"><option value="en">English</option><option value="ko">한국어</option></select></div><section class="theme-logo"><h3>${h(common ? 'Logo' : 'Client logo')}</h3><p class="hint">${h('Logo changes save immediately and are separate from theme settings.')}</p>${logoSlot('light', 'theme-logo', 'Light mode logo', '', common ? 'Current logo' : 'Current client logo', 'Upload logo (PNG, JPEG, or SVG; up to 10 MiB)', 'Remove client logo', common ? 'Remove this logo?' : 'Remove this client logo?')}${logoSlot('dark', 'theme-dark-logo', 'Dark mode logo (optional)', 'Shown in dark mode. Falls back to the light mode logo when not set.', common ? 'Current dark mode logo' : 'Current client dark mode logo', 'Upload dark mode logo (PNG, JPEG, or SVG; up to 10 MiB)', common ? 'Remove dark mode logo' : 'Remove client dark mode logo', common ? 'Remove this dark mode logo?' : 'Remove this client dark mode logo?')}</section><div id="theme-fields"></div><div class="theme-actions actions"><button id="theme-save" type="button">${h('Save theme')}</button><button id="theme-reload" data-slot="button" data-variant="secondary" type="button">${h('Reload saved')}</button><button id="theme-reset" data-slot="button" data-variant="secondary" type="button">${h('Reset to inherited theme')}</button></div><div id="theme-reset-review" hidden><p class="warning">${h('Remove this client theme and inherit the global theme?')}</p><div class="actions"><button id="theme-reset-confirm" type="button">${h('Confirm reset')}</button><button id="theme-reset-cancel" type="button" data-slot="button" data-variant="secondary">${h('Cancel')}</button></div></div></section><section class="theme-preview" aria-label="${h('Sign-in preview sample')}"><h2>${h('Preview')}</h2><p class="hint">${h('Sample only. It does not submit credentials or represent the full sign-in flow.')}</p><iframe id="theme-preview-frame" class="theme-preview-frame" title="${h('Client theme preview')}" sandbox="allow-same-origin"></iframe>${common ? '<section id="theme-email-templates" class="theme-email-templates"></section>' : ''}</section></div>`);
 
   const by = key => document.getElementById(key), status = by('theme-status'), fields = by('theme-fields'), frame = by('theme-preview-frame');
   if (common) {
@@ -26,7 +28,7 @@ async function clientTheme(id, common = false) {
     if (review) review.textContent = t('Reset the brand name, colors, and login text to defaults? The logo is managed separately.');
     by('theme-logo-delete').textContent = t('Remove logo');
   }
-  let copyLanguage = 'en', logoVersion = Date.now(), logoPending = false, emailTemplatesCtrl = null;
+  let copyLanguage = 'en', logoVersion = Date.now(), darkLogoVersion = Date.now(), emailTemplatesCtrl = null;
   const previewText = (key, values = {}) => {
     const messages = globalThis.GoAuthyI18n?.messages || {};
     const text = copyLanguage === 'ko' && Object.hasOwn(messages, key) ? messages[key] : key;
@@ -34,14 +36,20 @@ async function clientTheme(id, common = false) {
   };
   const previewHTML = (key, values) => esc(previewText(key, values));
   const logoURL = () => `${logoEndpoint}?v=${logoVersion}`;
+  const darkLogoURL = () => `${logoEndpoint}?variant=dark&v=${darkLogoVersion}`;
   const syncPreviewLogo = () => {
-    const image = by('theme-logo-image'), previewImage = frame.contentDocument?.getElementById('theme-logo-image');
-    if (!image || !previewImage) return;
-    const loaded = image.complete && image.naturalWidth > 0;
-    image.hidden = !loaded;
+    const lightImage = by('theme-logo-image'), darkImage = by('theme-dark-logo-image');
+    const previewImage = frame.contentDocument?.getElementById('theme-logo-image');
+    const lightLoaded = !!(lightImage && lightImage.complete && lightImage.naturalWidth > 0);
+    const darkLoaded = !!(darkImage && darkImage.complete && darkImage.naturalWidth > 0);
+    if (lightImage) lightImage.hidden = !lightLoaded;
+    if (darkImage) darkImage.hidden = !darkLoaded;
+    if (!previewImage) return;
+    const active = mode === 'dark' && darkLoaded ? darkImage : (lightLoaded ? lightImage : (darkLoaded ? darkImage : null));
+    const loaded = !!active;
     previewImage.hidden = !loaded;
     frame.contentDocument.getElementById('theme-default-brand').hidden = loaded;
-    if (loaded && previewImage.src !== image.src) previewImage.src = image.src;
+    if (loaded && previewImage.src !== active.src) previewImage.src = active.src;
   };
   const refreshLogo = () => {
     const image = by('theme-logo-image');
@@ -55,6 +63,14 @@ async function clientTheme(id, common = false) {
       frame.contentDocument.getElementById('theme-default-brand').hidden = false;
     }
     image.src = logoURL();
+  };
+  const refreshDarkLogo = () => {
+    const image = by('theme-dark-logo-image');
+    if (!image) return;
+    image.hidden = true;
+    image.onload = syncPreviewLogo;
+    image.onerror = syncPreviewLogo;
+    image.src = darkLogoURL();
   };
   const requestTheme = async global => {
     const result = await api(global ? '/auth/v1/branding/theme' : endpoint, {method: 'POST'});
@@ -387,26 +403,32 @@ async function clientTheme(id, common = false) {
       status.textContent = error.message;
     } finally { busy(false); }
   };
-  by('theme-logo-upload').onchange = async event => {
-    if (logoPending) return;
-    const file = event.target.files?.[0]; if (!file) return;
-    const logoStatus = by('theme-logo-status');
-    if (file.size > 10 * 1024 * 1024 - 64 * 1024) { logoStatus.className = 'theme-status error'; logoStatus.textContent = t('Logo file must be 10 MiB or smaller.'); event.target.value = ''; return; }
-    const body = new FormData(); body.append('file', file);
-    logoPending = true; by('theme-logo-upload').disabled = true; by('theme-logo-delete').disabled = true; logoStatus.className = 'theme-status'; logoStatus.textContent = t('Saving logo…');
-    try { await api(logoEndpoint, {method: 'PUT', body, responseType: 'empty'}); logoVersion++; refreshLogo(); logoStatus.className = 'theme-status success'; logoStatus.textContent = t('Logo saved.'); }
-    catch (error) { logoStatus.className = 'theme-status error'; logoStatus.textContent = error.message; }
-    finally { logoPending = false; by('theme-logo-upload').disabled = false; by('theme-logo-delete').disabled = false; event.target.value = ''; }
+  const bindLogoSlot = (prefix, endpoint, reload) => {
+    let slotPending = false;
+    const upload = by(`${prefix}-upload`), del = by(`${prefix}-delete`), review = by(`${prefix}-remove-review`), statusEl = by(`${prefix}-status`);
+    upload.onchange = async event => {
+      if (slotPending) return;
+      const file = event.target.files?.[0]; if (!file) return;
+      if (file.size > 10 * 1024 * 1024 - 64 * 1024) { statusEl.className = 'theme-status error'; statusEl.textContent = t('Logo file must be 10 MiB or smaller.'); event.target.value = ''; return; }
+      const body = new FormData(); body.append('file', file);
+      slotPending = true; upload.disabled = true; del.disabled = true; statusEl.className = 'theme-status'; statusEl.textContent = t('Saving logo…');
+      try { await api(endpoint, {method: 'PUT', body, responseType: 'empty'}); reload(); statusEl.className = 'theme-status success'; statusEl.textContent = t('Logo saved.'); }
+      catch (error) { statusEl.className = 'theme-status error'; statusEl.textContent = error.message; }
+      finally { slotPending = false; upload.disabled = false; del.disabled = false; event.target.value = ''; }
+    };
+    del.onclick = () => { if (!pending && !slotPending) review.hidden = false; };
+    by(`${prefix}-remove-cancel`).onclick = () => { if (!slotPending) review.hidden = true; };
+    by(`${prefix}-remove-confirm`).onclick = async () => {
+      if (pending || slotPending) return;
+      slotPending = true; del.disabled = true; upload.disabled = true; statusEl.className = 'theme-status'; statusEl.textContent = t('Removing logo…');
+      try { await api(endpoint, {method: 'DELETE', responseType: 'empty'}); reload(); review.hidden = true; statusEl.className = 'theme-status success'; statusEl.textContent = t('Logo removed.'); }
+      catch (error) { statusEl.className = 'theme-status error'; statusEl.textContent = error.message; }
+      finally { slotPending = false; del.disabled = false; upload.disabled = false; }
+    };
   };
-  by('theme-logo-delete').onclick = () => { if (!pending && !logoPending) by('theme-logo-remove-review').hidden = false; };
-  by('theme-logo-remove-cancel').onclick = () => { if (!logoPending) by('theme-logo-remove-review').hidden = true; };
-  by('theme-logo-remove-confirm').onclick = async () => {
-    if (pending || logoPending) return;
-    const logoStatus = by('theme-logo-status'); logoPending = true; by('theme-logo-delete').disabled = true; by('theme-logo-upload').disabled = true; logoStatus.className = 'theme-status'; logoStatus.textContent = t('Removing logo…');
-    try { await api(logoEndpoint, {method: 'DELETE', responseType: 'empty'}); logoVersion++; refreshLogo(); by('theme-logo-remove-review').hidden = true; logoStatus.className = 'theme-status success'; logoStatus.textContent = t('Logo removed.'); }
-    catch (error) { logoStatus.className = 'theme-status error'; logoStatus.textContent = error.message; }
-    finally { logoPending = false; by('theme-logo-delete').disabled = false; by('theme-logo-upload').disabled = false; }
-  };
+  bindLogoSlot('theme-logo', logoEndpoint, () => { logoVersion++; refreshLogo(); });
+  bindLogoSlot('theme-dark-logo', `${logoEndpoint}?variant=dark`, () => { darkLogoVersion++; refreshDarkLogo(); });
+  refreshDarkLogo();
   busy(true);
   try { await loadTheme(); }
   catch (error) { status.className = 'theme-status error'; status.textContent = error.message; }

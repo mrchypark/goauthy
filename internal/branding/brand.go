@@ -12,7 +12,7 @@ const GlobalBrandID = "goauthy"
 
 // Brand contains display-only values for the central account and admin shells.
 type Brand struct {
-	Name, LogoURL, ThemeURL string
+	Name, LogoURL, LogoDarkURL, ThemeURL string
 }
 
 // ResolveOptional evaluates an optional brand resolver and guarantees a non-empty Name.
@@ -44,10 +44,16 @@ func (s *ThemeStore) Brand(ctx context.Context, logos *ClientLogoStore, clientID
 		return Brand{}, err
 	}
 	var asset StoredLogo
+	clientHasLight := false
 	if clientID == "" {
 		asset, err = logos.GetGlobal(ctx)
 	} else {
-		asset, err = logos.GetFallback(ctx, clientID)
+		asset, err = logos.Find(ctx, clientID, "small")
+		if err == nil {
+			clientHasLight = true
+		} else if errors.Is(err, ErrLogoNotFound) {
+			asset, err = logos.GetGlobal(ctx)
+		}
 	}
 	if err != nil && !errors.Is(err, ErrLogoNotFound) {
 		return Brand{}, err
@@ -57,6 +63,25 @@ func (s *ThemeStore) Brand(ctx context.Context, logos *ClientLogoStore, clientID
 			brand.LogoURL = "/auth/v1/branding/logo?updated=" + strconv.FormatInt(asset.Updated, 10)
 		} else {
 			brand.LogoURL = "/auth/v1/clients/" + url.PathEscape(clientID) + "/logo?updated=" + strconv.FormatInt(asset.Updated, 10)
+		}
+	}
+	var darkAsset StoredLogo
+	if clientID == "" {
+		darkAsset, err = logos.GetDarkGlobal(ctx)
+	} else if clientHasLight {
+		// Never mix a client's custom light logo with the global dark logo.
+		darkAsset, err = logos.FindDark(ctx, clientID, "small")
+	} else {
+		darkAsset, err = logos.GetDarkFallback(ctx, clientID)
+	}
+	if err != nil && !errors.Is(err, ErrLogoNotFound) {
+		return Brand{}, err
+	}
+	if err == nil {
+		if clientID == "" {
+			brand.LogoDarkURL = "/auth/v1/branding/logo?variant=dark&updated=" + strconv.FormatInt(darkAsset.Updated, 10)
+		} else {
+			brand.LogoDarkURL = "/auth/v1/clients/" + url.PathEscape(clientID) + "/logo?variant=dark&updated=" + strconv.FormatInt(darkAsset.Updated, 10)
 		}
 	}
 	return brand, nil
