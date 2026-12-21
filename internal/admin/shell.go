@@ -57,27 +57,43 @@ func (u *UI) renderAdminShell(w http.ResponseWriter, r *http.Request, activeHref
 		}
 		return en
 	}
-	navItems := []struct{ Href, Key string }{
-		{"/auth/v1/admin/dashboard", "Dashboard"},
-		{"/auth/v1/admin/operators", "Operators"},
-		{"/auth/v1/admin/users", "Service users"},
-		{"/auth/v1/admin/branding", "Brand"},
-		{"/auth/v1/admin/clients", "Clients"},
-		{"/auth/v1/admin/roles", "Roles"},
-		{"/auth/v1/admin/groups", "Groups"},
-		{"/auth/v1/admin/api-keys", "API keys"},
-		{"/auth/v1/admin/sessions", "Sessions"},
-		{"/auth/v1/admin/events", "Events"},
-		{"/auth/v1/admin/templates", "Templates"},
+	type navItem struct{ Href, Key string }
+	navGroups := []struct {
+		LabelEN, LabelKO string
+		Items            []navItem
+	}{
+		{"Overview", "개요", []navItem{
+			{"/auth/v1/admin/dashboard", "Dashboard"},
+		}},
+		{"Identity & access", "사용자 · 권한", []navItem{
+			{"/auth/v1/admin/operators", "Operators"},
+			{"/auth/v1/admin/users", "Service users"},
+			{"/auth/v1/admin/roles", "Roles"},
+			{"/auth/v1/admin/groups", "Groups"},
+		}},
+		{"Clients & security", "연동 · 보안", []navItem{
+			{"/auth/v1/admin/clients", "Clients"},
+			{"/auth/v1/admin/api-keys", "API keys"},
+			{"/auth/v1/admin/sessions", "Sessions"},
+			{"/auth/v1/admin/events", "Events"},
+		}},
+		{"Branding", "브랜딩", []navItem{
+			{"/auth/v1/admin/branding", "Brand"},
+			{"/auth/v1/admin/templates", "Templates"},
+		}},
 	}
 	var navBuf bytes.Buffer
 	navBuf.WriteString(`<nav class="theme-nav" aria-label="Primary">`)
-	for _, item := range navItems {
-		current := ""
-		if item.Href == activeHref {
-			current = ` aria-current="page"`
+	for _, group := range navGroups {
+		fmt.Fprintf(&navBuf, `<div class="theme-nav-group"><p class="theme-nav-heading">%s</p>`, template.HTMLEscapeString(text(group.LabelEN, group.LabelKO)))
+		for _, item := range group.Items {
+			current := ""
+			if item.Href == activeHref {
+				current = ` aria-current="page"`
+			}
+			fmt.Fprintf(&navBuf, `<a href="%s%s"%s>%s</a>`, template.HTMLEscapeString(u.basePath), item.Href, current, template.HTMLEscapeString(adminShellText(lang, item.Key)))
 		}
-		fmt.Fprintf(&navBuf, `<a href="%s%s"%s>%s</a>`, template.HTMLEscapeString(u.basePath), item.Href, current, template.HTMLEscapeString(adminShellText(lang, item.Key)))
+		navBuf.WriteString(`</div>`)
 	}
 	navBuf.WriteString(`</nav>`)
 	brandHeader := execAdminTpl("goauthy-brand", map[string]any{
@@ -87,7 +103,7 @@ func (u *UI) renderAdminShell(w http.ResponseWriter, r *http.Request, activeHref
 		"Label":   text("Administration", "관리"),
 		"Header":  template.HTML(fmt.Sprintf(`<a class="auth-brand" href="%s/auth/v1/admin">%s</a>`, template.HTMLEscapeString(u.basePath), brandHeader)),
 		"Content": template.HTML(navBuf.String()),
-		"Footer":  template.HTML(fmt.Sprintf(`<a href="%s/account">%s</a> · <a href="%s/oidc/logout">%s</a>`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(adminShellText(lang, "My account ↗")), template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(adminShellText(lang, "Log out")))),
+		"Footer":  template.HTML(fmt.Sprintf(`<div class="theme-nav-footer"><a href="%s/account">%s</a><a href="%s/oidc/logout">%s</a></div>`, template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(adminShellText(lang, "My account ↗")), template.HTMLEscapeString(u.basePath), template.HTMLEscapeString(adminShellText(lang, "Log out")))),
 	})
 	toolbarHTML := execAdminTpl("app-toolbar", map[string]any{
 		"Leading":  execAdminTpl("breadcrumb", map[string]any{"Items": crumbs}),
