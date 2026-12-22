@@ -337,6 +337,10 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Invalid logo image (use PNG, JPEG, or sanitized SVG): "+err.Error())
 			return
 		}
+		if variant == "favicon" && len(assets) != 1 {
+			u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Invalid favicon image.")
+			return
+		}
 		switch {
 		case isGlobal && variant == "favicon":
 			err = u.logos.ReplaceGlobalFaviconAuthorized(r.Context(), assets[0], u.apiKeys, nil)
@@ -355,7 +359,11 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
 			return
 		}
-		http.Redirect(w, r, redirectBase+"?status=logo-saved", http.StatusSeeOther)
+		status := "logo-saved"
+		if variant == "favicon" {
+			status = "favicon-saved"
+		}
+		http.Redirect(w, r, redirectBase+"?status="+status, http.StatusSeeOther)
 		return
 
 	case "logo-delete":
@@ -383,7 +391,11 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
 			return
 		}
-		http.Redirect(w, r, redirectBase+"?status=logo-removed", http.StatusSeeOther)
+		status := "logo-removed"
+		if variant == "favicon" {
+			status = "favicon-removed"
+		}
+		http.Redirect(w, r, redirectBase+"?status="+status, http.StatusSeeOther)
 		return
 
 	case "reset":
@@ -682,6 +694,10 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			statusTone, statusMsg = "success", text("Logo saved.", "로고를 저장했습니다.")
 		case "logo-removed":
 			statusTone, statusMsg = "success", text("Logo removed.", "로고를 삭제했습니다.")
+		case "favicon-saved":
+			statusTone, statusMsg = "success", text("Favicon saved.", "파비콘을 저장했습니다.")
+		case "favicon-removed":
+			statusTone, statusMsg = "success", text("Favicon removed.", "파비콘을 삭제했습니다.")
 		}
 	}
 	var theme branding.Theme

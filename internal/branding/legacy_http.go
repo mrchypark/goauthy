@@ -63,7 +63,7 @@ func (h *ClientLogoHandler) LegacyLogo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	writeClientImage(w, logo, false)
+	writeClientImage(w, r, logo, false)
 }
 
 // ResolveLegacy records an explicit operator decision and optionally copies

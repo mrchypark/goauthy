@@ -16,33 +16,33 @@ func (h *ClientLogoHandler) Favicon(w http.ResponseWriter, r *http.Request) {
 
 	id := r.PathValue("id")
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		h.getFavicon(w, r, id, false)
 	case http.MethodPut:
 		h.putFavicon(w, r, id, false)
 	case http.MethodDelete:
 		h.deleteFavicon(w, r, id, false)
 	default:
-		w.Header().Set("Allow", "GET, PUT, DELETE")
+		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
 
-// GlobalFavicon handles GET, PUT, and DELETE at /auth/v1/branding/favicon.
+// GlobalFavicon handles GET, HEAD, PUT, and DELETE at /auth/v1/branding/favicon.
 func (h *ClientLogoHandler) GlobalFavicon(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.store == nil {
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	switch r.Method {
-	case http.MethodGet:
+	case http.MethodGet, http.MethodHead:
 		h.getFavicon(w, r, GlobalBrandID, true)
 	case http.MethodPut:
 		h.putFavicon(w, r, GlobalBrandID, true)
 	case http.MethodDelete:
 		h.deleteFavicon(w, r, GlobalBrandID, true)
 	default:
-		w.Header().Set("Allow", "GET, PUT, DELETE")
+		w.Header().Set("Allow", "GET, HEAD, PUT, DELETE")
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
 }
@@ -70,7 +70,7 @@ func (h *ClientLogoHandler) getFavicon(w http.ResponseWriter, r *http.Request, i
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 		return
 	}
-	writeClientImage(w, favicon, cached)
+	writeClientImage(w, r, favicon, cached)
 }
 
 func (h *ClientLogoHandler) putFavicon(w http.ResponseWriter, r *http.Request, id string, global bool) {
@@ -121,12 +121,16 @@ func (h *ClientLogoHandler) deleteFavicon(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusOK)
 }
 
-func writeClientImage(w http.ResponseWriter, logo StoredLogo, cached bool) {
+func writeClientImage(w http.ResponseWriter, r *http.Request, logo StoredLogo, cached bool) {
 	w.Header().Set("Content-Type", logo.ContentType)
 	w.Header().Set("Content-Length", strconv.Itoa(len(logo.Data)))
 	w.Header().Set("Content-Security-Policy", clientLogoCSP)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if cached {
 		w.Header().Set("Cache-Control", "max-age=31104000, stale-while-revalidate=2592000, public")
+	}
+	if r != nil && r.Method == http.MethodHead {
+		return
 	}
 	_, _ = w.Write(logo.Data)
 }

@@ -560,7 +560,7 @@ func (h *Handler) renderAuthenticationPage(w http.ResponseWriter, r *http.Reques
 		}
 		// Security-step instructions remain server-owned; account sign-in may use common copy.
 		if pageData.PasskeyChallenge != nil || (pageData.Action != issuerPath+"/auth/login" && pageData.Action != issuerPath+"/account/login") {
-			brand = LoginBranding{Name: brand.Name, LogoURL: brand.LogoURL, LogoDarkURL: brand.LogoDarkURL}
+			brand = LoginBranding{Name: brand.Name, LogoURL: brand.LogoURL, LogoDarkURL: brand.LogoDarkURL, FaviconURL: brand.FaviconURL}
 		}
 		if brand.English.Description != "" || brand.Korean.Description != "" {
 			if brand.English.Description == "" {

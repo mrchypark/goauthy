@@ -7,6 +7,7 @@ import (
 
 	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/clients"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -120,7 +121,7 @@ func (s *ClientLogoStore) DeleteFaviconAuthorized(ctx context.Context, clientID 
 
 // GetGlobalFavicon reads the common favicon from global_brand_logos without consulting client records.
 func (s *ClientLogoStore) GetGlobalFavicon(ctx context.Context) (StoredLogo, error) {
-	if s == nil || s.db == nil {
+	if s == nil || storage.IsNilDatabase(s.db) {
 		return StoredLogo{}, ErrLogoNotFound
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT res,content_type,data,updated FROM global_brand_logos WHERE client_id=? AND res='favicon' LIMIT 1`, Args: []any{GlobalBrandID}, Consistency: rhiza.ConsistencyLinearizable})
@@ -135,7 +136,7 @@ func (s *ClientLogoStore) GetGlobalFavicon(ctx context.Context) (StoredLogo, err
 
 // ReplaceGlobalFaviconAuthorized replaces only the global favicon in global_brand_logos.
 func (s *ClientLogoStore) ReplaceGlobalFaviconAuthorized(ctx context.Context, asset LogoAsset, keys *apikey.Store, principal *apikey.Principal) error {
-	if s == nil || s.db == nil {
+	if s == nil || storage.IsNilDatabase(s.db) {
 		return ErrInvalidLogo
 	}
 	if keys == nil {
@@ -171,7 +172,7 @@ func (s *ClientLogoStore) ReplaceGlobalFaviconAuthorized(ctx context.Context, as
 
 // DeleteGlobalFaviconAuthorized removes the global favicon while preserving global logos.
 func (s *ClientLogoStore) DeleteGlobalFaviconAuthorized(ctx context.Context, keys *apikey.Store, principal *apikey.Principal) error {
-	if s == nil || s.db == nil {
+	if s == nil || storage.IsNilDatabase(s.db) {
 		return ErrLogoNotFound
 	}
 	if keys == nil {
