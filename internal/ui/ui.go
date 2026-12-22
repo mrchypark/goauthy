@@ -70,6 +70,13 @@ func NewTemplates(name string) (*template.Template, error) {
 	return t.New(name).Funcs(template.FuncMap{
 		"uiStylesheets":        func() []string { return stylesheets },
 		"uiAssetBase":          assetBase,
+		"uiFaviconURL": func(prefix string) (string, error) {
+			base, err := assetBase(prefix)
+			if err != nil {
+				return "", err
+			}
+			return strings.TrimSuffix(base, AssetPath) + "/favicon.ico", nil
+		},
 		"providerPresentation": providerPresentation,
 		"providerInitial": func(name string) string {
 			for _, r := range strings.TrimSpace(name) {
@@ -83,7 +90,8 @@ func NewTemplates(name string) (*template.Template, error) {
 			}
 			return ""
 		},
-	}).Parse(`{{define "goauthy-head"}}{{$base := uiAssetBase .}}{{range uiStylesheets}}<link rel="stylesheet" href="{{$base}}{{.}}{{uiAssetQuery .}}">
+	}).Parse(`{{define "goauthy-head"}}{{$base := uiAssetBase .}}<link rel="icon" href="{{uiFaviconURL .}}">
+{{range uiStylesheets}}<link rel="stylesheet" href="{{$base}}{{.}}{{uiAssetQuery .}}">
 {{end}}{{end}}{{define "goauthy-brand"}}{{$name := "GoAuthy"}}{{if .Name}}{{$name = .Name}}{{end}}{{if and .LogoURL .LogoDarkURL}}<img class="client-login-logo client-login-logo--light" src="{{.Base}}{{.LogoURL}}" alt="{{$name}}"><img class="client-login-logo client-login-logo--dark" src="{{.Base}}{{.LogoDarkURL}}" alt="{{$name}}">{{else if .LogoURL}}<img class="client-login-logo" src="{{.Base}}{{.LogoURL}}" alt="{{$name}}">{{else if .LogoDarkURL}}<img class="client-login-logo" src="{{.Base}}{{.LogoDarkURL}}" alt="{{$name}}">{{else}}<span class="brand-symbol" aria-hidden="true"></span><span>{{$name}}</span>{{end}}{{end}}` + providerTemplates)
 }
 

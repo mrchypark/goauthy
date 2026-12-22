@@ -118,6 +118,86 @@ func (s *ClientLogoStore) DeleteFaviconAuthorized(ctx context.Context, clientID 
 	return nil
 }
 
+// GetGlobalFavicon reads the common favicon from global_brand_logos without consulting client records.
+func (s *ClientLogoStore) GetGlobalFavicon(ctx context.Context) (StoredLogo, error) {
+	if s == nil || s.db == nil {
+		return StoredLogo{}, ErrLogoNotFound
+	}
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT res,content_type,data,updated FROM global_brand_logos WHERE client_id=? AND res='favicon' LIMIT 1`, Args: []any{GlobalBrandID}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return StoredLogo{}, err
+	}
+	if len(result.Rows) == 0 {
+		return StoredLogo{}, ErrLogoNotFound
+	}
+	return storedLogoFromRow(result.Rows[0])
+}
+
+// ReplaceGlobalFaviconAuthorized replaces only the global favicon in global_brand_logos.
+func (s *ClientLogoStore) ReplaceGlobalFaviconAuthorized(ctx context.Context, asset LogoAsset, keys *apikey.Store, principal *apikey.Principal) error {
+	if s == nil || s.db == nil {
+		return ErrInvalidLogo
+	}
+	if keys == nil {
+		return apikey.ErrForbidden
+	}
+	if err := validateFaviconAsset(asset); err != nil {
+		return err
+	}
+	requestID, err := brandingRequestID("branding-global-favicon-replace")
+	if err != nil {
+		return err
+	}
+	updated := s.now().UTC().UnixMilli()
+	statements := []rhiza.SQLStatement{{
+		SQL:  `UPDATE api_key_mutation_guards SET request_id=request_id WHERE request_id=? AND ` + apikey.GuardExistsSQL(),
+		Args: []any{requestID, requestID},
+	}, {
+		SQL:  `DELETE FROM global_brand_logos WHERE client_id=? AND res='favicon' AND ` + apikey.GuardExistsSQL(),
+		Args: []any{GlobalBrandID, requestID},
+	}, {
+		SQL:  `INSERT INTO global_brand_logos(client_id,res,content_type,data,updated) SELECT ?,?,?,?,? WHERE ` + apikey.GuardExistsSQL(),
+		Args: []any{GlobalBrandID, asset.Resolution, asset.ContentType, append([]byte(nil), asset.Data...), updated, requestID},
+	}}
+	_, authorized, err := keys.RunMutation(ctx, principal, "Clients", apikey.Update, requestID, statements)
+	if err != nil {
+		return err
+	}
+	if !authorized {
+		return apikey.ErrForbidden
+	}
+	return nil
+}
+
+// DeleteGlobalFaviconAuthorized removes the global favicon while preserving global logos.
+func (s *ClientLogoStore) DeleteGlobalFaviconAuthorized(ctx context.Context, keys *apikey.Store, principal *apikey.Principal) error {
+	if s == nil || s.db == nil {
+		return ErrLogoNotFound
+	}
+	if keys == nil {
+		return apikey.ErrForbidden
+	}
+	requestID, err := brandingRequestID("branding-global-favicon-delete")
+	if err != nil {
+		return err
+	}
+	statements := []rhiza.SQLStatement{{
+		SQL:  `UPDATE api_key_mutation_guards SET request_id=request_id WHERE request_id=? AND ` + apikey.GuardExistsSQL(),
+		Args: []any{requestID, requestID},
+	}, {
+		SQL:  `DELETE FROM global_brand_logos WHERE client_id=? AND res='favicon' AND ` + apikey.GuardExistsSQL(),
+		Args: []any{GlobalBrandID, requestID},
+	}}
+	_, authorized, err := keys.RunMutation(ctx, principal, "Clients", apikey.Update, requestID, statements)
+	if err != nil {
+		return err
+	}
+	if !authorized {
+		return apikey.ErrForbidden
+	}
+	return nil
+}
+
 func validateFaviconAsset(asset LogoAsset) error {
 	if asset.Resolution != "favicon" || len(asset.Data) == 0 {
 		return ErrInvalidLogo

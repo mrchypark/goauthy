@@ -22,6 +22,7 @@ func TestHeadLocalCSSAndIssuerPaths(t *testing.T) {
 			}
 			z := html.NewTokenizer(&out)
 			links := 0
+			icons := 0
 			for z.Next() != html.ErrorToken {
 				token := z.Token()
 				if token.Type != html.StartTagToken {
@@ -30,25 +31,39 @@ func TestHeadLocalCSSAndIssuerPaths(t *testing.T) {
 				if token.Data != "link" {
 					t.Fatalf("head contains active content: %v", token)
 				}
+				var rel, href string
 				for _, attr := range token.Attr {
 					switch attr.Key {
 					case "rel":
-						if attr.Val != "stylesheet" {
-							t.Fatalf("unexpected link: %v", token)
-						}
+						rel = attr.Val
 					case "href":
-						if links >= len(stylesheets) {
-							t.Fatal("unexpected extra stylesheet")
-						}
-						want := strings.TrimRight(prefix, "/") + AssetPath + stylesheets[links]
-						if !strings.HasPrefix(attr.Val, want+"?v=") {
-							t.Fatalf("href %q, want prefix %q", attr.Val, want+"?v=")
-						}
+						href = attr.Val
 					default:
 						t.Fatalf("unexpected head attribute: %v", attr)
 					}
 				}
-				links++
+				switch rel {
+				case "icon":
+					want := strings.TrimRight(prefix, "/") + "/favicon.ico"
+					if href != want {
+						t.Fatalf("icon href %q, want %q", href, want)
+					}
+					icons++
+				case "stylesheet":
+					if links >= len(stylesheets) {
+						t.Fatal("unexpected extra stylesheet")
+					}
+					want := strings.TrimRight(prefix, "/") + AssetPath + stylesheets[links]
+					if !strings.HasPrefix(href, want+"?v=") {
+						t.Fatalf("href %q, want prefix %q", href, want+"?v=")
+					}
+					links++
+				default:
+					t.Fatalf("unexpected link: %v", token)
+				}
+			}
+			if icons != 1 {
+				t.Fatalf("got %d icon links, want 1", icons)
 			}
 			if links != len(stylesheets) {
 				t.Fatalf("got %d stylesheet links", links)
