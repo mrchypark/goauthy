@@ -435,6 +435,22 @@ func addAdminOperations(doc *openapi3.T, features Features) error {
 	commonLogoDelete.AddParameter(variantParam())
 	commonLogoDelete.Description = "Browser administrator with CSRF or Clients:update API key. Empty 200 with Clear-Site-Data: cache, including when no common logo exists for the selected variant (light by default, or dark); client logos and favicons are preserved."
 	header(commonLogoDelete, "Clear-Site-Data", "Cache invalidation directive: \"cache\".")
+	commonFavicon := add("GET", "/auth/v1/branding/favicon", "Read common favicon", nil, nil, nil)
+	statuses(commonFavicon, 200, 400, 404, 503)
+	commonFavicon.Description = "Public common favicon stored in global_brand_logos; missing favicon returns 404. Optional signed int64 updated query value enables public cache headers."
+	commonFavicon.AddParameter(openapi3.NewQueryParameter("updated").WithSchema(openapi3.NewInt64Schema()))
+	commonFavicon.Responses.Status(200).Value.Content = logo.Responses.Status(200).Value.Content
+	header(commonFavicon, "Cache-Control", "Only when updated is supplied: max-age=31104000, stale-while-revalidate=2592000, public")
+	header(commonFavicon, "Content-Security-Policy", "connect-src 'none'; script-src 'none'; frame-ancestors 'none'; object-src 'none';")
+	commonFaviconPut := add("PUT", "/auth/v1/branding/favicon", "Replace common favicon (Clients:update)", nil, nil, write)
+	statuses(commonFaviconPut, 200, 400, 401, 403, 503)
+	commonFaviconPut.RequestBody = iconPut.RequestBody
+	commonFaviconPut.Description = "Browser administrator with CSRF or Clients:update API key. First multipart field accepts PNG/JPEG or sanitized SVG; known Content-Length and maximum 10 MiB required. Replaces only the common favicon and returns Clear-Site-Data: cache."
+	header(commonFaviconPut, "Clear-Site-Data", "Cache invalidation directive: \"cache\".")
+	commonFaviconDelete := add("DELETE", "/auth/v1/branding/favicon", "Delete common favicon (Clients:update)", nil, nil, write)
+	statuses(commonFaviconDelete, 200, 400, 401, 403, 503)
+	commonFaviconDelete.Description = "Browser administrator with CSRF or Clients:update API key. Empty 200 with Clear-Site-Data: cache, including when no common favicon exists; common and client logos are preserved."
+	header(commonFaviconDelete, "Clear-Site-Data", "Cache invalidation directive: \"cache\".")
 	legacyStatusSchema := obj(map[string]*openapi3.Schema{"resolved": openapi3.NewBoolSchema(), "legacy_theme": openapi3.NewBoolSchema(), "legacy_logo": openapi3.NewBoolSchema(), "global_theme": openapi3.NewBoolSchema(), "global_logo": openapi3.NewBoolSchema()}, "resolved", "legacy_theme", "legacy_logo", "global_theme", "global_logo")
 	legacyStatus := add("GET", "/auth/v1/branding/legacy", "Inspect legacy branding state (Clients:read)", nil, legacyStatusSchema, read)
 	statuses(legacyStatus, 200, 401, 403, 503)

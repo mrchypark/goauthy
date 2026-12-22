@@ -10,6 +10,7 @@ type LoginBranding struct {
 	Name            string
 	LogoURL         string
 	LogoDarkURL     string
+	FaviconURL      string
 	English, Korean branding.LoginCopy
 	Screens         map[string]map[string]branding.ScreenCopy
 }

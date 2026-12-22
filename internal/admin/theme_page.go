@@ -313,7 +313,7 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 	switch action {
 	case "logo-upload":
 		variant := r.FormValue("variant")
-		if variant != "light" && variant != "dark" {
+		if variant != "light" && variant != "dark" && variant != "favicon" {
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Invalid logo variant.")
 			return
 		}
@@ -332,12 +332,20 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 		if parsedCT, _, err := mime.ParseMediaType(fileCT); err == nil && parsedCT != "" {
 			fileCT = parsedCT
 		}
-		assets, err := branding.ProcessLogoBytes(fileCT, raw, false)
+		assets, err := branding.ProcessLogoBytes(fileCT, raw, variant == "favicon")
 		if err != nil {
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Invalid logo image (use PNG, JPEG, or sanitized SVG): "+err.Error())
 			return
 		}
+		if variant == "favicon" && len(assets) != 1 {
+			u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Invalid favicon image.")
+			return
+		}
 		switch {
+		case isGlobal && variant == "favicon":
+			err = u.logos.ReplaceGlobalFaviconAuthorized(r.Context(), assets[0], u.apiKeys, nil)
+		case variant == "favicon":
+			err = u.logos.ReplaceFaviconAuthorized(r.Context(), clientID, assets[0], u.apiKeys, nil)
 		case isGlobal && variant == "dark":
 			err = u.logos.ReplaceGlobalDarkAuthorized(r.Context(), assets, u.apiKeys, nil)
 		case isGlobal:
@@ -351,17 +359,25 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
 			return
 		}
-		http.Redirect(w, r, redirectBase+"?status=logo-saved", http.StatusSeeOther)
+		status := "logo-saved"
+		if variant == "favicon" {
+			status = "favicon-saved"
+		}
+		http.Redirect(w, r, redirectBase+"?status="+status, http.StatusSeeOther)
 		return
 
 	case "logo-delete":
 		variant := r.FormValue("variant")
-		if variant != "light" && variant != "dark" {
+		if variant != "light" && variant != "dark" && variant != "favicon" {
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", "Invalid logo variant.")
 			return
 		}
 		var err error
 		switch {
+		case isGlobal && variant == "favicon":
+			err = u.logos.DeleteGlobalFaviconAuthorized(r.Context(), u.apiKeys, nil)
+		case variant == "favicon":
+			err = u.logos.DeleteFaviconAuthorized(r.Context(), clientID, u.apiKeys, nil)
 		case isGlobal && variant == "dark":
 			err = u.logos.DeleteGlobalDarkAuthorized(r.Context(), u.apiKeys, nil)
 		case isGlobal:
@@ -375,7 +391,11 @@ func (u *UI) handleThemeEditorPost(w http.ResponseWriter, r *http.Request, clien
 			u.renderThemeEditor(w, r, clientID, isGlobal, "error", err.Error())
 			return
 		}
-		http.Redirect(w, r, redirectBase+"?status=logo-removed", http.StatusSeeOther)
+		status := "logo-removed"
+		if variant == "favicon" {
+			status = "favicon-removed"
+		}
+		http.Redirect(w, r, redirectBase+"?status="+status, http.StatusSeeOther)
 		return
 
 	case "reset":
@@ -674,6 +694,10 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			statusTone, statusMsg = "success", text("Logo saved.", "로고를 저장했습니다.")
 		case "logo-removed":
 			statusTone, statusMsg = "success", text("Logo removed.", "로고를 삭제했습니다.")
+		case "favicon-saved":
+			statusTone, statusMsg = "success", text("Favicon saved.", "파비콘을 저장했습니다.")
+		case "favicon-removed":
+			statusTone, statusMsg = "success", text("Favicon removed.", "파비콘을 삭제했습니다.")
 		}
 	}
 	var theme branding.Theme
@@ -749,7 +773,13 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 		if currentURL != "" {
 			deleteBtn = execTpl("button", map[string]any{"Type": "submit", "Name": "action", "Value": "logo-delete", "Label": removeLabel, "Variant": "destructive"})
 		}
-		saveBtn := execTpl("button", map[string]any{"Type": "submit", "Name": "action", "Value": "logo-upload", "Label": text("Save logo", "로고 저장"), "Variant": "primary"})
+		saveLabel := text("Save logo", "로고 저장")
+		dropLabel := text("Upload logo (PNG, JPEG, or SVG; up to 10 MiB)", "로고 업로드 (PNG, JPEG, SVG, 최대 10MiB)")
+		if variant == "favicon" {
+			saveLabel = text("Save favicon", "파비콘 저장")
+			dropLabel = text("Upload favicon (PNG, JPEG, or SVG; up to 10 MiB)", "파비콘 업로드 (PNG, JPEG, SVG, 최대 10MiB)")
+		}
+		saveBtn := execTpl("button", map[string]any{"Type": "submit", "Name": "action", "Value": "logo-upload", "Label": saveLabel, "Variant": "primary"})
 		fmt.Fprintf(&body, `<form method="post" action="%s" enctype="multipart/form-data"><input type="hidden" name="csrf_token" value="%s"><input type="hidden" name="variant" value="%s">%s<div class="theme-logo-actions">%s%s</div></form>`,
 			template.HTMLEscapeString(actionURL),
 			template.HTMLEscapeString(csrf),
@@ -757,7 +787,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 			execTpl("file-dropzone", map[string]any{
 				"ID":       "logo-" + variant,
 				"Name":     "file",
-				"Label":    text("Upload logo (PNG, JPEG, or SVG; up to 10 MiB)", "로고 업로드 (PNG, JPEG, SVG, 최대 10MiB)"),
+				"Label":    dropLabel,
 				"DropZone": true,
 				"Accept":   "image/png,image/jpeg,image/svg+xml",
 			}),
@@ -772,7 +802,8 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	}
 
 	logosPanel := logoCard("light", text("Light mode logo", "라이트 모드 로고"), text("Default logo used in light mode and as dark-mode fallback.", "라이트 모드 및 다크 모드 대체 로고로 사용됩니다."), brand.LogoURL, text("Remove light logo", "라이트 로고 삭제")) +
-		logoCard("dark", text("Dark mode logo (optional)", "다크 모드 로고 (선택 사항)"), text("Shown automatically in dark mode without mixing client/global brands.", "다크 모드에서 자동으로 전환됩니다."), brand.LogoDarkURL, text("Remove dark logo", "다크 로고 삭제"))
+		logoCard("dark", text("Dark mode logo (optional)", "다크 모드 로고 (선택 사항)"), text("Shown automatically in dark mode without mixing client/global brands.", "다크 모드에서 자동으로 전환됩니다."), brand.LogoDarkURL, text("Remove dark logo", "다크 로고 삭제")) +
+		logoCard("favicon", text("Favicon (optional)", "파비콘 (선택 사항)"), text("Browser tab icon. When unset, /favicon.ico falls back to the global light logo.", "브라우저 탭 아이콘입니다. 비워 두면 /favicon.ico가 글로벌 라이트 로고로 대체됩니다."), brand.FaviconURL, text("Remove favicon", "파비콘 삭제"))
 
 	fieldInput := func(id, name, label, val, desc string) template.HTML {
 		return execTpl("field", map[string]any{

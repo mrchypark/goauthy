@@ -12,7 +12,7 @@ const GlobalBrandID = "goauthy"
 
 // Brand contains display-only values for the central account and admin shells.
 type Brand struct {
-	Name, LogoURL, LogoDarkURL, ThemeURL string
+	Name, LogoURL, LogoDarkURL, FaviconURL, ThemeURL string
 }
 
 // ResolveOptional evaluates an optional brand resolver and guarantees a non-empty Name.
@@ -82,6 +82,22 @@ func (s *ThemeStore) Brand(ctx context.Context, logos *ClientLogoStore, clientID
 			brand.LogoDarkURL = "/auth/v1/branding/logo?variant=dark&updated=" + strconv.FormatInt(darkAsset.Updated, 10)
 		} else {
 			brand.LogoDarkURL = "/auth/v1/clients/" + url.PathEscape(clientID) + "/logo?variant=dark&updated=" + strconv.FormatInt(darkAsset.Updated, 10)
+		}
+	}
+	var favAsset StoredLogo
+	if clientID == "" {
+		favAsset, err = logos.GetGlobalFavicon(ctx)
+	} else {
+		favAsset, err = logos.Find(ctx, clientID, "favicon")
+	}
+	if err != nil && !errors.Is(err, ErrLogoNotFound) {
+		return Brand{}, err
+	}
+	if err == nil {
+		if clientID == "" {
+			brand.FaviconURL = "/auth/v1/branding/favicon?updated=" + strconv.FormatInt(favAsset.Updated, 10)
+		} else {
+			brand.FaviconURL = "/auth/v1/clients/" + url.PathEscape(clientID) + "/favicon?updated=" + strconv.FormatInt(favAsset.Updated, 10)
 		}
 	}
 	return brand, nil

@@ -3,7 +3,9 @@ package branding
 import (
 	"bytes"
 	"embed"
+	"errors"
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -19,6 +21,36 @@ func BrandAssetHandler() http.Handler {
 
 func DefaultFaviconHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serveBrandAsset(w, r, "gateway.svg")
+	})
+}
+
+// FaviconHandler serves the global DB favicon, falling back to the global light
+// logo and then the bundled gateway.svg when no explicit file is configured.
+func FaviconHandler(logos *ClientLogoStore) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			w.Header().Set("Allow", "GET, HEAD")
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		if logos != nil {
+			asset, err := logos.GetGlobalFavicon(r.Context())
+			if errors.Is(err, ErrLogoNotFound) {
+				asset, err = logos.GetGlobal(r.Context())
+			}
+			if err == nil && len(asset.Data) > 0 {
+				w.Header().Set("Content-Type", asset.ContentType)
+				w.Header().Set("Content-Length", strconv.Itoa(len(asset.Data)))
+				w.Header().Set("Content-Security-Policy", clientLogoCSP)
+				w.Header().Set("X-Content-Type-Options", "nosniff")
+				w.Header().Set("Cache-Control", "public, max-age=300, must-revalidate")
+				if r.Method == http.MethodGet {
+					_, _ = w.Write(asset.Data)
+				}
+				return
+			}
+		}
 		serveBrandAsset(w, r, "gateway.svg")
 	})
 }

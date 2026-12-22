@@ -1255,6 +1255,9 @@ func run() (err error) {
 		if brand.LogoDarkURL != "" {
 			result.LogoDarkURL = issuerBasePath + brand.LogoDarkURL
 		}
+		if brand.FaviconURL != "" {
+			result.FaviconURL = issuerBasePath + brand.FaviconURL
+		}
 		return result, nil
 	})
 	loginHandler.SetBrowserIDPolicy(browserIDPolicy)
@@ -1409,7 +1412,7 @@ func run() (err error) {
 	})
 	handler.Handle("GET /{$}", http.HandlerFunc(accountHandler.Home))
 	if favicon == nil {
-		handler.Handle("GET /favicon.ico", branding.DefaultFaviconHandler())
+		handler.Handle("GET /favicon.ico", branding.FaviconHandler(clientLogoStore))
 	} else {
 		handler.Handle("GET /favicon.ico", branding.Handler(favicon))
 	}
@@ -1813,6 +1816,9 @@ func run() (err error) {
 	handler.HandleFunc("GET /auth/v1/branding/logo", clientLogoHandler.GlobalLogo)
 	handler.HandleFunc("PUT /auth/v1/branding/logo", clientLogoHandler.GlobalLogo)
 	handler.HandleFunc("DELETE /auth/v1/branding/logo", clientLogoHandler.GlobalLogo)
+	handler.HandleFunc("GET /auth/v1/branding/favicon", clientLogoHandler.GlobalFavicon)
+	handler.HandleFunc("PUT /auth/v1/branding/favicon", clientLogoHandler.GlobalFavicon)
+	handler.HandleFunc("DELETE /auth/v1/branding/favicon", clientLogoHandler.GlobalFavicon)
 	handler.HandleFunc("POST /auth/v1/theme/{client_id}", themeHandler.Theme)
 	handler.HandleFunc("PUT /auth/v1/theme/{client_id}", themeHandler.Theme)
 	handler.HandleFunc("DELETE /auth/v1/theme/{client_id}", themeHandler.Theme)
