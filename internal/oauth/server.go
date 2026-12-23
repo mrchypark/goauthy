@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -753,31 +754,95 @@ func (s *Server) TokenHandler() http.Handler {
 				return
 			}
 		}
-		principal, err := s.applyCurrentPrincipalClaims(r.Context(), request)
-		if err != nil {
-			slog.Error("OAuth principal resolution failed", "error", err)
-			if isUnavailableErr(err) {
-				s.writeTokenError(r.Context(), sw, request, err)
-			} else {
+		isUserGrant := request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token") || request.GetGrantTypes().ExactOne(DeviceGrantType) || request.GetGrantTypes().ExactOne("password") || (request.GetGrantTypes().ExactOne(TokenExchangeGrantType) && !machine)
+		var (
+			principal    PrincipalClaims
+			custom       customClaimsSnapshot
+			policy       ClientGroupPolicy
+			policySet    bool
+			rawPrincipal PrincipalClaims
+			principalErr error
+			customErr    error
+			policyErr    error
+		)
+		if isUserGrant && s.oidc != nil {
+			session, ok := request.GetSession().(*fosite.DefaultSession)
+			if !ok || session.Subject == "" {
+				slog.Error("OAuth principal resolution failed", "error", "end-user OAuth session is missing")
 				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				return
 			}
-			return
-		}
-		custom := customClaimsSnapshot{}
-		if request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token") || request.GetGrantTypes().ExactOne(DeviceGrantType) || request.GetGrantTypes().ExactOne("password") || (request.GetGrantTypes().ExactOne(TokenExchangeGrantType) && !machine) {
-			custom, err = s.currentCustomClaims(r.Context(), request.GetSession().GetSubject(), request.GetGrantedScopes())
-		}
-		if err != nil {
-			if isUnavailableErr(err) {
-				s.writeTokenError(r.Context(), sw, request, err)
-			} else {
+			var wg sync.WaitGroup
+			wg.Add(3)
+			go func() {
+				defer wg.Done()
+				rawPrincipal, principalErr = s.currentPrincipal(r.Context(), session.Subject)
+			}()
+			go func() {
+				defer wg.Done()
+				custom, customErr = s.currentCustomClaims(r.Context(), session.Subject, request.GetGrantedScopes())
+			}()
+			go func() {
+				defer wg.Done()
+				policy, policySet, policyErr = s.clientGroupPolicy(r.Context(), request.GetClient().GetID())
+			}()
+			wg.Wait()
+			if principalErr != nil {
+				slog.Error("OAuth principal resolution failed", "error", principalErr)
+				if isUnavailableErr(principalErr) {
+					s.writeTokenError(r.Context(), sw, request, principalErr)
+				} else {
+					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				}
+				return
+			}
+			principal = rawPrincipal
+			if !request.GetGrantedScopes().Has(groupsScope) {
+				principal.Groups = nil
+			}
+			if err := setPrincipalClaims(request, principal); err != nil {
+				slog.Error("OAuth principal resolution failed", "error", err)
 				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				return
 			}
-			return
-		}
-		if setCustomAccessClaims(request, custom.access) != nil {
-			s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
-			return
+			if customErr != nil {
+				if isUnavailableErr(customErr) {
+					s.writeTokenError(r.Context(), sw, request, customErr)
+				} else {
+					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				}
+				return
+			}
+			if setCustomAccessClaims(request, custom.access) != nil {
+				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				return
+			}
+		} else {
+			principal, err = s.applyCurrentPrincipalClaims(r.Context(), request)
+			if err != nil {
+				slog.Error("OAuth principal resolution failed", "error", err)
+				if isUnavailableErr(err) {
+					s.writeTokenError(r.Context(), sw, request, err)
+				} else {
+					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				}
+				return
+			}
+			if isUserGrant {
+				custom, err = s.currentCustomClaims(r.Context(), request.GetSession().GetSubject(), request.GetGrantedScopes())
+				if err != nil {
+					if isUnavailableErr(err) {
+						s.writeTokenError(r.Context(), sw, request, err)
+					} else {
+						s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+					}
+					return
+				}
+			}
+			if setCustomAccessClaims(request, custom.access) != nil {
+				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				return
+			}
 		}
 		clientClaims := clientCredentialsClaimsSnapshot{}
 		if request.GetGrantTypes().ExactOne("client_credentials") && request.GetClient().GetID() == s.store.client.GetID() {
@@ -789,21 +854,33 @@ func (s *Server) TokenHandler() http.Handler {
 			issueContext := context.WithValue(r.Context(), principalSnapshotContextKey{}, principalSnapshot{clientClaims: clientClaims})
 			r = r.WithContext(context.WithValue(issueContext, clientCredentialsClaimsClientIDContextKey{}, request.GetClient().GetID()))
 		}
-		var policy ClientGroupPolicy
-		var policySet bool
-		if request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token") || request.GetGrantTypes().ExactOne(DeviceGrantType) || request.GetGrantTypes().ExactOne("password") || (request.GetGrantTypes().ExactOne(TokenExchangeGrantType) && !machine) {
-			policy, policySet, err = s.clientGroupPolicy(r.Context(), request.GetClient().GetID())
-			if err != nil {
-				slog.Error("OAuth client group policy resolution failed", "error", err)
-				if isUnavailableErr(err) {
-					s.writeTokenError(r.Context(), sw, request, err)
+		if isUserGrant {
+			if s.oidc == nil {
+				policy, policySet, policyErr = s.clientGroupPolicy(r.Context(), request.GetClient().GetID())
+			}
+			if policyErr != nil {
+				slog.Error("OAuth client group policy resolution failed", "error", policyErr)
+				if isUnavailableErr(policyErr) {
+					s.writeTokenError(r.Context(), sw, request, policyErr)
 				} else {
 					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
 				}
 				return
 			}
 			admissionClaims := principal
-			if policy.Prefix != "" {
+			if policy.Prefix != "" && s.oidc != nil {
+				// Reuse the linearizable principal snapshot already loaded in
+				// the parallel batch above (with full unfiltered groups).
+				admissionClaims = rawPrincipal
+				principal = rawPrincipal
+				if !request.GetGrantedScopes().Has(groupsScope) {
+					principal.Groups = nil
+				}
+				if err := setPrincipalClaims(request, principal); err != nil {
+					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+					return
+				}
+			} else if policy.Prefix != "" {
 				session, ok := request.GetSession().(*fosite.DefaultSession)
 				if !ok || session.Subject == "" {
 					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)

@@ -353,7 +353,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
-	initialSession, initialSessionToken, initialSessionOK := h.session(r)
+	initialSession, initialSessionToken, initialSessionOK := h.sessionReadOnly(r)
 	if !request.UntrustedClient && initialSessionOK && initialSession.Authenticated() && !reauthenticate(request, initialSession, h.now()) {
 		session, sessionToken := initialSession, initialSessionToken
 		if _, err := h.identity.UserBySubject(r.Context(), session.Subject); err == nil && (!request.ForceMFA || session.AuthenticationMethod == "mfa") {
@@ -418,10 +418,10 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 	if reusedFromInitialSnapshot {
 		session = browser.IssuedSession{Session: initialSession, Token: initialSessionToken}
 		reusedSession = true
-	} else if !initialSessionOK {
-		// Keep the historical retry when the initial cookie lookup failed. A
-		// failed read is not a reusable snapshot or a lasting negative result.
-		current, token, ok := h.session(r)
+	} else if !initialSessionOK && h.hasSessionCookie(r) {
+		// Retry only when a session cookie was actually presented and the
+		// initial read failed; skip the redundant DB call for cookie-less requests.
+		current, token, ok := h.sessionReadOnly(r)
 		if ok && !current.Authenticated() {
 			session = browser.IssuedSession{Session: current, Token: token}
 			reusedSession = true
@@ -2299,6 +2299,35 @@ func (h *Handler) session(r *http.Request) (browser.Session, string, bool) {
 		return browser.Session{}, "", false
 	}
 	session, err := h.browser.LoadSessionForPeer(r.Context(), cookie.Value, peerIP)
+	if err != nil {
+		return browser.Session{}, "", false
+	}
+	return session, cookie.Value, true
+}
+
+func (h *Handler) hasSessionCookie(r *http.Request) bool {
+	name, err := browser.CookieName(h.issuer)
+	if err != nil {
+		return false
+	}
+	cookie, err := r.Cookie(name)
+	return err == nil && cookie.Value != ""
+}
+
+func (h *Handler) sessionReadOnly(r *http.Request) (browser.Session, string, bool) {
+	name, err := browser.CookieName(h.issuer)
+	if err != nil {
+		return browser.Session{}, "", false
+	}
+	cookie, err := r.Cookie(name)
+	if err != nil || cookie.Value == "" {
+		return browser.Session{}, "", false
+	}
+	peerIP, ok := h.resolvePeerIP(r)
+	if !ok {
+		return browser.Session{}, "", false
+	}
+	session, err := h.browser.LoadSessionReadOnlyForPeer(r.Context(), cookie.Value, peerIP)
 	if err != nil {
 		return browser.Session{}, "", false
 	}
