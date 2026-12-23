@@ -1528,16 +1528,14 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 		 SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM oauth_access_tokens WHERE signature=? AND request_id=? AND client_id=?) AND EXISTS(SELECT 1 FROM oauth_token_requests WHERE signature=?)`, Args: []any{sid, request.GetClient().GetID(), logoutURI, allowPrivate, allowHTTP, s.now().UTC().UnixMilli(), signature, request.GetID(), request.GetClient().GetID(), signature}})
 	}
 	if clientCredentialsGuarded {
-		// Rhiza rolls a command back as a unit, so a rejected guarded INSERT would
-		// also undo the cleanup DELETEs batched with it. Cleanup therefore runs as
-		// its own mutation, and the issuance mutation carries the preconditions
-		// that decide whether a token may be returned.
-		cleanup, issuance := statements[:2], statements[2:]
-		if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "oauth-access-cleanup/" + signature, Statements: cleanup}); err != nil {
-			return err
-		}
-		if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "oauth-access-create/" + signature, Statements: issuance}); err != nil {
+		// Batch cleanup and guarded issuance into a single before-ack commit on
+		// the happy path. ExpectedRowsAffected on both INSERTs ensures cleanup
+		// DELETEs cannot mask a guard failure. Only when the guard rejects the
+		// command (rolling back the batched cleanup) do we run cleanup separately.
+		cleanup := statements[:2]
+		if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "oauth-access-create/" + signature, Statements: statements}); err != nil {
 			if strings.Contains(err.Error(), "error_code="+string(rhiza.MutationErrorCodePreconditionFailed)) {
+				_, _ = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "oauth-access-cleanup/" + signature, Statements: cleanup})
 				return fosite.ErrSerializationFailure
 			}
 			return err

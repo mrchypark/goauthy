@@ -117,7 +117,7 @@ func (h *Handler) renderProfilePage(w http.ResponseWriter, r *http.Request, stat
 
 // profileGET handles GET /auth/profile?interaction=<token>
 func (h *Handler) profileGET(w http.ResponseWriter, r *http.Request) {
-	session, sessionToken, ok := h.session(r)
+	session, sessionToken, ok := h.sessionReadOnly(r)
 	if !ok || !session.Authenticated() {
 		http.Error(w, "Invalid profile request", http.StatusForbidden)
 		return

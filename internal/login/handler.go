@@ -628,7 +628,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) loginPassword(w http.ResponseWriter, r *http.Request, form loginForm) {
-	session, sessionToken, ok := h.session(r)
+	session, sessionToken, ok := h.sessionReadOnly(r)
 	if !ok {
 		logPasswordLoginRejection("session_missing_or_invalid", nil)
 		http.Error(w, "Invalid login request", http.StatusForbidden)

@@ -5,9 +5,11 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/mrchypark/goauthy/internal/browser"
@@ -513,6 +515,14 @@ func linkReject(w http.ResponseWriter) {
 
 func callbackFailure(w http.ResponseWriter) { http.Error(w, "State mismatch", http.StatusBadRequest) }
 
+func isCallbackStateError(err error) bool {
+	return errors.Is(err, ErrStateMismatch) ||
+		errors.Is(err, ErrTransactionNotFound) ||
+		errors.Is(err, ErrTransactionAlreadyConsumed) ||
+		errors.Is(err, ErrTransactionExpired) ||
+		errors.Is(err, ErrBindingMismatch)
+}
+
 // CallbackHandler returns an http.Handler that completes the upstream
 // OAuth callback. It reads:
 //
@@ -620,7 +630,7 @@ func (h *Handler) LocalCallbackHandler() http.Handler {
 			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 			return
 		}
-		if h.localLogin == nil || len(r.URL.RawQuery) > maxQueryLen {
+		if h.localLogin == nil || h.localLogin.Current == nil || len(r.URL.RawQuery) > maxQueryLen {
 			callbackReject(w)
 			return
 		}
@@ -634,80 +644,102 @@ func (h *Handler) LocalCallbackHandler() http.Handler {
 			callbackReject(w)
 			return
 		}
-		providerID := r.PathValue("providerID")
-		if providerID == "" {
-			providerID = extractProviderID(r.URL.Path)
-		}
 		rawSessionToken, sessionDigest, err := h.localLogin.Current(r)
-		canonical, canonErr := browser.CanonicalTokenDigest(rawSessionToken)
-		if err != nil || canonErr != nil || rawSessionToken == "" || !validDigest(sessionDigest) ||
-			subtle.ConstantTimeCompare([]byte(canonical), []byte(sessionDigest)) != 1 {
-			callbackReject(w)
+		h.localCallbackWithSession(w, r, rawSessionToken, sessionDigest, err)
+	})
+}
+
+func (h *Handler) localCallbackWithSession(w http.ResponseWriter, r *http.Request, rawSessionToken, sessionDigest string, sessionErr error) {
+	if h.localLogin == nil || len(r.URL.RawQuery) > maxQueryLen {
+		callbackReject(w)
+		return
+	}
+	state, code := r.URL.Query().Get("state"), r.URL.Query().Get("code")
+	if state == "" || code == "" {
+		callbackReject(w)
+		return
+	}
+	stateCookie, err := r.Cookie(stateCookieName)
+	if err != nil || stateCookie.Value == "" || subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(state)) != 1 {
+		callbackReject(w)
+		return
+	}
+	providerID := r.PathValue("providerID")
+	if providerID == "" {
+		providerID = extractProviderID(r.URL.Path)
+	}
+	canonical, canonErr := browser.CanonicalTokenDigest(rawSessionToken)
+	if sessionErr != nil || canonErr != nil || rawSessionToken == "" || !validDigest(sessionDigest) ||
+		subtle.ConstantTimeCompare([]byte(canonical), []byte(sessionDigest)) != 1 {
+		callbackReject(w)
+		return
+	}
+	// Consume precedes exchange; transient failures restart the one-use flow.
+	now := h.now()
+	result, err := ValidateCallback(r.Context(), h.store, CallbackParams{State: state, Code: code}, sessionDigest, providerID, now)
+	if err != nil {
+		if !isCallbackStateError(err) {
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
 		}
-		// Consume precedes exchange; transient failures restart the one-use flow.
-		now := h.now()
-		result, err := ValidateCallback(r.Context(), h.store, CallbackParams{State: state, Code: code}, sessionDigest, providerID, now)
-		if err != nil {
-			callbackReject(w)
-			return
-		}
-		if result.Transaction.Purpose != PurposeLogin {
-			callbackReject(w)
-			return
-		}
-		if ValidateLocalOAuthBinding(result.Transaction.SessionDigest, result.Transaction.InteractionDigest) != nil ||
-			ValidateLocalOAuthBinding(sessionDigest, result.Transaction.InteractionDigest) != nil ||
-			subtle.ConstantTimeCompare([]byte(result.Transaction.SessionDigest), []byte(sessionDigest)) != 1 {
-			callbackReject(w)
-			return
-		}
-		if cfg, ok := h.configs[providerID]; !ok || checkRuntimeBinding(cfg, result.Transaction) != nil {
-			callbackReject(w)
-			return
-		}
-		exchangeCtx, err := callbackExchangeContext(r.Context(), state, r.URL.RawQuery, h.configs[providerID])
-		if err != nil {
-			callbackReject(w)
-			return
-		}
-		tokenResult, err := h.exchanger.ExchangeCode(exchangeCtx, providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
-		if err != nil || tokenResult == nil {
-			callbackReject(w)
-			return
-		}
-		sr, upstream, vi, err := h.resolveSubject(r.Context(), providerID, tokenResult, result.Transaction)
-		if err != nil {
-			callbackReject(w)
-			return
-		}
-		if upstream != nil && vi.IDTokenClaims != nil && vi.Config.MFAClaimPath != nil {
-			raw := vi.IDTokenClaims.RawClaims()
-			if len(raw) > 0 {
-				matched, evalErr := EvaluateClaimMapping(raw, vi.Config.MFAClaimPath, vi.Config.MFAClaimValue)
-				if evalErr != nil {
-					callbackReject(w)
-					return
-				}
-				if matched != nil {
-					upstream.MFAPassed = *matched
-				}
+		callbackReject(w)
+		return
+	}
+	if result.Transaction.Purpose != PurposeLogin {
+		callbackReject(w)
+		return
+	}
+	if ValidateLocalOAuthBinding(result.Transaction.SessionDigest, result.Transaction.InteractionDigest) != nil ||
+		ValidateLocalOAuthBinding(sessionDigest, result.Transaction.InteractionDigest) != nil ||
+		subtle.ConstantTimeCompare([]byte(result.Transaction.SessionDigest), []byte(sessionDigest)) != 1 {
+		callbackReject(w)
+		return
+	}
+	if cfg, ok := h.configs[providerID]; !ok || checkRuntimeBinding(cfg, result.Transaction) != nil {
+		callbackReject(w)
+		return
+	}
+	exchangeCtx, err := callbackExchangeContext(r.Context(), state, r.URL.RawQuery, h.configs[providerID])
+	if err != nil {
+		callbackReject(w)
+		return
+	}
+	tokenResult, err := h.exchanger.ExchangeCode(exchangeCtx, providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
+	if err != nil || tokenResult == nil {
+		callbackReject(w)
+		return
+	}
+	sr, upstream, vi, err := h.resolveSubject(r.Context(), providerID, tokenResult, result.Transaction)
+	if err != nil {
+		callbackReject(w)
+		return
+	}
+	if upstream != nil && vi.IDTokenClaims != nil && vi.Config.MFAClaimPath != nil {
+		raw := vi.IDTokenClaims.RawClaims()
+		if len(raw) > 0 {
+			matched, evalErr := EvaluateClaimMapping(raw, vi.Config.MFAClaimPath, vi.Config.MFAClaimValue)
+			if evalErr != nil {
+				callbackReject(w)
+				return
+			}
+			if matched != nil {
+				upstream.MFAPassed = *matched
 			}
 		}
-		var localSubject string
-		if h.localLogin.ResolveVerified != nil {
-			localSubject, err = h.localLogin.ResolveVerified(r.Context(), vi)
-		} else {
-			localSubject, err = h.localLogin.Resolve(r.Context(), sr)
-		}
-		if err != nil || strings.TrimSpace(localSubject) == "" {
-			callbackReject(w)
-			return
-		}
-		setCookie(w, stateCookieName, "", -1)
-		setCookie(w, browserCookieName, "", -1)
-		h.localLogin.Complete(w, r, rawSessionToken, result.Transaction.InteractionDigest, localSubject, upstream)
-	})
+	}
+	var localSubject string
+	if h.localLogin.ResolveVerified != nil {
+		localSubject, err = h.localLogin.ResolveVerified(r.Context(), vi)
+	} else {
+		localSubject, err = h.localLogin.Resolve(r.Context(), sr)
+	}
+	if err != nil || strings.TrimSpace(localSubject) == "" {
+		callbackReject(w)
+		return
+	}
+	setCookie(w, stateCookieName, "", -1)
+	setCookie(w, browserCookieName, "", -1)
+	h.localLogin.Complete(w, r, rawSessionToken, result.Transaction.InteractionDigest, localSubject, upstream)
 }
 
 // CombinedCallbackHandler selects the sole valid local session mode before
@@ -717,18 +749,58 @@ func (h *Handler) CombinedCallbackHandler() http.Handler {
 		if h.bridgeAppleCallback(w, r) {
 			return
 		}
-		if h.localLogin == nil || h.linkHooks == nil {
+		if r.Method != http.MethodGet {
+			w.Header().Set("Allow", http.MethodGet)
+			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
+			return
+		}
+		if h.localLogin == nil || h.linkHooks == nil || h.localLogin.Current == nil || h.linkHooks.Current == nil {
 			callbackFailure(w)
 			return
 		}
-		_, _, localErr := h.localLogin.Current(r)
-		_, linkErr := h.linkHooks.Current(r)
+		if len(r.URL.RawQuery) > maxQueryLen {
+			callbackFailure(w)
+			return
+		}
+		state, code := r.URL.Query().Get("state"), r.URL.Query().Get("code")
+		if state == "" || code == "" {
+			callbackFailure(w)
+			return
+		}
+		stateCookie, err := r.Cookie(stateCookieName)
+		if err != nil || stateCookie.Value == "" || subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(state)) != 1 {
+			callbackFailure(w)
+			return
+		}
+		var (
+			rawSessionToken string
+			sessionDigest   string
+			localErr        error
+			linkSession     LinkSession
+			linkErr         error
+			wg              sync.WaitGroup
+		)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			rawSessionToken, sessionDigest, localErr = h.localLogin.Current(r)
+		}()
+		go func() {
+			defer wg.Done()
+			linkSession, linkErr = h.linkHooks.Current(r)
+		}()
+		wg.Wait()
 		if localErr == nil && linkErr != nil {
-			h.LocalCallbackHandler().ServeHTTP(w, r)
+			h.localCallbackWithSession(w, r, rawSessionToken, sessionDigest, nil)
 			return
 		}
 		if localErr != nil && linkErr == nil {
-			h.LinkCallbackHandler().ServeHTTP(w, r)
+			h.linkCallbackWithSession(w, r, linkSession, nil)
+			return
+		}
+		if (errors.Is(localErr, context.DeadlineExceeded) || errors.Is(localErr, context.Canceled)) ||
+			(errors.Is(linkErr, context.DeadlineExceeded) || errors.Is(linkErr, context.Canceled)) {
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
 		}
 		callbackFailure(w)
@@ -747,7 +819,7 @@ func (h *Handler) LinkCallbackHandler() http.Handler {
 			http.Error(w, http.StatusText(http.StatusMethodNotAllowed), http.StatusMethodNotAllowed)
 			return
 		}
-		if h.linkHooks == nil || len(r.URL.RawQuery) > maxQueryLen {
+		if h.linkHooks == nil || h.linkHooks.Current == nil || len(r.URL.RawQuery) > maxQueryLen {
 			linkReject(w)
 			return
 		}
@@ -761,62 +833,88 @@ func (h *Handler) LinkCallbackHandler() http.Handler {
 			linkReject(w)
 			return
 		}
-		providerID := r.PathValue("providerID")
-		if providerID == "" {
-			providerID = extractProviderID(r.URL.Path)
-		}
 		linkSession, err := h.linkHooks.Current(r)
-		localSubject := linkSession.Session.Subject
-		rawSessionToken, sessionDigest := linkSession.RawSessionToken, linkSession.Session.ID
-		canonical, canonErr := browser.CanonicalTokenDigest(rawSessionToken)
-		if err != nil || canonErr != nil || !linkSession.Session.Authenticated() || !validLinkSubject(localSubject) || rawSessionToken == "" || !validDigest(sessionDigest) || subtle.ConstantTimeCompare([]byte(canonical), []byte(sessionDigest)) != 1 {
-			linkReject(w)
-			return
-		}
-		now := h.now()
-		result, err := ValidateCallback(r.Context(), h.store, CallbackParams{State: state, Code: code}, sessionDigest, providerID, now)
-		if err != nil || result.Transaction.Purpose != PurposeLink || !validLinkSubject(result.Transaction.LinkSubject) || !validDigest(result.Transaction.LinkSessionDigest) ||
-			subtle.ConstantTimeCompare([]byte(result.Transaction.LinkSubject), []byte(localSubject)) != 1 ||
-			subtle.ConstantTimeCompare([]byte(result.Transaction.LinkSessionDigest), []byte(sessionDigest)) != 1 {
-			linkReject(w)
-			return
-		}
-		if cfg, ok := h.configs[providerID]; !ok || checkRuntimeBinding(cfg, result.Transaction) != nil {
-			linkReject(w)
-			return
-		}
-		exchangeCtx, err := callbackExchangeContext(r.Context(), state, r.URL.RawQuery, h.configs[providerID])
-		if err != nil {
-			linkReject(w)
-			return
-		}
-		tokenResult, err := h.exchanger.ExchangeCode(exchangeCtx, providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
-		if err != nil || tokenResult == nil {
-			linkReject(w)
-			return
-		}
-		sr, _, _, err := h.resolveSubject(r.Context(), providerID, tokenResult, result.Transaction)
-		if err != nil {
-			linkReject(w)
-			return
-		}
-		linkSession.ProviderVersion = result.Transaction.RuntimeVersion
-		decision, err := h.linkHooks.Link(r.Context(), linkSession, sr, now)
-		if err != nil {
-			linkReject(w)
-			return
-		}
-		if decision == LinkDecisionConflict {
-			linkConflict(w)
-			return
-		}
-		if decision != LinkDecisionLinked {
-			linkReject(w)
-			return
-		}
-		setCookie(w, stateCookieName, "", -1)
-		w.WriteHeader(http.StatusNoContent)
+		h.linkCallbackWithSession(w, r, linkSession, err)
 	})
+}
+
+func (h *Handler) linkCallbackWithSession(w http.ResponseWriter, r *http.Request, linkSession LinkSession, sessionErr error) {
+	if h.linkHooks == nil || len(r.URL.RawQuery) > maxQueryLen {
+		linkReject(w)
+		return
+	}
+	state, code := r.URL.Query().Get("state"), r.URL.Query().Get("code")
+	if state == "" || code == "" {
+		linkReject(w)
+		return
+	}
+	stateCookie, err := r.Cookie(stateCookieName)
+	if err != nil || stateCookie.Value == "" || subtle.ConstantTimeCompare([]byte(stateCookie.Value), []byte(state)) != 1 {
+		linkReject(w)
+		return
+	}
+	providerID := r.PathValue("providerID")
+	if providerID == "" {
+		providerID = extractProviderID(r.URL.Path)
+	}
+	localSubject := linkSession.Session.Subject
+	rawSessionToken, sessionDigest := linkSession.RawSessionToken, linkSession.Session.ID
+	canonical, canonErr := browser.CanonicalTokenDigest(rawSessionToken)
+	if sessionErr != nil || canonErr != nil || !linkSession.Session.Authenticated() || !validLinkSubject(localSubject) || rawSessionToken == "" || !validDigest(sessionDigest) || subtle.ConstantTimeCompare([]byte(canonical), []byte(sessionDigest)) != 1 {
+		linkReject(w)
+		return
+	}
+	now := h.now()
+	result, err := ValidateCallback(r.Context(), h.store, CallbackParams{State: state, Code: code}, sessionDigest, providerID, now)
+	if err != nil {
+		if !isCallbackStateError(err) {
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			return
+		}
+		linkReject(w)
+		return
+	}
+	if result.Transaction.Purpose != PurposeLink || !validLinkSubject(result.Transaction.LinkSubject) || !validDigest(result.Transaction.LinkSessionDigest) ||
+		subtle.ConstantTimeCompare([]byte(result.Transaction.LinkSubject), []byte(localSubject)) != 1 ||
+		subtle.ConstantTimeCompare([]byte(result.Transaction.LinkSessionDigest), []byte(sessionDigest)) != 1 {
+		linkReject(w)
+		return
+	}
+	if cfg, ok := h.configs[providerID]; !ok || checkRuntimeBinding(cfg, result.Transaction) != nil {
+		linkReject(w)
+		return
+	}
+	exchangeCtx, err := callbackExchangeContext(r.Context(), state, r.URL.RawQuery, h.configs[providerID])
+	if err != nil {
+		linkReject(w)
+		return
+	}
+	tokenResult, err := h.exchanger.ExchangeCode(exchangeCtx, providerID, result.Transaction.CallbackURI, result.Code, result.Transaction.PKCEVerifier)
+	if err != nil || tokenResult == nil {
+		linkReject(w)
+		return
+	}
+	sr, _, _, err := h.resolveSubject(r.Context(), providerID, tokenResult, result.Transaction)
+	if err != nil {
+		linkReject(w)
+		return
+	}
+	linkSession.ProviderVersion = result.Transaction.RuntimeVersion
+	decision, err := h.linkHooks.Link(r.Context(), linkSession, sr, now)
+	if err != nil {
+		linkReject(w)
+		return
+	}
+	if decision == LinkDecisionConflict {
+		linkConflict(w)
+		return
+	}
+	if decision != LinkDecisionLinked {
+		linkReject(w)
+		return
+	}
+	setCookie(w, stateCookieName, "", -1)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // setCookie is a helper that sets a cookie with standard security attributes.

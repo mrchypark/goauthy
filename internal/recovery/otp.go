@@ -109,9 +109,6 @@ func (s *OTPService) GenerateOTP(ctx context.Context, subject string) (string, e
 	}
 	codeDigest := otpCodeDigest(subject, code)
 	legacyDigest := legacyOTPCodeDigest(code)
-	if s.otpCodeExists(ctx, subject, codeDigest, legacyDigest, now.UnixMilli()) {
-		return "", ErrOTPAlreadyIssued
-	}
 	one := int64(1)
 
 	res, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
@@ -140,12 +137,6 @@ func (s *OTPService) GenerateOTP(ctx context.Context, subject string) (string, e
 			return "", ErrOTPRateLimited
 		}
 		return "", err
-	}
-	if !s.otpIssued(ctx, codeDigest, subject, expires) {
-		if s.otpCodeExists(ctx, subject, codeDigest, legacyDigest, now.UnixMilli()) {
-			return "", ErrOTPAlreadyIssued
-		}
-		return "", ErrOTPRateLimited
 	}
 	return code, nil
 }
@@ -277,15 +268,6 @@ func normalizeOTPCode(subject, code string) (string, error) {
 		}
 	}
 	return normalized, nil
-}
-
-func (s *OTPService) otpIssued(ctx context.Context, codeDigest, subject string, expires int64) bool {
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:         `SELECT expires_at_unix_ms,consumed_attempt FROM identity_email_otp WHERE code_digest=? AND subject=?`,
-		Args:        []any{codeDigest, subject},
-		Consistency: rhiza.ConsistencyLinearizable,
-	})
-	return err == nil && len(result.Rows) == 1 && len(result.Rows[0]) == 2 && result.Rows[0][0] == expires && result.Rows[0][1] == nil
 }
 
 func (s *OTPService) otpCodeExists(ctx context.Context, subject, codeDigest, legacyDigest string, now int64) bool {

@@ -46,7 +46,7 @@ func (h *Handler) deviceLoginGet(w http.ResponseWriter, r *http.Request, forceMF
 		http.Error(w, "Invalid login request", http.StatusBadRequest)
 		return
 	}
-	if current, _, ok := h.session(r); ok && current.Authenticated() {
+	if current, _, ok := h.sessionReadOnly(r); ok && current.Authenticated() {
 		if forceMFA && current.AuthenticationMethod != "mfa" {
 			h.startApprovalReauthentication(w, r, approvalLoginInteraction{Purpose: approvalLoginPayload, DeviceCode: &code, ForceMFA: true}, "/oidc/device/login")
 			return
@@ -97,7 +97,7 @@ func (h *Handler) loginPost(w http.ResponseWriter, r *http.Request, forceMFA boo
 		http.Error(w, "Invalid login request", http.StatusBadRequest)
 		return
 	}
-	session, sessionToken, ok := h.session(r)
+	session, sessionToken, ok := h.sessionReadOnly(r)
 	if !ok || session.Authenticated() || session.PeerIP == "" || browser.ValidateCSRFToken(sessionToken, form.CSRFToken) != nil {
 		http.Error(w, "Invalid login request", http.StatusForbidden)
 		return
@@ -239,7 +239,7 @@ func (h *Handler) connectionHandoffLoginGet(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "Invalid login request", http.StatusBadRequest)
 		return
 	}
-	if current, _, ok := h.session(r); ok && current.Authenticated() {
+	if current, _, ok := h.sessionReadOnly(r); ok && current.Authenticated() {
 		if forceMFA && current.AuthenticationMethod != "mfa" {
 			h.startApprovalReauthentication(w, r, approvalLoginInteraction{Purpose: approvalLoginPayload, HandoffID: handoffID, ForceMFA: true}, "/account/connection-login")
 			return

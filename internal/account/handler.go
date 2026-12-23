@@ -674,7 +674,7 @@ func (h *Handler) resolveExternalLinkProvider(ctx context.Context, providerID st
 // an upstream link callback. The callback's upstream state validation is its
 // CSRF protection, so this deliberately writes no HTTP response or CSRF check.
 func (h *Handler) CurrentExternalLinkSession(r *http.Request) (upstreamprovider.LinkSession, error) {
-	session, token, ok := h.session(r)
+	session, token, ok := h.sessionReadOnly(r)
 	if !ok || !session.Authenticated() || session.Subject == "" || token == "" || session.ID == "" {
 		return upstreamprovider.LinkSession{}, ErrExternalLinkSession
 	}
