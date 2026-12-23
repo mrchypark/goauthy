@@ -16,7 +16,6 @@ import (
 	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
-	"github.com/ory/fosite"
 )
 
 const (
@@ -106,7 +105,7 @@ func managedMFAAuthorizationServer(t *testing.T, forceMFA bool, unavailable func
 		t.Fatal(err)
 	}
 	// This is the same snapshot Fosite attaches to the authorization request.
-	snapshots := make(map[string]fosite.Client)
+	snapshots := newManagedClientSnapshots()
 	ctx := context.WithValue(t.Context(), managedClientSnapshotsKey{}, snapshots)
 	if _, err := server.store.GetClient(ctx, managedMFAClientID); err != nil {
 		t.Fatal(err)

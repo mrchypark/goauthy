@@ -5,8 +5,6 @@ import (
 	"io"
 	"net/http"
 	"sync"
-
-	"github.com/ory/fosite"
 )
 
 // ForwardAuthHandler verifies a browser access token for a reverse proxy and,
@@ -60,7 +58,7 @@ func (s *Server) ForwardAuthHandler() http.Handler {
 			}
 			return
 		}
-		ctx := context.WithValue(r.Context(), managedClientSnapshotsKey{}, make(map[string]fosite.Client))
+		ctx := context.WithValue(r.Context(), managedClientSnapshotsKey{}, newManagedClientSnapshots())
 		r = r.WithContext(ctx)
 		clientID := request.GetClient().GetID()
 		subject := request.GetSession().GetSubject()

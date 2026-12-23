@@ -623,7 +623,7 @@ func (s *Server) TokenHandler() http.Handler {
 		r = r.WithContext(ctx)
 		// Retain the exact client snapshot used to authenticate this request.
 		// Later grant loads must not hide a concurrent secret/policy change.
-		r = r.WithContext(context.WithValue(r.Context(), managedClientSnapshotsKey{}, make(map[string]fosite.Client)))
+		r = r.WithContext(context.WithValue(r.Context(), managedClientSnapshotsKey{}, newManagedClientSnapshots()))
 		sw := &tokenStatusWriter{ResponseWriter: w, status: http.StatusOK}
 		defer func() {
 			if s.metrics == nil {
@@ -872,14 +872,6 @@ func (s *Server) TokenHandler() http.Handler {
 				// Reuse the linearizable principal snapshot already loaded in
 				// the parallel batch above (with full unfiltered groups).
 				admissionClaims = rawPrincipal
-				principal = rawPrincipal
-				if !request.GetGrantedScopes().Has(groupsScope) {
-					principal.Groups = nil
-				}
-				if err := setPrincipalClaims(request, principal); err != nil {
-					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
-					return
-				}
 			} else if policy.Prefix != "" {
 				session, ok := request.GetSession().(*fosite.DefaultSession)
 				if !ok || session.Subject == "" {
@@ -1325,8 +1317,8 @@ func (s *Store) forceMFA(client fosite.Client) bool {
 }
 
 func (s *Server) parseAuthorizationRequest(r *http.Request) (fosite.AuthorizeRequester, error) {
-	if _, ok := r.Context().Value(managedClientSnapshotsKey{}).(map[string]fosite.Client); !ok {
-		r = r.WithContext(context.WithValue(r.Context(), managedClientSnapshotsKey{}, make(map[string]fosite.Client)))
+	if _, ok := r.Context().Value(managedClientSnapshotsKey{}).(*managedClientSnapshots); !ok {
+		r = r.WithContext(context.WithValue(r.Context(), managedClientSnapshotsKey{}, newManagedClientSnapshots()))
 	}
 	if err := r.ParseForm(); err != nil {
 		return fosite.NewAuthorizeRequest(), fosite.ErrInvalidRequest.WithHint("invalid authorization request")
@@ -1586,24 +1578,15 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 		return
 	}
 	principal := PrincipalClaims{}
-	principalLoaded := false
 	if custom.enabled || (policySet && policy.Prefix != "") {
 		principal, err = s.currentPrincipal(issueContext, subject)
 		if err != nil {
 			s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
 			return
 		}
-		principalLoaded = true
 	}
 	if policySet {
 		if policy.Prefix != "" {
-			if !principalLoaded {
-				principal, err = s.currentPrincipal(issueContext, subject)
-				if err != nil {
-					s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
-					return
-				}
-			}
 			if err := enforceClientGroupPolicy(principal, policy); err != nil {
 				s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
 				return
@@ -2209,9 +2192,36 @@ func validHMACSecret(secret []byte) bool {
 
 type managedClientSnapshotsKey struct{}
 
+type managedClientSnapshots struct {
+	mu sync.Mutex
+	m  map[string]fosite.Client
+}
+
+func newManagedClientSnapshots() *managedClientSnapshots {
+	return &managedClientSnapshots{m: make(map[string]fosite.Client)}
+}
+
+func (s *managedClientSnapshots) get(id string) fosite.Client {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.m[id]
+}
+
+func (s *managedClientSnapshots) set(id string, client fosite.Client) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[id] = client
+}
+
 func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error) {
-	snapshots, _ := ctx.Value(managedClientSnapshotsKey{}).(map[string]fosite.Client)
-	if client := snapshots[id]; client != nil {
+	snapshots, _ := ctx.Value(managedClientSnapshotsKey{}).(*managedClientSnapshots)
+	if client := snapshots.get(id); client != nil {
 		return client, nil
 	}
 	if s.client != nil && id == s.client.GetID() {
@@ -2242,9 +2252,7 @@ func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error)
 					return nil, errors.New("managed client uses unsupported grant type")
 				}
 			}
-			if snapshots != nil {
-				snapshots[id] = client
-			}
+			snapshots.set(id, client)
 			return client, nil
 		}
 	}
