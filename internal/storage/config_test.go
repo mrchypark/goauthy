@@ -63,6 +63,24 @@ func TestRhizaConfigFromEnvCluster(t *testing.T) {
 	if len(config.Members) != 3 || config.Members[0].ID != "goauthy-0" || config.Members[0].PublicKey != rhiza.PeerPublicKey("prod", "goauthy-0", "voter-0") || config.PeerToken != "voter-1" || config.AdminToken != "admin-token" || config.ObjStoreDurability != rhiza.ObjectStoreDurabilityBeforeAck || config.ObjStoreProvider != "s3" || config.CheckpointInterval != time.Second || config.ObjStoreBatchDelay != 10*time.Millisecond {
 		t.Fatalf("unexpected cluster config: %#v", config)
 	}
+	if !config.ObjStoreArchiveCompression || !config.ObjStoreArchiveInline {
+		t.Fatalf("expected inline_s2 enabled by default on HA cluster: compression=%v inline=%v", config.ObjStoreArchiveCompression, config.ObjStoreArchiveInline)
+	}
+	optOut := clusterEnv()
+	optOut[rhizaObjectStoreArchiveCompEnv] = "false"
+	optOutCfg, err := RhizaConfigFromEnv(envMap(optOut))
+	if err != nil {
+		t.Fatalf("opt-out failed: %v", err)
+	}
+	if optOutCfg.ObjStoreArchiveCompression || optOutCfg.ObjStoreArchiveInline {
+		t.Fatalf("expected compression=false to disable both: compression=%v inline=%v", optOutCfg.ObjStoreArchiveCompression, optOutCfg.ObjStoreArchiveInline)
+	}
+	bad := clusterEnv()
+	bad[rhizaObjectStoreArchiveCompEnv] = "false"
+	bad[rhizaObjectStoreArchiveInlineEnv] = "true"
+	if _, err := RhizaConfigFromEnv(envMap(bad)); err == nil {
+		t.Fatal("expected error when inline=true and compression=false")
+	}
 }
 
 func TestRhizaConfigFromEnvObjectStoreBatchDelay(t *testing.T) {
