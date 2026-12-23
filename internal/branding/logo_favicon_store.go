@@ -124,7 +124,7 @@ func (s *ClientLogoStore) GetGlobalFavicon(ctx context.Context) (StoredLogo, err
 	if s == nil || storage.IsNilDatabase(s.db) {
 		return StoredLogo{}, ErrLogoNotFound
 	}
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT res,content_type,data,updated FROM global_brand_logos WHERE client_id=? AND res='favicon' LIMIT 1`, Args: []any{GlobalBrandID}, Consistency: rhiza.ConsistencyLocal})
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT res,content_type,data,updated FROM global_brand_logos WHERE client_id=? AND res='favicon' LIMIT 1`, Args: []any{GlobalBrandID}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return StoredLogo{}, err
 	}

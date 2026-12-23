@@ -306,7 +306,7 @@ func activationRequestID(expectedActiveKID, pendingKID string, retireAfter, now 
 func LoadJWKSKeys(ctx context.Context, db storage.Database, now time.Time) ([]jose.JSONWebKey, error) {
 	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT public_jwk FROM oidc_signing_keys
 		WHERE state IN ('active', 'pending') OR (state = 'retiring' AND retire_after_unix_ms >= ?)
-		ORDER BY CASE state WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at_unix_ms, kid`, Args: []any{now.UnixMilli()}, Consistency: rhiza.ConsistencyLocal})
+		ORDER BY CASE state WHEN 'active' THEN 0 WHEN 'pending' THEN 1 ELSE 2 END, created_at_unix_ms, kid`, Args: []any{now.UnixMilli()}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +357,7 @@ func CleanupRetiredSigningKeys(ctx context.Context, db storage.Database, cutoff 
 }
 
 func pendingSigningKey(ctx context.Context, db storage.Database) (string, time.Time, bool, error) {
-	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT kid, activates_after_unix_ms FROM oidc_signing_keys WHERE state = 'pending' LIMIT 1`, Consistency: rhiza.ConsistencyLocal})
+	result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT kid, activates_after_unix_ms FROM oidc_signing_keys WHERE state = 'pending' LIMIT 1`, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return "", time.Time{}, false, err
 	}
