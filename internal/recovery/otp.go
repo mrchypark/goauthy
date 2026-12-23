@@ -109,6 +109,9 @@ func (s *OTPService) GenerateOTP(ctx context.Context, subject string) (string, e
 	}
 	codeDigest := otpCodeDigest(subject, code)
 	legacyDigest := legacyOTPCodeDigest(code)
+	if s.otpCodeExists(ctx, subject, codeDigest, legacyDigest, now.UnixMilli()) {
+		return "", ErrOTPAlreadyIssued
+	}
 	one := int64(1)
 
 	res, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{

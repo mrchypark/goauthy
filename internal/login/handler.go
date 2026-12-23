@@ -1560,7 +1560,9 @@ func (h *Handler) completeBrowserAuthentication(w http.ResponseWriter, r *http.R
 		if pending.SuccessMeanMs > 0 {
 			h.lastPolicySuccessMs.Store(h.now().UTC().UnixMilli())
 		}
-		// As in recordSuccessfulAuthentication, count the debounced skip.
+		// Keep interaction-consume and policy-success stage series complete on
+		// the atomic CompletePasswordLogin fast path.
+		h.recordAuthStage(r.Context(), metrics.AuthStageInteractionConsume, time.Now())
 		h.recordAuthStage(r.Context(), metrics.AuthStagePolicySuccess, time.Now())
 	}
 	if h.metrics != nil {

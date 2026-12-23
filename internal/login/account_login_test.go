@@ -329,7 +329,9 @@ func TestAccountLoginPasswordMutationCount(t *testing.T) {
 	h.now = func() time.Time { return now }
 	// First POST writes the attempt, consume, timing sample and session.
 	// Within the sampling interval only the attempt and combined rotation remain.
-	for _, want := range []int64{4, 2} {
+	// Both the initial login (with due timing sample batched into
+	// CompletePasswordLogin) and subsequent logins commit exactly 2 mutations.
+	for _, want := range []int64{2, 2} {
 		cookie, token, csrf := accountLoginPage(t, h)
 		before := committedLoginMutations(t, db, directory)
 		w := httptest.NewRecorder()
