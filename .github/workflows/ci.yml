@@ -152,6 +152,16 @@ jobs:
           ./scripts/test-e2e-kind-saas-isolation-provenance.sh
           ./scripts/test-capacity-113-oci-archive-identity.sh
 
+      - name: Internal JavaScript tests
+        run: |
+          command -v node >/dev/null 2>&1 || { echo "node is required for internal JavaScript tests" >&2; exit 1; }
+          find internal -type d -name vendor -prune -o -type f \( -name '*_test.js' -o -name '*_test.cjs' -o -name '*.test.js' -o -name '*.test.cjs' \) -print \
+            | LC_ALL=C sort \
+            | while IFS= read -r test_file; do
+                echo "Running $test_file"
+                node "$test_file" || exit 1
+              done
+
   vet-session-policy:
     name: Vet & session-policy
     runs-on: ubuntu-latest
@@ -173,15 +183,19 @@ jobs:
           sh scripts/race-shards.sh 1 > /dev/null
 
       - name: go vet
-        run: go vet -tags=s3,gcs -p=3 ./...
+        run: go vet -tags=s3,gcs ./...
 
       - name: session-policy
         run: make test-e2e-session-policy
 
-  tests:
-    name: Unit tests
+  unit-shards:
+    name: Unit tests shard ${{ matrix.shard }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         name: Checkout
@@ -191,18 +205,34 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Internal JavaScript tests
-        run: |
-          command -v node >/dev/null 2>&1 || { echo "node is required for internal JavaScript tests" >&2; exit 1; }
-          find internal -type d -name vendor -prune -o -type f \( -name '*_test.js' -o -name '*_test.cjs' -o -name '*.test.js' -o -name '*.test.cjs' \) -print \
-            | LC_ALL=C sort \
-            | while IFS= read -r test_file; do
-                echo "Running $test_file"
-                node "$test_file" || exit 1
-              done
+      - name: Validate complete package partition
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: sh scripts/race-shards.sh "$SHARD" > "$RUNNER_TEMP/unit-packages.txt"
 
       - name: test
-        run: go test -tags=s3,gcs -timeout=60m -p 3 ./...
+        shell: bash
+        run: |
+          set -euo pipefail
+          set -f
+          set -- $(cat "$RUNNER_TEMP/unit-packages.txt")
+          [ "$#" -gt 0 ]
+          go test -tags=s3,gcs -timeout=60m "$@"
+
+  tests:
+    name: Unit tests
+    needs: unit-shards
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all unit test shards
+        env:
+          RESULT: ${{ needs.unit-shards.result }}
+        run: |
+          if [ "$RESULT" != "success" ]; then
+            echo "::error::unit-shards result: $RESULT"
+            exit 1
+          fi
 
   race-plan:
     name: Race plan
@@ -289,7 +319,7 @@ jobs:
           set -f
           set -- $(cat "$RUNNER_TEMP/race-packages.txt")
           [ "$#" -gt 0 ]
-          go test -tags=s3,gcs -json -race -short -timeout=90m -p 3 "$@" | tee "$RUNNER_TEMP/race-shard-$SHARD.json"
+          go test -tags=s3,gcs -json -race -short -timeout=90m "$@" | tee "$RUNNER_TEMP/race-shard-$SHARD.json"
       - name: Upload race timings
         if: always()
         uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882

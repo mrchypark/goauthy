@@ -17,19 +17,18 @@ on:
 permissions: {}
 
 concurrency:
-  group: publish
-  cancel-in-progress: false
+  group: publish-${{ github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: true
 
 env:
   IMAGE: ghcr.io/mrchypark/goauthy
 
 jobs:
-  publish:
-    name: Publish container image
+  resolve:
+    name: Resolve & verify source
     permissions:
       contents: read
       actions: read
-      packages: write
     if: >-
       ${{
         github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -43,7 +42,11 @@ jobs:
           && github.event.workflow_run.head_repository.full_name == github.repository
       }}
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 15
+    outputs:
+      sha: ${{ steps.source.outputs.sha }}
+      version: ${{ steps.source.outputs.version }}
+      goauthy_version: ${{ steps.source.outputs.goauthy_version }}
     steps:
       - name: Resolve source SHA
         id: source
@@ -73,14 +76,9 @@ jobs:
             exit 1
           fi
 
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           if [ -z "$RELEASE_TAG" ] && [ "$EVENT_NAME" = "workflow_run" ]; then
-            RELEASE_TAG=$(gh api "repos/$REPOSITORY/tags?per_page=100" --jq "[.[] | select(.commit.sha == \"$sha\" and (.name | test(\"^v(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)$\")))] | .[0].name // \"\"")
+            RELEASE_TAG=$(gh api --paginate "repos/$REPOSITORY/tags?per_page=100" --jq ".[] | select(.commit.sha == \"$sha\" and (.name | test(\"^v(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)$\"))) | .name" | head -n 1 || true)
           fi
-          tags="$IMAGE:sha-$sha"
-          s3_tags="$IMAGE:sha-$sha-s3"
-          gcs_tags="$IMAGE:sha-$sha-gcs"
-          az_tags="$IMAGE:sha-$sha-az"
           if [ -n "$RELEASE_TAG" ]; then
             if ! [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
               echo "::error::Release tag must be vMAJOR.MINOR.PATCH"
@@ -91,29 +89,28 @@ jobs:
               echo "::error::Release tag does not point at the verified source SHA"
               exit 1
             fi
-            tags="$tags,$IMAGE:$RELEASE_TAG"
-            s3_tags="$s3_tags,$IMAGE:$RELEASE_TAG-s3"
-            gcs_tags="$gcs_tags,$IMAGE:$RELEASE_TAG-gcs"
-            az_tags="$az_tags,$IMAGE:$RELEASE_TAG-az"
             goauthy_version="${RELEASE_TAG#v}"
           else
             goauthy_version="sha-${sha:0:12}"
           fi
-          echo "tags=$tags" >> "$GITHUB_OUTPUT"
-          echo "s3_tags=$s3_tags" >> "$GITHUB_OUTPUT"
-          echo "gcs_tags=$gcs_tags" >> "$GITHUB_OUTPUT"
-          echo "az_tags=$az_tags" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
           echo "version=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "goauthy_version=$goauthy_version" >> "$GITHUB_OUTPUT"
 
       - name: Verify CI succeeded for source SHA
         env:
+          EVENT_NAME: ${{ github.event_name }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
           set -euo pipefail
-          deadline=$((SECONDS + 5400))
+          # workflow_run already guarantees ci.yml succeeded; do one fast check.
+          if [ "$EVENT_NAME" = "workflow_run" ]; then
+            deadline=$((SECONDS + 60))
+          else
+            deadline=$((SECONDS + 600))
+          fi
           while true; do
             runs_json=$(gh api "repos/$REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&head_sha=$SOURCE_SHA&per_page=100")
             success=$(printf '%s' "$runs_json" | jq --arg sha "$SOURCE_SHA" '[.workflow_runs[] | select(.head_sha == $sha and .head_branch == "main" and .event == "push" and .conclusion == "success" and .status == "completed")] | length')
@@ -127,17 +124,42 @@ jobs:
               exit 1
             fi
             if [ "$SECONDS" -ge "$deadline" ]; then
-              echo "::error::Timed out waiting for CI push run for SHA $SOURCE_SHA on main"
+              echo "::error::Timed out waiting for CI push run for SHA $SOURCE_SHA on main (workflow_run will publish once CI finishes)"
               exit 1
             fi
-            echo "Waiting 30s for $active active CI push run(s) on main for $SOURCE_SHA..."
-            sleep 30
+            echo "Waiting 20s for $active active CI push run(s) on main for $SOURCE_SHA..."
+            sleep 20
           done
 
+  publish-variant:
+    name: Build, scan & push (${{ matrix.name }})
+    needs: resolve
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: none
+            build_tags: ''
+            suffix: ''
+          - name: s3
+            build_tags: 's3'
+            suffix: '-s3'
+          - name: gcs
+            build_tags: 'gcs'
+            suffix: '-gcs'
+          - name: az
+            build_tags: 'azure'
+            suffix: '-az'
+    steps:
       - name: Checkout source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ steps.source.outputs.sha }}
+          ref: ${{ needs.resolve.outputs.sha }}
           persist-credentials: false
 
       - name: Set up Docker Buildx
@@ -149,22 +171,23 @@ jobs:
           context: .
           load: true
           platforms: linux/amd64
-          tags: ${{ env.IMAGE }}:sha-${{ steps.source.outputs.sha }}
+          tags: ${{ env.IMAGE }}:sha-${{ needs.resolve.outputs.sha }}${{ matrix.suffix }}-amd64
           build-args: |
-            GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}
+            GOAUTHY_VERSION=${{ needs.resolve.outputs.goauthy_version }}
+            GOAUTHY_BUILD_TAGS=${{ matrix.build_tags }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            org.opencontainers.image.revision=${{ needs.resolve.outputs.sha }}
+          cache-from: type=gha,scope=goauthy-${{ matrix.name }}-amd64
+          cache-to: type=gha,mode=max,scope=goauthy-${{ matrix.name }}-amd64
 
       - name: Smoke test container startup
-        run: sh scripts/test-container-startup.sh ${{ env.IMAGE }}:sha-${{ steps.source.outputs.sha }}
+        run: sh scripts/test-container-startup.sh ${{ env.IMAGE }}:sha-${{ needs.resolve.outputs.sha }}${{ matrix.suffix }}-amd64
 
       - name: Scan image with Grype
         uses: anchore/scan-action@e1165082ffb1fe366ebaf02d8526e7c4989ea9d2
         with:
-          image: ${{ env.IMAGE }}:sha-${{ steps.source.outputs.sha }}
+          image: ${{ env.IMAGE }}:sha-${{ needs.resolve.outputs.sha }}${{ matrix.suffix }}-amd64
           severity-cutoff: high
           fail-build: true
           only-fixed: false
@@ -173,7 +196,7 @@ jobs:
 
       - name: Verify main HEAD before push
         env:
-          SOURCE_SHA: ${{ steps.source.outputs.sha }}
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
         run: |
@@ -192,93 +215,89 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Build and push multi-arch image (no object store)
-        id: push
+      - name: Push scanned linux/amd64 image
+        run: docker push "${{ env.IMAGE }}:sha-${{ needs.resolve.outputs.sha }}${{ matrix.suffix }}-amd64"
+
+      - name: Build and push linux/arm64 image
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
         with:
           context: .
           push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.source.outputs.tags }}
+          platforms: linux/arm64
+          tags: ${{ env.IMAGE }}:sha-${{ needs.resolve.outputs.sha }}${{ matrix.suffix }}-arm64
           build-args: |
-            GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}
-            GOAUTHY_BUILD_TAGS=
+            GOAUTHY_VERSION=${{ needs.resolve.outputs.goauthy_version }}
+            GOAUTHY_BUILD_TAGS=${{ matrix.build_tags }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+            org.opencontainers.image.revision=${{ needs.resolve.outputs.sha }}
+          cache-from: type=gha,scope=goauthy-${{ matrix.name }}-arm64
+          cache-to: type=gha,mode=max,scope=goauthy-${{ matrix.name }}-arm64
 
-      - name: Build and push multi-arch image (s3)
-        id: push_s3
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
-          context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.source.outputs.s3_tags }}
-          build-args: |
-            GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}
-            GOAUTHY_BUILD_TAGS=s3
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build and push multi-arch image (gcs)
-        id: push_gcs
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
-          context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.source.outputs.gcs_tags }}
-          build-args: |
-            GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}
-            GOAUTHY_BUILD_TAGS=gcs
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Build and push multi-arch image (az)
-        id: push_az
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
-        with:
-          context: .
-          push: true
-          platforms: linux/amd64,linux/arm64
-          tags: ${{ steps.source.outputs.az_tags }}
-          build-args: |
-            GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}
-            GOAUTHY_BUILD_TAGS=azure
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
-
-      - name: Print digest summary
+      - name: Create and push multi-arch manifest
+        id: manifest
         env:
-          DIGEST: ${{ steps.push.outputs.digest }}
-          SOURCE_SHA: ${{ steps.source.outputs.sha }}
-          RELEASE_TAG: ${{ steps.source.outputs.version }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.version }}
+          SUFFIX: ${{ matrix.suffix }}
+          VARIANT: ${{ matrix.name }}
         run: |
           set -euo pipefail
-          if [[ "$DIGEST" != sha256:* ]]; then
-            echo "::error::Unexpected digest format: $DIGEST"
+          amd64_ref="${IMAGE}:sha-${SHA}${SUFFIX}-amd64"
+          arm64_ref="${IMAGE}:sha-${SHA}${SUFFIX}-arm64"
+          tags="-t ${IMAGE}:sha-${SHA}${SUFFIX}"
+          if [ -n "$RELEASE_TAG" ]; then
+            tags="${tags} -t ${IMAGE}:${RELEASE_TAG}${SUFFIX}"
+          fi
+          # shellcheck disable=SC2086
+          docker buildx imagetools create $tags "$amd64_ref" "$arm64_ref"
+          digest=$(docker buildx imagetools inspect "${IMAGE}:sha-${SHA}${SUFFIX}" --format '{{json .Manifest}}' | jq -r '.digest')
+          if [[ "$digest" != sha256:* ]]; then
+            echo "::error::Unexpected digest format for ${VARIANT}: $digest"
             exit 1
           fi
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/digests"
+          printf '%s\t%s\n' "$VARIANT" "$digest" > "$RUNNER_TEMP/digests/${VARIANT}.tsv"
+
+      - name: Upload variant digest
+        uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882 # v4.4.3
+        with:
+          name: publish-digest-${{ matrix.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/digests/${{ matrix.name }}.tsv
+          retention-days: 1
+
+  summary:
+    name: Print digest summary
+    needs: [resolve, publish-variant]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download variant digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: publish-digest-*-${{ github.run_id }}-${{ github.run_attempt }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/digests
+
+      - name: Write step summary
+        env:
+          SOURCE_SHA: ${{ needs.resolve.outputs.sha }}
+          RELEASE_TAG: ${{ needs.resolve.outputs.version }}
+        run: |
+          set -euo pipefail
           {
-            echo "## Published container (linux/amd64, linux/arm64)"
+            echo "## Published containers (linux/amd64, linux/arm64)"
             echo ""
-            echo "| Tag | Digest |"
-            echo "|-----|--------|"
-            echo "| \`latest\` | \`${DIGEST}\` |"
-            echo "| \`sha-${SOURCE_SHA}\` | \`${DIGEST}\` |"
-            if [ -n "$RELEASE_TAG" ]; then
-              echo "| \`${RELEASE_TAG}\` | \`${DIGEST}\` |"
-            fi
+            echo "| Variant | Tags | Digest |"
+            echo "|---------|------|--------|"
+            for entry in "none:" "s3:-s3" "gcs:-gcs" "az:-az"; do
+              variant="${entry%%:*}"
+              suffix="${entry#*:}"
+              digest=$(awk -F'\t' -v v="$variant" '$1 == v {print $2}' "$RUNNER_TEMP/digests/${variant}.tsv")
+              tags="\`sha-${SOURCE_SHA}${suffix}\`"
+              if [ -n "$RELEASE_TAG" ]; then
+                tags="${tags}, \`${RELEASE_TAG}${suffix}\`"
+              fi
+              echo "| \`${variant}\` | ${tags} | \`${digest}\` |"
+            done
           } >> "$GITHUB_STEP_SUMMARY"
