@@ -89,7 +89,7 @@ func (s *Store) RecordBrowserLoginLocation(ctx context.Context, subject, browser
 			{SQL: insertSQL, Args: insertArgs, WantRows: true},
 		},
 	}
-	result, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, request)
+	result, err := storage.Execute(ctx, s.db, request)
 	if err != nil {
 		return false, err
 	}
