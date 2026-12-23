@@ -54,7 +54,7 @@ func (s *ClientLogoStore) find(ctx context.Context, clientID, resolution string,
 	if clientID == GlobalBrandID && resolution != "favicon" && !inspectLegacy {
 		query = `SELECT res,content_type,data,updated FROM (` + query + `) WHERE EXISTS(SELECT 1 FROM branding_legacy_resolution WHERE singleton=1)`
 	}
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: rhiza.ConsistencyLinearizable})
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: rhiza.ConsistencyLocal})
 	if err != nil {
 		return StoredLogo{}, err
 	}
@@ -82,7 +82,7 @@ func (s *ClientLogoStore) GetGlobal(ctx context.Context) (StoredLogo, error) {
 	if s == nil || storage.IsNilDatabase(s.db) {
 		return StoredLogo{}, ErrLogoNotFound
 	}
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT res,content_type,data,updated FROM global_brand_logos WHERE client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`, Args: []any{GlobalBrandID}, Consistency: rhiza.ConsistencyLinearizable})
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT res,content_type,data,updated FROM global_brand_logos WHERE client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`, Args: []any{GlobalBrandID}, Consistency: rhiza.ConsistencyLocal})
 	if err != nil {
 		return StoredLogo{}, err
 	}
@@ -296,7 +296,7 @@ func (s *ClientLogoStore) FindDark(ctx context.Context, clientID, resolution str
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL:         `SELECT res,content_type,data,updated FROM brand_dark_logos WHERE scope='client' AND client_id=? AND res IN (?, 'svg') ORDER BY CASE WHEN res=? THEN 0 ELSE 1 END LIMIT 1`,
 		Args:        []any{clientID, resolution, resolution},
-		Consistency: rhiza.ConsistencyLinearizable,
+		Consistency: rhiza.ConsistencyLocal,
 	})
 	if err != nil {
 		return StoredLogo{}, err
@@ -328,7 +328,7 @@ func (s *ClientLogoStore) GetDarkGlobal(ctx context.Context) (StoredLogo, error)
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL:         `SELECT res,content_type,data,updated FROM brand_dark_logos WHERE scope='global' AND client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`,
 		Args:        []any{GlobalBrandID},
-		Consistency: rhiza.ConsistencyLinearizable,
+		Consistency: rhiza.ConsistencyLocal,
 	})
 	if err != nil {
 		return StoredLogo{}, err
@@ -486,7 +486,7 @@ func (s *ClientLogoStore) brandAssetMetadata(ctx context.Context, clientID strin
 			(` + clientFav + `)`
 		args = []any{clientID, GlobalBrandID, clientID, GlobalBrandID, clientID}
 	}
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: sqlQuery, Args: args, Consistency: rhiza.ConsistencyLinearizable})
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: sqlQuery, Args: args, Consistency: rhiza.ConsistencyLocal})
 	if err != nil {
 		return meta, err
 	}

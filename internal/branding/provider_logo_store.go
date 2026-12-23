@@ -42,7 +42,7 @@ func (s *ProviderLogoStore) Find(ctx context.Context, providerID, resolution str
 		args = []any{providerID, resolution, resolution}
 	}
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL: query, Args: args, Consistency: rhiza.ConsistencyLinearizable,
+		SQL: query, Args: args, Consistency: rhiza.ConsistencyLocal,
 	})
 	if err != nil {
 		return StoredLogo{}, err

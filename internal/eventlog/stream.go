@@ -131,7 +131,7 @@ func (s *Store) SequenceForID(ctx context.Context, eventID string) (int64, error
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
 		SQL:       `SELECT o.sequence FROM event_log_order o WHERE o.event_id=?`,
 		Args:      []any{eventID},
-		Consistency: rhiza.ConsistencyLinearizable,
+		Consistency: rhiza.ConsistencyLocal,
 	})
 	if err != nil {
 		return -1, err

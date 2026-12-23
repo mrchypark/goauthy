@@ -144,7 +144,7 @@ func (s *Store) GetLoginLocations(ctx context.Context, subject string) ([]LoginL
 			WHERE subject = ?
 			ORDER BY last_seen_at_unix_ms DESC`,
 		Args:        []any{subject},
-		Consistency: rhiza.ConsistencyLinearizable,
+		Consistency: rhiza.ConsistencyLocal,
 	})
 	if err != nil {
 		return nil, err
@@ -177,7 +177,7 @@ func (s *Store) getLoginLocation(ctx context.Context, subject, ipAddress string)
 			FROM identity_login_locations
 			WHERE subject = ? AND ip_address = ?`,
 		Args:        []any{subject, ipAddress},
-		Consistency: rhiza.ConsistencyLinearizable,
+		Consistency: rhiza.ConsistencyLocal,
 	})
 	if err != nil {
 		return nil, err
@@ -232,7 +232,7 @@ func (s *Store) countLoginLocations(ctx context.Context, subject string, since i
 		SQL: `SELECT COUNT(*) FROM identity_login_locations
 			WHERE subject = ? AND last_seen_at_unix_ms >= ?`,
 		Args:        []any{subject, since},
-		Consistency: rhiza.ConsistencyLinearizable,
+		Consistency: rhiza.ConsistencyLocal,
 	})
 	if err != nil {
 		return 0, err

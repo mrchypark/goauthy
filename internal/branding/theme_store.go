@@ -53,7 +53,7 @@ func (s *ThemeStore) get(ctx context.Context, clientID string, fallback, global,
 	} else if !inspectLegacy {
 		query += ` AND (client_id!='goauthy' OR EXISTS(SELECT 1 FROM branding_legacy_resolution WHERE singleton=1))`
 	}
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: rhiza.ConsistencyLinearizable})
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: query, Args: args, Consistency: rhiza.ConsistencyLocal})
 	if err != nil {
 		return Theme{}, err
 	}

@@ -14,7 +14,7 @@ func (s *Store) UserLanguage(ctx context.Context, subject string) (string, error
 	if err := validateSubject(subject); err != nil {
 		return "", err
 	}
-	r, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT language FROM identity_users WHERE subject=?`, Args: []any{subject}, Consistency: rhiza.ConsistencyLinearizable})
+	r, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT language FROM identity_users WHERE subject=?`, Args: []any{subject}, Consistency: rhiza.ConsistencyLocal})
 	if err != nil {
 		return "", err
 	}
