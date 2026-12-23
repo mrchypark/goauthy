@@ -1543,7 +1543,7 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 		cleanup := statements[:2]
 		if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "oauth-access-create/" + signature, Statements: statements}); err != nil {
 			if strings.Contains(err.Error(), "error_code="+string(rhiza.MutationErrorCodePreconditionFailed)) {
-				_, _ = storage.Execute(rhiza.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: "oauth-access-cleanup/" + signature, Statements: cleanup})
+				_, _ = storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: "oauth-access-cleanup/" + signature, Statements: cleanup})
 				return fosite.ErrSerializationFailure
 			}
 			return err

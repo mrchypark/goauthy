@@ -92,14 +92,14 @@ go mod edit -modfile="$work/producer.mod" \
   -require=github.com/ncruces/go-sqlite3@"$sqlite" \
   -droprequire=github.com/ncruces/go-sqlite3-wasm/v6
 # Build only GoAuthy's own existing init tests against each published SDK.
-run go test ${race:+"$race"} -mod=mod -modfile="$work/producer.mod" -p 1 -c -o "$work/producer" ./cmd/goauthy-rhiza-init
+run go test -tags=rhiza_legacy_compat ${race:+"$race"} -mod=mod -modfile="$work/producer.mod" -p 1 -c -o "$work/producer" ./cmd/goauthy-rhiza-init
 if [ "$format" = 2 ]; then
   consumer_rhiza_version=v0.30.3
   consumer_latticedb_version=v0.17.0
   cp "$work/producer.mod" "$work/consumer.mod"
   cp "$work/producer.sum" "$work/consumer.sum"
   go mod edit -modfile="$work/consumer.mod" -require=github.com/mrchypark/rhiza@v0.30.3 -require=github.com/mrchypark/latticedb-go@v0.17.0
-  run go test ${race:+"$race"} -mod=mod -modfile="$work/consumer.mod" -p 1 -c -o "$work/consumer" ./cmd/goauthy-rhiza-init
+  run go test -tags=rhiza_legacy_compat ${race:+"$race"} -mod=mod -modfile="$work/consumer.mod" -p 1 -c -o "$work/consumer" ./cmd/goauthy-rhiza-init
 else
 consumer_rhiza_version=$(cd "$root" && go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)
 consumer_latticedb_version=$(cd "$root" && go list -m -f '{{.Version}}' github.com/mrchypark/latticedb-go)

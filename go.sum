@@ -417,8 +417,8 @@ github.com/mrchypark/fosite v0.49.0-goauthy.1 h1:qmX+A4WsDTlMdKYIYG5MjGffBykXH1i
 github.com/mrchypark/fosite v0.49.0-goauthy.1/go.mod h1:ZvPcG+J72oeyT6IJEKNrmmdDwIt/xx9sYp79yj/ulmY=
 github.com/mrchypark/latticedb-go v0.17.2 h1:G8rLHnbr2UMM45T3EzZ4AJPIuT4WLWSCuAcdjjKP1FY=
 github.com/mrchypark/latticedb-go v0.17.2/go.mod h1:m/w+Veg+JhzPDccZ0vkOzwZnihYzIZn56g2UFaNmPBI=
-github.com/mrchypark/rhiza v0.50.3-0.20261223034202-cca8a5a11506 h1:8FElikK6iBV7co3AzWdeRSAMbWIbdlzzgzaa1x/A8Uc=
-github.com/mrchypark/rhiza v0.50.3-0.20261223034202-cca8a5a11506/go.mod h1:5qlSN/98hmq0KTzdpUXe/Pj+JJai2iNNa8nnVXRwpl0=
+github.com/mrchypark/rhiza v0.51.0 h1:hgAxaS4lRj7OMAP9N9a8rmwXMzMkNHgK0mtKwHMBPKo=
+github.com/mrchypark/rhiza v0.51.0/go.mod h1:5qlSN/98hmq0KTzdpUXe/Pj+JJai2iNNa8nnVXRwpl0=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822 h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=
 github.com/munnerz/goautoneg v0.0.0-20191010083416-a7dc8b61c822/go.mod h1:+n7T8mK8HuQTcFwEeznm/DIxMOiR9yIdICNftLE1DvQ=
 github.com/mwitkow/go-conntrack v0.0.0-20190716064945-2f068394615f h1:KUppIJq7/+SVif2QVs3tOP0zanoHgBEVAwHxUSIzRqU=

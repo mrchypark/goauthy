@@ -253,7 +253,7 @@ func (s *Store) Allow(ctx context.Context, ip string, now time.Time) (bool, erro
 	if err != nil {
 		return false, err
 	}
-	response, err := storage.Execute(rhiza.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: requestID, SQL: `INSERT INTO oauth_rate_limits (key_digest,window_start_unix_ms,count,expires_at_unix_ms,last_window_at_unix_ms) VALUES (?, ?, 1, ?, ?)
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: requestID, SQL: `INSERT INTO oauth_rate_limits (key_digest,window_start_unix_ms,count,expires_at_unix_ms,last_window_at_unix_ms) VALUES (?, ?, 1, ?, ?)
 		ON CONFLICT(key_digest) DO UPDATE SET window_start_unix_ms = excluded.window_start_unix_ms,
 		count = CASE WHEN oauth_rate_limits.window_start_unix_ms = excluded.window_start_unix_ms THEN oauth_rate_limits.count + 1 ELSE 1 END,
 		expires_at_unix_ms = excluded.expires_at_unix_ms,
@@ -288,7 +288,7 @@ func (s *Store) allowBounded(ctx context.Context, ip string, now time.Time, requ
 	if err != nil {
 		return false, err
 	}
-	response, err := storage.Execute(rhiza.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: requestID, SQL: `INSERT INTO oauth_rate_limits (key_digest,window_start_unix_ms,count,expires_at_unix_ms,last_window_at_unix_ms) VALUES (?, ?, 1, ?, ?)
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: requestID, SQL: `INSERT INTO oauth_rate_limits (key_digest,window_start_unix_ms,count,expires_at_unix_ms,last_window_at_unix_ms) VALUES (?, ?, 1, ?, ?)
 		ON CONFLICT(key_digest) DO UPDATE SET window_start_unix_ms = excluded.window_start_unix_ms,
 		count = CASE WHEN oauth_rate_limits.window_start_unix_ms = excluded.window_start_unix_ms THEN oauth_rate_limits.count + 1 ELSE 1 END,
 		expires_at_unix_ms = excluded.expires_at_unix_ms,
@@ -519,7 +519,7 @@ func (s *Store) Success(ctx context.Context, ip string, elapsed time.Duration) e
 	if mean > maxSuccessMean.Milliseconds() {
 		mean = maxSuccessMean.Milliseconds()
 	}
-	_, err = storage.Execute(rhiza.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: requestID, Statements: []rhiza.SQLStatement{
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: requestID, Statements: []rhiza.SQLStatement{
 		{SQL: `INSERT INTO login_timing (id,success_mean_unix_ms) VALUES (1, ?)
 			ON CONFLICT(id) DO UPDATE SET success_mean_unix_ms = (login_timing.success_mean_unix_ms + excluded.success_mean_unix_ms) / 2`, Args: []any{mean}},
 	}})
