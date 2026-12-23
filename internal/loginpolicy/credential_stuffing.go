@@ -195,7 +195,7 @@ func (s *Store) ClearAccountLock(ctx context.Context, accountHash string) error 
 	if err != nil {
 		return err
 	}
-	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: requestID,
 		SQL:       `DELETE FROM login_account_locks WHERE account_hash = ?`,
 		Args:      []any{accountHash},
@@ -214,7 +214,7 @@ func (s *Store) CleanupStuffingEntries(ctx context.Context, now time.Time) (int,
 	if err != nil {
 		return 0, err
 	}
-	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: requestID,
 		SQL:       `DELETE FROM login_account_ip_failures WHERE expires_at_unix_ms <= ?`,
 		Args:      []any{now.UnixMilli()},

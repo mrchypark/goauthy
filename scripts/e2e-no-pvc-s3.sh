@@ -44,5 +44,5 @@ export GOAUTHY_RECOVERY_S3_BUCKET=goauthy-no-pvc
 export GOAUTHY_RECOVERY_S3_ACCESS_KEY="$s3_user"
 export GOAUTHY_RECOVERY_S3_SECRET_KEY="$s3_password"
 cd "$root"
-go test -race "$test_package" -run "^${test_name}$" -count=1 -timeout="$test_timeout"
+go test -tags=s3,gcs -race "$test_package" -run "^${test_name}$" -count=1 -timeout="$test_timeout"
 printf 'Real S3 gate passed: %s\n' "$test_name"

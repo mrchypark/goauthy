@@ -42,7 +42,7 @@ func newAPIKeyAuthFailureHandler(ctx context.Context, db storage.Database, now f
 	recorder := &apiKeyAuthFailureRecorder{
 		ctx: ctx, now: now, logger: logger, metrics: registry, writeTimeout: apiKeyAuthFailureWriteTimeout,
 		execute: func(ctx context.Context, request rhiza.ExecuteRequest) error {
-			_, err := storage.Execute(ctx, db, request)
+			_, err := storage.Execute(storage.WithAsyncWrite(ctx), db, request)
 			return err
 		},
 	}

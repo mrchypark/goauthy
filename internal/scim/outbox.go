@@ -452,7 +452,7 @@ func (o *Outbox) Cleanup(ctx context.Context, now time.Time, limit int) (int, er
 		return 0, err
 	}
 	seq := atomic.AddUint64(&o.cleanupSeq, 1)
-	response, err := storage.Execute(ctx, o.DB, rhiza.ExecuteRequest{RequestID: o.mutationID("sco/x", randomID, fmt.Sprint(seq), fmt.Sprint(cutoff), fmt.Sprint(limit)), SQL: `DELETE FROM scim_user_outbox WHERE job_id IN
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{RequestID: o.mutationID("sco/x", randomID, fmt.Sprint(seq), fmt.Sprint(cutoff), fmt.Sprint(limit)), SQL: `DELETE FROM scim_user_outbox WHERE job_id IN
 		(SELECT job_id FROM scim_user_outbox WHERE status IN ('succeeded','dead') AND completed_at_unix_ms <= ?
 			AND NOT (json_type(request_json,'$.group') IS NULL AND json_extract(request_json,'$.delete')=1
 				AND EXISTS (SELECT 1 FROM scim_user_tombstones WHERE local_external_id=json_extract(request_json,'$.user.externalId')))

@@ -69,7 +69,7 @@ openssl req -new -newkey rsa:2048 -nodes -keyout "$temp_dir/tls.key" -out "$temp
 openssl x509 -req -in "$temp_dir/tls.csr" -CA "$temp_dir/ca.crt" -CAkey "$temp_dir/ca.key" -CAcreateserial -out "$temp_dir/tls.crt" -days 1 -sha256 -copy_extensions copy >/dev/null 2>&1
 
 ./scripts/e2e-preflight.sh host-capacity
-docker build --tag "$GOAUTHY_IMAGE" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" .
 docker build --target cimd-fixture --tag "$GOAUTHY_CIMD_FIXTURE_IMAGE" .
 ensure_image "$KIND_NODE_IMAGE"
 printf '%s\n' 'kind: Cluster' 'apiVersion: kind.x-k8s.io/v1alpha4' 'networking:' '  kubeProxyMode: iptables' >"$temp_dir/kind.yaml"

@@ -211,7 +211,7 @@ printf '%s\n' MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY >"$local_master_key_di
 printf '%s\n' '[{"name":"generated-reader","secret":"generate","access":[{"group":"Clients","access_rights":["read"]}]}]' >"$generated_bootstrap_config"
 [ "$checkpoint_interruption_profile" = 0 ] || docker build --target checkpoint-fault --tag "$checkpoint_fault_image" .
 [ "$journal_interruption_profile" = 0 ] || docker build --target journal-fault --tag "$journal_fault_image" .
-docker build --tag "$image" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$image" .
 docker build -f deploy/e2e-s3-client/Dockerfile --tag "$s3_client_image" .
 go build -trimpath -o "$temp_dir/goauthy-backup" ./cmd/goauthy-backup
 cat >"$temp_dir/generate-age-key.go" <<'EOF'

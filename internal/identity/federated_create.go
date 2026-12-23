@@ -3,6 +3,8 @@ package identity
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"strconv"
 	"time"
@@ -113,12 +115,19 @@ func (s *Store) CreateFederatedIdentity(ctx context.Context, input FederatedCrea
 		return FederatedCreationResult{}, ErrFederatedUnauthorized
 	}
 
-	subject, err := s.randomID(32)
-	if err != nil {
-		return FederatedCreationResult{}, ErrPasswordResetUnavailable
+	externalKey := input.Subject.ExternalKey()
+	var subject string
+	if s.deterministicFederatedSubject.Load() {
+		sum := sha256.Sum256([]byte("goauthy:federated-sub:v1\x00" + input.Subject.IdentityNamespace + "\x00" + externalKey))
+		subject = base64.RawURLEncoding.EncodeToString(sum[:])
+	} else {
+		var err error
+		subject, err = s.randomID(32)
+		if err != nil {
+			return FederatedCreationResult{}, ErrPasswordResetUnavailable
+		}
 	}
 	now := s.now().UTC().Truncate(time.Millisecond)
-	externalKey := input.Subject.ExternalKey()
 	emailVerified := int64(0)
 	if input.EmailVerified {
 		emailVerified = 1

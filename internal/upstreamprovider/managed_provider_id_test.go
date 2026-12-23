@@ -78,25 +78,39 @@ func TestValidConfigProviderID_CaseDistinct(t *testing.T) {
 func TestValidConfigProviderID_ManagedRejectsShortLong(t *testing.T) {
 	t.Parallel()
 	cfg := validTestConfig("registry", "v1.0")
-	if validConfigProviderID("short", cfg) {
-		t.Error("short id rejected for registry")
+	if !validConfigProviderID("short", cfg) {
+		t.Error("fixed short id should be accepted for registry")
 	}
-	if validConfigProviderID("abcdefghijklmnopqrstuvwxy", cfg) {
-		t.Error("25-char id rejected for registry")
+	if !validConfigProviderID("abcdefghijklmnopqrstuvwxy", cfg) {
+		t.Error("25-char id should be accepted for registry")
+	}
+	if validConfigProviderID("", cfg) {
+		t.Error("empty id should be rejected for registry")
+	}
+	if validConfigProviderID("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", cfg) {
+		t.Error("65-char id should be rejected for registry")
 	}
 }
 
 func TestValidConfigProviderID_ManagedRejectsNonAlphanumeric(t *testing.T) {
 	t.Parallel()
 	cfg := validTestConfig("registry", "v1.0")
+	for _, ok := range []string{
+		"abcdefghijklm-nopqrstuvwx", // hyphen allowed in fixed IDs
+		"abcdefghijklmnopqrs_tuvwx", // underscore allowed in fixed IDs
+	} {
+		if !validConfigProviderID(ok, cfg) {
+			t.Errorf("fixed id %q should be accepted for registry", ok)
+		}
+	}
 	for _, bad := range []string{
-		"abcdefghijklm-nopqrstuvwx", // hyphen
-		"abcdefghijklmnopqrs_tuvwx", // underscore
+		"-leading-hyphen",
+		"_leading_underscore",
 		"abcdefghijklmnopqr+tuvwx",  // plus
 		"abcdefghijklmnopqrstuvwx ", // trailing space
 	} {
 		if validConfigProviderID(bad, cfg) {
-			t.Errorf("non-alphanumeric id %q should be rejected for registry", bad)
+			t.Errorf("invalid id %q should be rejected for registry", bad)
 		}
 	}
 }

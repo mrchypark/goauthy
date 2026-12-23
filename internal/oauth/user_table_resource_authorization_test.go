@@ -40,7 +40,7 @@ func TestTableResourceAuthorityFencesAccountSessionClientAndMembership(t *testin
 			request := fosite.NewRequest()
 			request.Client = &clients.Client{ID: "table-client", Generation: "generation-1", Revision: 1, Enabled: true, UserTableID: "members"}
 			request.Session = &fosite.DefaultSession{Subject: subject, Extra: map[string]any{oidcSessionIDExtra: sid}}
-			authority, err := server.tableResourceAuthority(ctx, request, "signature", "goauthy.connections.read", resourceAuthorizationAudience)
+			authority, err := server.tableResourceAuthority(ctx, request, "signature", "goauthy.connections.read", resourceAuthorizationAudience, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -466,16 +466,7 @@ func setUpstreamSecurityHeaders(w http.ResponseWriter) {
 // characters (case-sensitive), matching the format created by the provider
 // registry for managed providers.
 func isValidManagedProviderID(id string) bool {
-	if len(id) != 24 {
-		return false
-	}
-	for i := 0; i < 24; i++ {
-		c := id[i]
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) {
-			return false
-		}
-	}
-	return true
+	return upstreamprovider.ValidProviderID(id)
 }
 
 // dynamicUpstreamDispatcher handles runtime-resolved upstream OAuth routes

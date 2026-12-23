@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"github.com/mrchypark/goauthy/internal/clients"
 	"github.com/mrchypark/rhiza"
@@ -170,11 +171,38 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 	if !ok || session.Extra != nil && session.Extra["act"] != nil {
 		return reject("actor_claim", nil)
 	}
-	if err := s.store.validateTokenAccounts(r.Context(), request); err != nil {
-		return reject("token_accounts", err)
+	clientID, subject := request.GetClient().GetID(), request.GetSession().GetSubject()
+	needMFA := connectionUse && s.store.forceMFA(request.GetClient())
+	var (
+		accountErr error
+		mfaOK      bool
+		mfaErr     error
+		policy     ClientGroupPolicy
+		policySet  bool
+		policyErr  error
+		wg         sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		accountErr = s.store.validateTokenAccounts(r.Context(), request)
+	}()
+	go func() {
+		defer wg.Done()
+		policy, policySet, policyErr = s.clientGroupPolicy(r.Context(), clientID)
+	}()
+	if needMFA {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mfaOK, mfaErr = s.hasConnectionUseMFA(r.Context(), request, session)
+		}()
 	}
-	if connectionUse && s.store.forceMFA(request.GetClient()) {
-		mfaOK, mfaErr := s.hasConnectionUseMFA(r.Context(), request, session)
+	wg.Wait()
+	if accountErr != nil {
+		return reject("token_accounts", accountErr)
+	}
+	if needMFA {
 		if mfaErr != nil {
 			return reject("force_mfa_lookup", mfaErr)
 		}
@@ -182,11 +210,10 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 			return reject("force_mfa", nil)
 		}
 	}
-	clientID, subject := request.GetClient().GetID(), request.GetSession().GetSubject()
-	policy, policySet, err := s.clientGroupPolicy(r.Context(), clientID)
-	if err != nil {
-		return reject("client_group_policy", err)
+	if policyErr != nil {
+		return reject("client_group_policy", policyErr)
 	}
+	var cachedPrincipal *PrincipalClaims
 	if policySet && policy.Prefix != "" {
 		principal, principalErr := s.currentPrincipal(r.Context(), subject)
 		if principalErr != nil {
@@ -195,6 +222,7 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 		if enforceClientGroupPolicy(principal, policy) != nil {
 			return reject("client_group_membership", nil)
 		}
+		cachedPrincipal = &principal
 	}
 	if connectionUse {
 		if dpopErr := s.verifyDPoPResourceRequestWithOptions(r.Context(), r, request, raw, false); dpopErr != nil {
@@ -202,7 +230,7 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 		}
 	}
 	if isUserTableSubject(subject) {
-		authority, err := s.tableResourceAuthority(r.Context(), request, signature, requiredScope, requiredAudience)
+		authority, err := s.tableResourceAuthority(r.Context(), request, signature, requiredScope, requiredAudience, cachedPrincipal)
 		if err != nil {
 			return reject("table_authority", err)
 		}
@@ -293,7 +321,7 @@ func resourceScopeAllowed(scope string) bool {
 
 // tableResourceAuthority preserves the source session and table-local permission
 // snapshot through the resource mutation, including changes after token lookup.
-func (s *Server) tableResourceAuthority(ctx context.Context, request fosite.Requester, signature, scope, audience string) (func() (string, []any), error) {
+func (s *Server) tableResourceAuthority(ctx context.Context, request fosite.Requester, signature, scope, audience string, cachedPrincipal *PrincipalClaims) (func() (string, []any), error) {
 	subject := request.GetSession().GetSubject()
 	tableID, userID, ok := parseUserTableSubject(subject)
 	client, managed := request.GetClient().(*clients.Client)
@@ -305,9 +333,15 @@ func (s *Server) tableResourceAuthority(ctx context.Context, request fosite.Requ
 	if !validOIDCSessionID(sid) {
 		return nil, ErrResourceAuthorization
 	}
-	principal, err := s.currentPrincipal(ctx, subject)
-	if err != nil {
-		return nil, err
+	var principal PrincipalClaims
+	if cachedPrincipal != nil {
+		principal = *cachedPrincipal
+	} else {
+		var err error
+		principal, err = s.currentPrincipal(ctx, subject)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return func() (string, []any) {
 		now := s.store.now().UTC().UnixMilli()

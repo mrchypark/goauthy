@@ -54,7 +54,7 @@ for fixture_image in "$object_store_image" "$s3_client_image"; do
 done
 docker image save --output "$temp/s3-images.tar" "$object_store_image" "$s3_client_image"
 
-docker build --tag "$image" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$image" .
 docker build --target backchannel-sink --tag "$backchannel_image" .
 [ "${GOAUTHY_E2E_LOGIN_LOCATION:-0}" != 1 ] || docker build --target smtp-sink --tag "$smtp_image" .
 kind create cluster --name "$cluster" --wait 120s; created=true

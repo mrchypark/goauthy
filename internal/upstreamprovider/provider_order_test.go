@@ -70,7 +70,7 @@ func TestProviderDisplayOrder(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(before, after) {
 		t.Fatalf("reorder changed provider configuration: %v", err)
 	}
-	for _, invalid := range []string{`{"ids":[]}`, `{"ids":["short"]}`, `{"ids":["AAAAAAAAAAAAAAAAAAAAAAAA","AAAAAAAAAAAAAAAAAAAAAAAA"]}`, `{"ids":null}`, `{"ids":[],"extra":true}`, `{"ids":[],"ids":[]}`} {
+	for _, invalid := range []string{`{"ids":[]}`, `{"ids":["bad/id"]}`, `{"ids":["-bad"]}`, `{"ids":["AAAAAAAAAAAAAAAAAAAAAAAA","AAAAAAAAAAAAAAAAAAAAAAAA"]}`, `{"ids":null}`, `{"ids":[],"extra":true}`, `{"ids":[],"ids":[]}`} {
 		if got := call(invalid, f.token); got != 400 {
 			t.Fatalf("invalid body=%s status=%d", invalid, got)
 		}

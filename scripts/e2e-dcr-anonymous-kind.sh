@@ -35,7 +35,7 @@ kind get clusters | grep -Fx "$KIND_CLUSTER" >/dev/null && { echo "refusing to u
 for port in "$E2E_PORT" "$((E2E_PORT + 1))" "$((E2E_PORT + 2))"; do ! nc -z 127.0.0.1 "$port" >/dev/null 2>&1 || { echo "E2E host port $port is already in use; choose E2E_PORT" >&2; exit 1; }; done
 
 ./scripts/e2e-preflight.sh host-capacity
-docker build --tag "$GOAUTHY_IMAGE" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" .
 kind create cluster --name "$KIND_CLUSTER" --wait 120s
 created=true
 ./scripts/e2e-preflight.sh kind-inotify --cluster "$KIND_CLUSTER"

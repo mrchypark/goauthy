@@ -43,7 +43,7 @@ done
 
 # The public key is fixed; only the audience varies with the chosen host port.
 printf '%s\n' '{"issuers":[{"issuer":"https://publisher.example.test","audience":"http://127.0.0.1:'"$E2E_PORT"'/oidc/register","jwks":{"keys":[{"use":"sig","kty":"OKP","kid":"statement-1","crv":"Ed25519","alg":"EdDSA","x":"ebVWLo_mVPlAeLES6KmLp5AfhTrmlb7X4OORC60ElmQ"}]}}]}' >"$temp_dir/trust.json"
-docker build --tag "$GOAUTHY_IMAGE" "$root"
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" "$root"
 kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s
 created=true
 "$root/scripts/e2e-preflight.sh" kind-inotify --cluster "$KIND_CLUSTER"

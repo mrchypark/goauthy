@@ -379,6 +379,13 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	if raw := os.Getenv("GOAUTHY_FEDERATED_DETERMINISTIC_SUBJECT"); raw != "" {
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("GOAUTHY_FEDERATED_DETERMINISTIC_SUBJECT: %w", err)
+		}
+		identityStore.SetDeterministicFederatedSubject(enabled)
+	}
 	webIDHandler, err := webid.NewHandler(issuer, identityStore)
 	if err != nil {
 		return fmt.Errorf("configure WebID handler: %w", err)
@@ -826,8 +833,8 @@ func run() (err error) {
 		return err
 	}
 	if tokenEvents {
-		oauthServer.SetTokenIssued(func(ctx context.Context, flow, clientID, subject string) error {
-			return recordTokenIssued(ctx, db, identityStore, tokenEventLevel, flow, clientID, subject)
+		oauthServer.SetTokenIssuedStatement(func(ctx context.Context, flow, clientID, subject, email string) (rhiza.SQLStatement, bool, error) {
+			return recordTokenIssuedStatement(ctx, identityStore, tokenEventLevel, flow, clientID, subject, email)
 		})
 	}
 	// GA-FED-005: delivery is started for every configuration. Deliveries are
@@ -2249,8 +2256,9 @@ func browserAdministrator(rbacStore *rbac.Store, browserStore *browser.Store, id
 			w.WriteHeader(http.StatusUnauthorized)
 			return false
 		}
+		// LoadSessionForPeer enforces activeSessionSubjectSQL (disabled=0 and unexpired).
 		session, err := browserStore.LoadSessionForPeer(r.Context(), cookie.Value, browser.PeerIPFromContext(r.Context()))
-		if err != nil || !session.Authenticated() || identityStore.ValidateSubject(r.Context(), session.Subject) != nil {
+		if err != nil || !session.Authenticated() {
 			w.WriteHeader(http.StatusUnauthorized)
 			return false
 		}
@@ -3004,7 +3012,7 @@ func recordEmailSendFailure(ctx context.Context, db storage.Database, mailType, 
 	if err != nil {
 		return err
 	}
-	_, err = storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: operation, Statements: []rhiza.SQLStatement{statement}})
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), db, rhiza.ExecuteRequest{RequestID: operation, Statements: []rhiza.SQLStatement{statement}})
 	return err
 }
 

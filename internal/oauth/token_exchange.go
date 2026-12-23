@@ -215,12 +215,7 @@ func (h *tokenExchangeHandler) HandleTokenEndpointRequest(ctx context.Context, r
 		if parseErr != nil {
 			return fosite.ErrInvalidGrant
 		}
-		if actorExpiry, actorErr = h.store.accessTokenExpiry(ctx, actorSignature); actorErr != nil {
-			if isUnavailableErr(actorErr) {
-				return actorErr
-			}
-			return fosite.ErrInvalidGrant
-		} else if !actorExpiry.After(now) {
+		if !actorExpiry.After(now) {
 			return fosite.ErrInvalidGrant
 		}
 		if actorExpiry.Sub(now) < remaining {

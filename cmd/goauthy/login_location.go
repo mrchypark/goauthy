@@ -54,7 +54,7 @@ func loginLocationObserver(db storage.Database, users *identity.Store, keyring *
 			operationID := "new-login-location/" + rand.Text()
 			event, err := eventlog.NewLoginLocation(operationID, *profile.Email, userAgent, address, location, time.Now()).Statement("1=1")
 			if err == nil {
-				_, err = storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: operationID, Statements: []rhiza.SQLStatement{event}})
+				_, err = storage.Execute(storage.WithAsyncWrite(ctx), db, rhiza.ExecuteRequest{RequestID: operationID, Statements: []rhiza.SQLStatement{event}})
 			}
 			if err != nil {
 				slog.Error("new login location event failed")

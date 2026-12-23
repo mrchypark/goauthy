@@ -26,7 +26,7 @@ func (s *Store) Cleanup(ctx context.Context, now time.Time, retention time.Durat
 	}
 	requestID := "eventlog-cleanup/" + base64.RawURLEncoding.EncodeToString(nonce[:])
 	cutoff := now.UTC().Add(-retention).UnixMilli()
-	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: requestID,
 		SQL: `DELETE FROM event_log WHERE id IN (
 			SELECT id FROM event_log WHERE timestamp < ? ORDER BY timestamp ASC, id ASC LIMIT ?

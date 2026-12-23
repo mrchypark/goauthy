@@ -86,7 +86,7 @@ cd "$root"
 # Build on the Ubuntu runner; the test executes inside network-none emulators.
 # No host credentials, directories or sockets are mounted into those containers.
 timeout -k 90s 15m sh scripts/e2e-stage-supervisor.sh env CGO_ENABLED=0 \
-  go test -tags=integration -mod=readonly -p 1 -c -o "$work/storage.test" ./internal/storage &
+  go test -tags=integration,s3,gcs,azure -mod=readonly -p 1 -c -o "$work/storage.test" ./internal/storage &
 build_pid=$!
 if wait "$build_pid"; then build_status=0; else build_status=$?; fi
 build_pid=

@@ -67,7 +67,7 @@ cd "$root"
 bootstrap_user_phc=$(printf '%s\n' correct-horse-browser-staple | go run ./cmd/goauthy-password)
 generated_bootstrap_config=$temp_dir/generated-api-keys.json
 printf '%s\n' '[{"name":"generated-reader","secret":"generate","access":[{"group":"Clients","access_rights":["read"]}]}]' >"$generated_bootstrap_config"
-docker build --tag "$image" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$image" .
 if [ "$backend" = cilium ]; then
 	kind create cluster --name "$cluster" --config deploy/kind-cilium/kind.yaml
 else

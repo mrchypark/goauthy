@@ -450,7 +450,7 @@ func (s *Store) Allow(ctx context.Context, key string, now time.Time, window tim
 	if err != nil {
 		return false, err
 	}
-	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "device-rate/" + requestEntropy, SQL: `INSERT INTO oauth_rate_limits (key_digest,window_start_unix_ms,count,expires_at_unix_ms,last_window_at_unix_ms) VALUES (?, ?, 1, ?, ?)
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: "device-rate/" + requestEntropy, SQL: `INSERT INTO oauth_rate_limits (key_digest,window_start_unix_ms,count,expires_at_unix_ms,last_window_at_unix_ms) VALUES (?, ?, 1, ?, ?)
 		ON CONFLICT(key_digest) DO UPDATE SET window_start_unix_ms = excluded.window_start_unix_ms,
 		count = CASE WHEN oauth_rate_limits.window_start_unix_ms = excluded.window_start_unix_ms THEN oauth_rate_limits.count + 1 ELSE 1 END,
 		expires_at_unix_ms = excluded.expires_at_unix_ms,

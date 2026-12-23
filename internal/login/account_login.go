@@ -30,7 +30,7 @@ func (h *Handler) accountLoginGet(w http.ResponseWriter, r *http.Request, forceM
 		http.Error(w, "Invalid login request", http.StatusBadRequest)
 		return
 	}
-	if current, _, ok := h.session(r); ok && current.Authenticated() {
+	if current, _, ok := h.sessionReadOnly(r); ok && current.Authenticated() {
 		if forceMFA && current.AuthenticationMethod != "mfa" {
 			h.startApprovalReauthentication(w, r, approvalLoginInteraction{Purpose: approvalLoginPayload, Account: true, ForceMFA: true}, "/account/login")
 			return

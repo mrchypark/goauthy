@@ -3,12 +3,14 @@ package oauth
 import (
 	"encoding/json"
 	"errors"
-	"github.com/mrchypark/goauthy/internal/oidc"
-	"github.com/ory/fosite"
 	"io"
 	"mime"
 	"net/http"
 	"net/url"
+	"sync"
+
+	"github.com/mrchypark/goauthy/internal/oidc"
+	"github.com/ory/fosite"
 )
 
 // UserInfoHandler serves the minimal OpenID Connect UserInfo response.
@@ -68,63 +70,73 @@ func (s *Server) UserInfoHandler() http.Handler {
 			return
 		}
 		subject := request.GetSession().GetSubject()
-		if _, err := s.store.GetClient(r.Context(), request.GetClient().GetID()); err != nil {
-			if oauthBackendUnavailable(err) {
-				writeOAuthServiceUnavailable(w)
-				return
-			}
-			writeUserInfoUnauthorized(w)
-			return
+		scopes := request.GetGrantedScopes()
+		wantProfile := scopes.HasOneOf("profile", "email", "address", "phone")
+		var (
+			clientErr      error
+			subjectErr     error
+			claims         PrincipalClaims
+			claimsErr      error
+			custom         customClaimsSnapshot
+			customErr      error
+			profile        oidc.ProfileClaims
+			profileErr     error
+			accountErr     error
+			wg             sync.WaitGroup
+		)
+		wg.Add(5)
+		go func() {
+			defer wg.Done()
+			_, clientErr = s.store.GetClient(r.Context(), request.GetClient().GetID())
+		}()
+		go func() {
+			defer wg.Done()
+			subjectErr = s.validateSubject(r.Context(), subject)
+		}()
+		go func() {
+			defer wg.Done()
+			claims, claimsErr = s.currentPrincipal(r.Context(), subject)
+		}()
+		go func() {
+			defer wg.Done()
+			custom, customErr = s.currentCustomClaims(r.Context(), subject, scopes)
+		}()
+		go func() {
+			defer wg.Done()
+			accountErr = s.store.validateTokenAccounts(r.Context(), request)
+		}()
+		if wantProfile {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				profile, profileErr = s.resolveProfile(r.Context(), subject)
+			}()
 		}
-		if err := s.validateSubject(r.Context(), subject); err != nil {
-			if oauthBackendUnavailable(err) {
-				writeOAuthServiceUnavailable(w)
-				return
-			}
-			writeUserInfoUnauthorized(w)
-			return
-		}
-		claims, err := s.currentPrincipal(r.Context(), subject)
-		if err != nil {
-			if oauthBackendUnavailable(err) {
-				writeOAuthServiceUnavailable(w)
-				return
-			}
-			writeUserInfoUnauthorized(w)
-			return
-		}
-		custom, err := s.currentCustomClaims(r.Context(), subject, request.GetGrantedScopes())
-		if err != nil {
-			if oauthBackendUnavailable(err) {
-				writeOAuthServiceUnavailable(w)
-				return
-			}
-			writeUserInfoUnauthorized(w)
-			return
-		}
-		response := map[string]any{"sub": subject, "roles": claims.Roles}
-		if request.GetGrantedScopes().Has(groupsScope) {
-			response["groups"] = claims.Groups
-		}
-		if request.GetGrantedScopes().HasOneOf("profile", "email", "address", "phone") {
-			profile, profileErr := s.resolveProfile(r.Context(), subject)
-			if profileErr != nil {
-				if oauthBackendUnavailable(profileErr) {
+		wg.Wait()
+		for _, err := range []error{clientErr, subjectErr, claimsErr, customErr, profileErr} {
+			if err != nil {
+				if oauthBackendUnavailable(err) {
 					writeOAuthServiceUnavailable(w)
 					return
 				}
 				writeUserInfoUnauthorized(w)
 				return
 			}
-			profile = scopedProfile(profile, request.GetGrantedScopes())
+		}
+		response := map[string]any{"sub": subject, "roles": claims.Roles}
+		if scopes.Has(groupsScope) {
+			response["groups"] = claims.Groups
+		}
+		if wantProfile {
+			profile = scopedProfile(profile, scopes)
 			addProfileClaims(response, profile)
 		}
 		if err := addCustomClaims(response, custom.access); err != nil {
 			writeUserInfoUnauthorized(w)
 			return
 		}
-		if err := s.store.validateTokenAccounts(r.Context(), request); err != nil {
-			if oauthBackendUnavailable(err) {
+		if accountErr != nil {
+			if oauthBackendUnavailable(accountErr) {
 				writeOAuthServiceUnavailable(w)
 				return
 			}

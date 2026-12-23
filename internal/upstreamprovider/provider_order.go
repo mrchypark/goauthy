@@ -20,13 +20,8 @@ func validProviderOrder(ids []string) bool {
 	}
 	seen := make(map[string]bool, len(ids))
 	for _, id := range ids {
-		if len(id) != 24 || seen[id] {
+		if !ValidProviderID(id) || seen[id] {
 			return false
-		}
-		for _, c := range id {
-			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9') {
-				return false
-			}
 		}
 		seen[id] = true
 	}

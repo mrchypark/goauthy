@@ -3,6 +3,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG GOAUTHY_VERSION=development
+ARG GOAUTHY_BUILD_TAGS=
 ENV GOOS=$TARGETOS GOARCH=$TARGETARCH
 
 WORKDIR /src
@@ -11,12 +12,12 @@ RUN apk add --no-cache git
 RUN go mod download
 COPY cmd ./cmd
 COPY internal ./internal
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/mrchypark/goauthy/internal/apidocs.buildVersion=${GOAUTHY_VERSION}" -o /goauthy ./cmd/goauthy
-RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-rhiza-init ./cmd/goauthy-rhiza-init
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o /goauthy-managed-bootstrap ./cmd/goauthy-managed-bootstrap
-RUN CGO_ENABLED=0 go build -mod=readonly -trimpath -ldflags='-s -w' -o /usr/local/bin/rhiza-ha-init github.com/mrchypark/rhiza/cmd/rhiza-ha-init
-RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-bootstrap-secrets ./cmd/goauthy-bootstrap-secrets
-RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-backup ./cmd/goauthy-backup
+RUN CGO_ENABLED=0 go build -tags="${GOAUTHY_BUILD_TAGS}" -trimpath -ldflags="-s -w -X github.com/mrchypark/goauthy/internal/apidocs.buildVersion=${GOAUTHY_VERSION}" -o /goauthy ./cmd/goauthy
+RUN CGO_ENABLED=0 go build -tags="${GOAUTHY_BUILD_TAGS}" -trimpath -ldflags='-s -w' -o /goauthy-rhiza-init ./cmd/goauthy-rhiza-init
+RUN CGO_ENABLED=0 go build -tags="${GOAUTHY_BUILD_TAGS}" -mod=readonly -trimpath -ldflags='-s -w' -o /goauthy-managed-bootstrap ./cmd/goauthy-managed-bootstrap
+RUN CGO_ENABLED=0 go build -tags="${GOAUTHY_BUILD_TAGS}" -mod=readonly -trimpath -ldflags='-s -w' -o /usr/local/bin/rhiza-ha-init github.com/mrchypark/rhiza/cmd/rhiza-ha-init
+RUN CGO_ENABLED=0 go build -tags="${GOAUTHY_BUILD_TAGS}" -trimpath -ldflags='-s -w' -o /goauthy-bootstrap-secrets ./cmd/goauthy-bootstrap-secrets
+RUN CGO_ENABLED=0 go build -tags="${GOAUTHY_BUILD_TAGS}" -trimpath -ldflags='-s -w' -o /goauthy-backup ./cmd/goauthy-backup
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-backchannel-sink ./cmd/goauthy-backchannel-sink
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-cimd-fixture ./cmd/goauthy-cimd-fixture
 RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-smtp-sink ./cmd/goauthy-smtp-sink
@@ -62,7 +63,8 @@ USER 65532:65532
 ENTRYPOINT ["/goauthy-saas-oauth-fixture"]
 
 FROM build AS checkpoint-fault-build
-RUN CGO_ENABLED=0 go build -trimpath -ldflags='-s -w' -o /goauthy-checkpoint-fault ./cmd/goauthy-checkpoint-fault
+ARG GOAUTHY_BUILD_TAGS=
+RUN CGO_ENABLED=0 go build -tags="${GOAUTHY_BUILD_TAGS}" -trimpath -ldflags='-s -w' -o /goauthy-checkpoint-fault ./cmd/goauthy-checkpoint-fault
 
 FROM scratch AS checkpoint-fault
 COPY --from=checkpoint-fault-build /goauthy-checkpoint-fault /goauthy-checkpoint-fault
@@ -72,13 +74,14 @@ ENTRYPOINT ["/goauthy-checkpoint-fault"]
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS journal-test-build
 ARG TARGETOS
 ARG TARGETARCH
+ARG GOAUTHY_BUILD_TAGS=
 ENV GOOS=$TARGETOS GOARCH=$TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN apk add --no-cache git
 RUN go mod download
 COPY internal ./internal
-RUN CGO_ENABLED=0 go test -c -o /storage.test ./internal/storage
+RUN CGO_ENABLED=0 go test -tags="${GOAUTHY_BUILD_TAGS}" -c -o /storage.test ./internal/storage
 
 # Test-only syscall observation; the default runtime stays unchanged below.
 FROM alpine:3.24.1@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b AS journal-test

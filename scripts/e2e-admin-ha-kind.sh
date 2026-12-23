@@ -16,7 +16,7 @@ cleanup() { status=$?; trap - 0 1 2 15; for pid in $pids; do kill "$pid" >/dev/n
 trap cleanup 0 1 2 15
 e2e_port_lock_acquire
 for offset in 0 1 2; do port=$((E2E_PORT + offset)); ! nc -z 127.0.0.1 "$port" >/dev/null 2>&1 || { echo "port $port is in use" >&2; exit 1; }; done
-docker build --tag "$GOAUTHY_IMAGE" "$root"
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" "$root"
 docker build --target smtp-sink --tag goauthy-smtp-sink:e2e "$root"
 kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s; created=true
 context=kind-$KIND_CLUSTER

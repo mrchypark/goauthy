@@ -14,7 +14,6 @@ import (
 	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
-	"github.com/ory/fosite"
 )
 
 func TestManagedClientHTTPCodeRefreshSurviveMetadataChange(t *testing.T) {
@@ -79,7 +78,7 @@ func TestManagedClientHTTPCodeRefreshSurviveMetadataChange(t *testing.T) {
 	}
 	// The per-request snapshot is stable even if a management update commits
 	// between client authentication and a later grant load.
-	ctx := context.WithValue(t.Context(), managedClientSnapshotsKey{}, make(map[string]fosite.Client))
+	ctx := context.WithValue(t.Context(), managedClientSnapshotsKey{}, newManagedClientSnapshots())
 	first, err := s.store.GetClient(ctx, c.ID)
 	if err != nil {
 		t.Fatal(err)

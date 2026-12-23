@@ -29,8 +29,8 @@ func TestCompletePasswordLoginAtomic(t *testing.T) {
 		peer      string
 		pwd, mode int64
 	}{
-		{"changed payload", PasswordInteraction{digest, action.RequestID, []byte("different")}, ip, 1, 1},
-		{"changed request", PasswordInteraction{digest, "other", action.Payload}, ip, 1, 1},
+		{"changed payload", PasswordInteraction{Digest: digest, RequestID: action.RequestID, Payload: []byte("different")}, ip, 1, 1},
+		{"changed request", PasswordInteraction{Digest: digest, RequestID: "other", Payload: action.Payload}, ip, 1, 1},
 		{"wrong peer", valid, "203.0.113.9", 1, 1},
 		{"stale password", valid, ip, 2, 1},
 		{"stale mode", valid, ip, 1, 2},

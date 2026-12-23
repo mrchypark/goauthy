@@ -130,6 +130,27 @@ func NormalizeProviderID(raw string) string {
 	return s
 }
 
+// ValidProviderID reports whether id is a valid upstream provider identifier:
+// 1..64 ASCII characters starting with [A-Za-z0-9] and containing only
+// [A-Za-z0-9_-]. This accepts both auto-generated 24-char base62 IDs and
+// caller-supplied fixed IDs (e.g. "google", "github-prod").
+func ValidProviderID(id string) bool {
+	if len(id) < 1 || len(id) > 64 {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		isAlnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 && !isAlnum {
+			return false
+		}
+		if !isAlnum && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 // isPinned24ManagedID reports whether id is exactly 24 ASCII alphanumeric
 // characters (case-sensitive), matching the format created by the provider
 // registry for managed providers.
@@ -217,7 +238,7 @@ func validConfigProviderID(id string, cfg Config) bool {
 	case "":
 		return id == NormalizeProviderID(id)
 	case "registry":
-		return isPinned24ManagedID(id) && validateRuntimeBinding(cfg.ProviderSource, cfg.RuntimeVersion) == nil
+		return ValidProviderID(id) && validateRuntimeBinding(cfg.ProviderSource, cfg.RuntimeVersion) == nil
 	default:
 		return false
 	}

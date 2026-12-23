@@ -4,6 +4,7 @@ import (
 	"context"
 	"mime"
 	"net/http"
+	"sync"
 
 	"github.com/mrchypark/goauthy/internal/clients"
 	"github.com/ory/fosite"
@@ -55,14 +56,41 @@ func (s *Server) introspectionHandler(reuseVerification bool) http.Handler {
 			s.provider.WriteIntrospectionError(r.Context(), w, err)
 			return
 		}
-		principalValid, err := s.refreshIntrospectionPrincipal(r.Context(), response)
-		if oauthBackendUnavailable(err) {
+		var (
+			principalValid bool
+			principalErr   error
+			accountErr     error
+			claims         PrincipalClaims
+			custom         customClaimsSnapshot
+			needsApply     bool
+		)
+		if response.IsActive() {
+			if s.isRefreshableIntrospectionSession(response) {
+				var wg sync.WaitGroup
+				wg.Add(2)
+				go func() {
+					defer wg.Done()
+					claims, custom, principalValid, principalErr = s.loadIntrospectionPrincipal(r.Context(), response)
+					needsApply = true
+				}()
+				go func() {
+					defer wg.Done()
+					accountErr = s.store.validateTokenAccounts(r.Context(), response.GetAccessRequester())
+				}()
+				wg.Wait()
+				if needsApply && principalErr == nil && principalValid {
+					principalValid = applyIntrospectionPrincipal(response.GetAccessRequester(), claims, custom)
+				}
+			} else {
+				principalValid = true
+				accountErr = s.store.validateTokenAccounts(r.Context(), response.GetAccessRequester())
+			}
+		} else {
+			principalValid = true
+		}
+		if oauthBackendUnavailable(principalErr) {
 			writeOAuthServiceUnavailable(w)
 			return
-		}
-		accountErr := error(nil)
-		if response.IsActive() && principalValid {
-			accountErr = s.store.validateTokenAccounts(r.Context(), response.GetAccessRequester())
 		}
 		if oauthBackendUnavailable(accountErr) {
 			writeOAuthServiceUnavailable(w)
@@ -107,58 +135,90 @@ func (s *Server) introspectionHandler(reuseVerification bool) http.Handler {
 	})
 }
 
-// refreshIntrospectionPrincipal makes persisted OAuth claims non-authoritative
-// for end-user access tokens. Other grants deliberately retain their existing
-// introspection behavior and never receive these claims here.
-func (s *Server) refreshIntrospectionPrincipal(ctx context.Context, response fosite.IntrospectionResponder) (bool, error) {
+func (s *Server) isRefreshableIntrospectionSession(response fosite.IntrospectionResponder) bool {
 	if !response.IsActive() || s.oidc == nil {
-		return true, nil
+		return false
 	}
 	request := response.GetAccessRequester()
 	if request == nil {
-		return true, nil
+		return false
 	}
 	session, ok := request.GetSession().(*fosite.DefaultSession)
-	// Stored Fosite requests do not retain token-endpoint grant types. An
-	// authorization-code session does retain its authorization-code expiry;
-	// device, client-credentials, and token-exchange sessions do not.
 	if !ok {
-		return true, nil
+		return false
 	}
 	deviceOrigin, _ := session.Extra[deviceOIDCExtra].(bool)
 	_, passwordOrigin := session.Extra[passwordAuthTimeExtra]
-	if session.GetExpiresAt(fosite.AuthorizeCode).IsZero() && !deviceOrigin && !passwordOrigin {
-		return true, nil
+	return !session.GetExpiresAt(fosite.AuthorizeCode).IsZero() || deviceOrigin || passwordOrigin
+}
+
+// loadIntrospectionPrincipal reads current principal and custom claims without
+// mutating session.Extra, so callers can run it concurrently with read-only
+// validation checks before calling applyIntrospectionPrincipal.
+func (s *Server) loadIntrospectionPrincipal(ctx context.Context, response fosite.IntrospectionResponder) (PrincipalClaims, customClaimsSnapshot, bool, error) {
+	if !s.isRefreshableIntrospectionSession(response) {
+		return PrincipalClaims{}, customClaimsSnapshot{}, true, nil
 	}
+	request := response.GetAccessRequester()
+	session := request.GetSession().(*fosite.DefaultSession)
 	if session.Subject == "" {
-		return false, nil
+		return PrincipalClaims{}, customClaimsSnapshot{}, false, nil
 	}
+	var (
+		subjectErr error
+		claims     PrincipalClaims
+		claimsErr  error
+		custom     customClaimsSnapshot
+		customErr  error
+		wg         sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		claims, claimsErr = s.currentPrincipal(ctx, session.Subject)
+	}()
+	go func() {
+		defer wg.Done()
+		custom, customErr = s.currentCustomClaims(ctx, session.Subject, request.GetGrantedScopes())
+	}()
 	if s.oidc.ValidateSubject != nil || isUserTableSubject(session.Subject) {
-		if err := s.validateSubject(ctx, session.Subject); err != nil {
-			if oauthBackendUnavailable(err) {
-				return false, err
-			}
-			return false, nil
-		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			subjectErr = s.validateSubject(ctx, session.Subject)
+		}()
 	}
-	claims, err := s.currentPrincipal(ctx, session.Subject)
-	if err != nil {
-		if oauthBackendUnavailable(err) {
-			return false, err
+	wg.Wait()
+	for _, err := range []error{subjectErr, claimsErr, customErr} {
+		if err != nil {
+			if oauthBackendUnavailable(err) {
+				return PrincipalClaims{}, customClaimsSnapshot{}, false, err
+			}
+			return PrincipalClaims{}, customClaimsSnapshot{}, false, nil
 		}
-		return false, nil
 	}
 	if !request.GetGrantedScopes().Has(groupsScope) {
 		claims.Groups = nil
 	}
-	custom, err := s.currentCustomClaims(ctx, session.Subject, request.GetGrantedScopes())
-	if err != nil {
-		if oauthBackendUnavailable(err) {
-			return false, err
-		}
-		return false, nil
+	return claims, custom, true, nil
+}
+
+func applyIntrospectionPrincipal(request fosite.AccessRequester, claims PrincipalClaims, custom customClaimsSnapshot) bool {
+	return setPrincipalClaims(request, claims) == nil && setCustomAccessClaims(request, custom.access) == nil
+}
+
+// refreshIntrospectionPrincipal makes persisted OAuth claims non-authoritative
+// for end-user access tokens. Other grants deliberately retain their existing
+// introspection behavior and never receive these claims here.
+func (s *Server) refreshIntrospectionPrincipal(ctx context.Context, response fosite.IntrospectionResponder) (bool, error) {
+	claims, custom, ok, err := s.loadIntrospectionPrincipal(ctx, response)
+	if err != nil || !ok {
+		return ok, err
 	}
-	return setPrincipalClaims(request, claims) == nil && setCustomAccessClaims(request, custom.access) == nil, nil
+	if !s.isRefreshableIntrospectionSession(response) {
+		return true, nil
+	}
+	return applyIntrospectionPrincipal(response.GetAccessRequester(), claims, custom), nil
 }
 
 // RevocationHandler serves RFC 7009 to authenticated registered clients.

@@ -674,7 +674,7 @@ func (h *Handler) resolveExternalLinkProvider(ctx context.Context, providerID st
 // an upstream link callback. The callback's upstream state validation is its
 // CSRF protection, so this deliberately writes no HTTP response or CSRF check.
 func (h *Handler) CurrentExternalLinkSession(r *http.Request) (upstreamprovider.LinkSession, error) {
-	session, token, ok := h.session(r)
+	session, token, ok := h.sessionReadOnly(r)
 	if !ok || !session.Authenticated() || session.Subject == "" || token == "" || session.ID == "" {
 		return upstreamprovider.LinkSession{}, ErrExternalLinkSession
 	}
@@ -795,7 +795,7 @@ func (h *Handler) GetPassword(w http.ResponseWriter, r *http.Request) {
 		forbidden(w)
 		return
 	}
-	_, token, ok := h.session(r)
+	_, token, ok := h.sessionReadOnly(r)
 	if !ok {
 		unauthorized(w)
 		return
@@ -975,6 +975,22 @@ func (h *Handler) session(r *http.Request) (browser.Session, string, bool) {
 		return browser.Session{}, "", false
 	}
 	session, err := h.browser.LoadSessionForPeer(r.Context(), cookie.Value, browser.PeerIPFromContext(r.Context()))
+	if err != nil || !session.Authenticated() {
+		return browser.Session{}, "", false
+	}
+	return session, cookie.Value, true
+}
+
+func (h *Handler) sessionReadOnly(r *http.Request) (browser.Session, string, bool) {
+	name, err := browser.CookieName(h.issuer)
+	if err != nil {
+		return browser.Session{}, "", false
+	}
+	cookie, err := r.Cookie(name)
+	if err != nil || cookie.Value == "" {
+		return browser.Session{}, "", false
+	}
+	session, err := h.browser.LoadSessionReadOnlyForPeer(r.Context(), cookie.Value, browser.PeerIPFromContext(r.Context()))
 	if err != nil || !session.Authenticated() {
 		return browser.Session{}, "", false
 	}

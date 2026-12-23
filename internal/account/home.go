@@ -16,19 +16,18 @@ func (h *Handler) Home(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	destination := "/account/login"
-	if session, _, ok := h.session(r); ok {
-		if err := h.identity.ValidateSubject(r.Context(), session.Subject); err == nil {
-			admin, err := h.isAdminResult(r.Context(), session.Subject)
-			if err != nil {
-				http.Error(w, "Account unavailable", http.StatusServiceUnavailable)
-				return
-			}
-			destination = "/account"
-			if admin {
-				destination = "/auth/v1/admin/dashboard"
-				if h.adminForceMFA && session.AuthenticationMethod != "mfa" {
-					destination = "/account/login"
-				}
+	if session, _, ok := h.sessionReadOnly(r); ok {
+		// LoadSessionReadOnlyForPeer already enforces activeSessionSubjectSQL.
+		admin, err := h.isAdminResult(r.Context(), session.Subject)
+		if err != nil {
+			http.Error(w, "Account unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		destination = "/account"
+		if admin {
+			destination = "/auth/v1/admin/dashboard"
+			if h.adminForceMFA && session.AuthenticationMethod != "mfa" {
+				destination = "/account/login"
 			}
 		}
 	}

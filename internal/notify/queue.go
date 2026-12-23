@@ -170,7 +170,7 @@ func (q *RhizaQueue) Claim(ctx context.Context, target string, now time.Time, li
 	return out, nil
 }
 func (q *RhizaQueue) Ack(ctx context.Context, target, id, lease string, now time.Time) error {
-	_, err := storage.Execute(ctx, q.DB, rhiza.ExecuteRequest{RequestID: "notify-ack/" + shortID(lease+id), SQL: `UPDATE event_notification_deliveries SET delivered_at_unix_ms=?,lease_token=NULL,lease_until_unix_ms=NULL WHERE target=? AND event_id=? AND lease_token=?`, Args: []any{now.UnixMilli(), target, id, lease}})
+	_, err := storage.Execute(storage.WithAsyncWrite(ctx), q.DB, rhiza.ExecuteRequest{RequestID: "notify-ack/" + shortID(lease+id), SQL: `UPDATE event_notification_deliveries SET delivered_at_unix_ms=?,lease_token=NULL,lease_until_unix_ms=NULL WHERE target=? AND event_id=? AND lease_token=?`, Args: []any{now.UnixMilli(), target, id, lease}})
 	return err
 }
 
@@ -216,7 +216,7 @@ func (q *RhizaQueue) Fail(ctx context.Context, target, id, lease string, now tim
 	if len(last) > 256 {
 		last = last[:256]
 	}
-	_, err := storage.Execute(ctx, q.DB, rhiza.ExecuteRequest{RequestID: "notify-fail/" + shortID(lease+id), SQL: `UPDATE event_notification_deliveries SET next_attempt_at_unix_ms=?,lease_token=NULL,lease_until_unix_ms=NULL,last_error=? WHERE target=? AND event_id=? AND lease_token=?`, Args: []any{now.Add(delay).UnixMilli(), last, target, id, lease}})
+	_, err := storage.Execute(storage.WithAsyncWrite(ctx), q.DB, rhiza.ExecuteRequest{RequestID: "notify-fail/" + shortID(lease+id), SQL: `UPDATE event_notification_deliveries SET next_attempt_at_unix_ms=?,lease_token=NULL,lease_until_unix_ms=NULL,last_error=? WHERE target=? AND event_id=? AND lease_token=?`, Args: []any{now.Add(delay).UnixMilli(), last, target, id, lease}})
 	return err
 }
 func shortID(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:8]) }

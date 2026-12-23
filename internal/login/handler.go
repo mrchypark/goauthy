@@ -353,7 +353,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
-	initialSession, initialSessionToken, initialSessionOK := h.session(r)
+	initialSession, initialSessionToken, initialSessionOK := h.sessionReadOnly(r)
 	if !request.UntrustedClient && initialSessionOK && initialSession.Authenticated() && !reauthenticate(request, initialSession, h.now()) {
 		session, sessionToken := initialSession, initialSessionToken
 		if _, err := h.identity.UserBySubject(r.Context(), session.Subject); err == nil && (!request.ForceMFA || session.AuthenticationMethod == "mfa") {
@@ -418,10 +418,10 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 	if reusedFromInitialSnapshot {
 		session = browser.IssuedSession{Session: initialSession, Token: initialSessionToken}
 		reusedSession = true
-	} else if !initialSessionOK {
-		// Keep the historical retry when the initial cookie lookup failed. A
-		// failed read is not a reusable snapshot or a lasting negative result.
-		current, token, ok := h.session(r)
+	} else if !initialSessionOK && h.hasSessionCookie(r) {
+		// Retry only when a session cookie was actually presented and the
+		// initial read failed; skip the redundant DB call for cookie-less requests.
+		current, token, ok := h.sessionReadOnly(r)
 		if ok && !current.Authenticated() {
 			session = browser.IssuedSession{Session: current, Token: token}
 			reusedSession = true
@@ -628,7 +628,7 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) loginPassword(w http.ResponseWriter, r *http.Request, form loginForm) {
-	session, sessionToken, ok := h.session(r)
+	session, sessionToken, ok := h.sessionReadOnly(r)
 	if !ok {
 		logPasswordLoginRejection("session_missing_or_invalid", nil)
 		http.Error(w, "Invalid login request", http.StatusForbidden)
@@ -639,7 +639,7 @@ func (h *Handler) loginPassword(w http.ResponseWriter, r *http.Request, form log
 		http.Error(w, "Invalid login request", http.StatusForbidden)
 		return
 	}
-	auth, peerIP, started, ok := h.authenticatePassword(w, r, form.username, form.password)
+	auth, _, started, ok := h.authenticatePassword(w, r, form.username, form.password)
 	if !ok {
 		return
 	}
@@ -728,12 +728,19 @@ func (h *Handler) loginPassword(w http.ResponseWriter, r *http.Request, form log
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
 	}
-	// A due timing sample must still run after consumption and before rotation.
-	var onConsumed func() error
+	// A due timing sample is batched directly into CompletePasswordLogin so
+	// ordinary password logins do not split into consume + timing + rotate commits.
 	if h.policy != nil && policySuccessDue(h.lastPolicySuccessMs.Load(), h.now().UTC().UnixMilli()) {
-		onConsumed = func() error { return h.recordSuccessfulAuthentication(r.Context(), peerIP, h.now().Sub(started), nil) }
+		mean := h.now().Sub(started).Milliseconds()
+		if mean < 1 {
+			mean = 1
+		}
+		if mean > 30000 {
+			mean = 30000
+		}
+		r = r.WithContext(context.WithValue(r.Context(), pendingSuccessMeanKey{}, mean))
 	}
-	h.completeAuthenticationWithInteraction(w, r, sessionToken, form.interaction, interaction, auth.Subject, "pwd", auth.PasswordGeneration, auth.AuthenticationGeneration, onConsumed)
+	h.completeAuthenticationWithInteraction(w, r, sessionToken, form.interaction, interaction, auth.Subject, "pwd", auth.PasswordGeneration, auth.AuthenticationGeneration, nil)
 }
 
 // renderOTPStepUp answers a successful password step of a forced-MFA client
@@ -797,12 +804,13 @@ func (h *Handler) FedCMLanding(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) fedCMGet(w http.ResponseWriter, r *http.Request) {
-	if current, token, ok := h.session(r); ok && current.Authenticated() {
-		if _, err := h.identity.UserBySubject(r.Context(), current.Subject); current.PeerIP == "" || err != nil || h.fedcmForceMFA && current.AuthenticationMethod != "mfa" {
+	initial, initialToken, initialOK := h.sessionReadOnly(r)
+	if initialOK && initial.Authenticated() {
+		if _, err := h.identity.UserBySubject(r.Context(), initial.Subject); initial.PeerIP == "" || err != nil || h.fedcmForceMFA && initial.AuthenticationMethod != "mfa" {
 			http.Error(w, "Invalid login request", http.StatusForbidden)
 			return
 		}
-		if err := h.setFedCMSessionCookie(w, token, current.ExpiresAt); err != nil {
+		if err := h.setFedCMSessionCookie(w, initialToken, initial.ExpiresAt); err != nil {
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
@@ -814,23 +822,21 @@ func (h *Handler) fedCMGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid login request", http.StatusBadRequest)
 		return
 	}
-	var session browser.IssuedSession
-	if current, token, ok := h.session(r); ok && !current.Authenticated() && current.PeerIP != "" {
-		session = browser.IssuedSession{Session: current, Token: token}
-	} else {
-		var err error
-		session, err = h.browser.CreateInitSession(r.Context(), h.now().Add(interactionLifetime), peerIP)
-		if err != nil {
-			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
-			return
-		}
-	}
 	requestID, err := newFedCMRequestID()
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
 	}
-	interaction, err := h.browser.CreateAuthorizationInteraction(r.Context(), session.Token, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
+	var (
+		session     browser.IssuedSession
+		interaction browser.IssuedAuthorizationInteraction
+	)
+	if initialOK && !initial.Authenticated() && initial.PeerIP != "" {
+		session = browser.IssuedSession{Session: initial, Token: initialToken}
+		interaction, err = h.browser.CreateAuthorizationInteraction(r.Context(), session.Token, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
+	} else {
+		session, interaction, err = h.browser.CreateInitSessionWithAuthorizationInteraction(r.Context(), peerIP, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
+	}
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
@@ -1377,7 +1383,7 @@ func (h *Handler) CurrentExternalInitSession(r *http.Request) (string, string, e
 	if !ok {
 		return "", "", ErrExternalAuthentication
 	}
-	session, err := h.browser.LoadSessionForPeer(r.Context(), cookie.Value, peerIP)
+	session, err := h.browser.LoadSessionReadOnlyForPeer(r.Context(), cookie.Value, peerIP)
 	if err != nil || session.Authenticated() {
 		return "", "", ErrExternalAuthentication
 	}
@@ -1477,6 +1483,8 @@ func (h *Handler) completeAuthenticationWithInteraction(w http.ResponseWriter, r
 	h.finishAuthentication(w, r, sessionToken, digest, subject, authMethod, passwordGeneration, authenticationGeneration, onConsumed, consume, peerIP, interaction)
 }
 
+type pendingSuccessMeanKey struct{}
+
 // finishAuthentication re-resolves the current authorization request from the
 // loaded interaction, enforces the ForceMFA gate, consumes the one-time
 // interaction atomically, and rotates the session only after every fence passes.
@@ -1489,7 +1497,8 @@ func (h *Handler) finishAuthentication(w http.ResponseWriter, r *http.Request, s
 	// Only ordinary password proofs without an intervening callback can
 	// atomically consume the interaction while rotating the init session.
 	if authMethod == "pwd" && passwordGeneration > 0 && authenticationGeneration > 0 && onConsumed == nil && target.acceptsSubject(subject) && (target.approval == nil || target.approval.ParentSessionDigest == "") {
-		pending := &browser.PasswordInteraction{Digest: interactionDigest, RequestID: interaction.RequestID, Payload: interaction.Payload}
+		successMeanMs, _ := r.Context().Value(pendingSuccessMeanKey{}).(int64)
+		pending := &browser.PasswordInteraction{Digest: interactionDigest, RequestID: interaction.RequestID, Payload: interaction.Payload, SuccessMeanMs: successMeanMs}
 		h.completeLoginSession(w, r, sessionToken, subject, authMethod, passwordGeneration, authenticationGeneration, target, peerIP, nil, nil, pending)
 		return
 	}
@@ -1548,7 +1557,12 @@ func (h *Handler) completeBrowserAuthentication(w http.ResponseWriter, r *http.R
 		return browser.IssuedSession{}, false
 	}
 	if pending != nil && h.policy != nil {
-		// As in recordSuccessfulAuthentication, count the debounced skip.
+		if pending.SuccessMeanMs > 0 {
+			h.lastPolicySuccessMs.Store(h.now().UTC().UnixMilli())
+		}
+		// Keep interaction-consume and policy-success stage series complete on
+		// the atomic CompletePasswordLogin fast path.
+		h.recordAuthStage(r.Context(), metrics.AuthStageInteractionConsume, time.Now())
 		h.recordAuthStage(r.Context(), metrics.AuthStagePolicySuccess, time.Now())
 	}
 	if h.metrics != nil {
@@ -2299,6 +2313,35 @@ func (h *Handler) session(r *http.Request) (browser.Session, string, bool) {
 		return browser.Session{}, "", false
 	}
 	session, err := h.browser.LoadSessionForPeer(r.Context(), cookie.Value, peerIP)
+	if err != nil {
+		return browser.Session{}, "", false
+	}
+	return session, cookie.Value, true
+}
+
+func (h *Handler) hasSessionCookie(r *http.Request) bool {
+	name, err := browser.CookieName(h.issuer)
+	if err != nil {
+		return false
+	}
+	cookie, err := r.Cookie(name)
+	return err == nil && cookie.Value != ""
+}
+
+func (h *Handler) sessionReadOnly(r *http.Request) (browser.Session, string, bool) {
+	name, err := browser.CookieName(h.issuer)
+	if err != nil {
+		return browser.Session{}, "", false
+	}
+	cookie, err := r.Cookie(name)
+	if err != nil || cookie.Value == "" {
+		return browser.Session{}, "", false
+	}
+	peerIP, ok := h.resolvePeerIP(r)
+	if !ok {
+		return browser.Session{}, "", false
+	}
+	session, err := h.browser.LoadSessionReadOnlyForPeer(r.Context(), cookie.Value, peerIP)
 	if err != nil {
 		return browser.Session{}, "", false
 	}

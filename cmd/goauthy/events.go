@@ -85,6 +85,29 @@ func tokenIssuedConfigFromEnv(getenv func(string) string) (bool, eventlog.Level,
 	return generate != "false", level, nil
 }
 
+// recordTokenIssuedStatement builds the audit event SQL statement so callers
+// can batch it into the same before-ack Rhiza transaction as token issuance.
+// When email is empty and subject is non-empty, it resolves email via a single
+// SQL subquery instead of an extra quorum round trip.
+func recordTokenIssuedStatement(ctx context.Context, users *identity.Store, level eventlog.Level, flow, clientID, subject, email string) (rhiza.SQLStatement, bool, error) {
+	if email == "" && subject != "" && flow != "client_credentials" && users != nil {
+		profile, err := users.ProfileClaimsBySubject(ctx, subject)
+		if err != nil {
+			return rhiza.SQLStatement{}, false, err
+		}
+		if profile.Email != nil {
+			email = *profile.Email
+		}
+	}
+	operation := "token-issued/" + rand.Text()
+	event := eventlog.IssuedToken(operation, flow, clientID, email, level, time.Now())
+	statement, err := event.Statement("1=1")
+	if err != nil {
+		return rhiza.SQLStatement{}, false, err
+	}
+	return statement, true, nil
+}
+
 // recordTokenIssued uses the existing event table and notification polling path.
 func recordTokenIssued(ctx context.Context, db storage.Database, users *identity.Store, level eventlog.Level, flow, clientID, subject string) error {
 	email := ""
@@ -103,6 +126,6 @@ func recordTokenIssued(ctx context.Context, db storage.Database, users *identity
 	if err != nil {
 		return err
 	}
-	_, err = storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: operation, Statements: []rhiza.SQLStatement{statement}})
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), db, rhiza.ExecuteRequest{RequestID: operation, Statements: []rhiza.SQLStatement{statement}})
 	return err
 }

@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -163,6 +164,7 @@ type AuthorizationRequest struct {
 type Server struct {
 	passwordLoginObserver                   func(http.ResponseWriter, *http.Request, string) error
 	tokenIssued                             func(context.Context, string, string, string) error
+	tokenIssuedStatement                    func(context.Context, string, string, string, string) (rhiza.SQLStatement, bool, error)
 	provider                                fosite.OAuth2Provider
 	store                                   *Store
 	accessTokens                            oauth2.AccessTokenStrategy
@@ -622,7 +624,7 @@ func (s *Server) TokenHandler() http.Handler {
 		r = r.WithContext(ctx)
 		// Retain the exact client snapshot used to authenticate this request.
 		// Later grant loads must not hide a concurrent secret/policy change.
-		r = r.WithContext(context.WithValue(r.Context(), managedClientSnapshotsKey{}, make(map[string]fosite.Client)))
+		r = r.WithContext(context.WithValue(r.Context(), managedClientSnapshotsKey{}, newManagedClientSnapshots()))
 		sw := &tokenStatusWriter{ResponseWriter: w, status: http.StatusOK}
 		defer func() {
 			if s.metrics == nil {
@@ -753,31 +755,95 @@ func (s *Server) TokenHandler() http.Handler {
 				return
 			}
 		}
-		principal, err := s.applyCurrentPrincipalClaims(r.Context(), request)
-		if err != nil {
-			slog.Error("OAuth principal resolution failed", "error", err)
-			if isUnavailableErr(err) {
-				s.writeTokenError(r.Context(), sw, request, err)
-			} else {
+		isUserGrant := request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token") || request.GetGrantTypes().ExactOne(DeviceGrantType) || request.GetGrantTypes().ExactOne("password") || (request.GetGrantTypes().ExactOne(TokenExchangeGrantType) && !machine)
+		var (
+			principal    PrincipalClaims
+			custom       customClaimsSnapshot
+			policy       ClientGroupPolicy
+			policySet    bool
+			rawPrincipal PrincipalClaims
+			principalErr error
+			customErr    error
+			policyErr    error
+		)
+		if isUserGrant && s.oidc != nil {
+			session, ok := request.GetSession().(*fosite.DefaultSession)
+			if !ok || session.Subject == "" {
+				slog.Error("OAuth principal resolution failed", "error", "end-user OAuth session is missing")
 				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				return
 			}
-			return
-		}
-		custom := customClaimsSnapshot{}
-		if request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token") || request.GetGrantTypes().ExactOne(DeviceGrantType) || request.GetGrantTypes().ExactOne("password") || (request.GetGrantTypes().ExactOne(TokenExchangeGrantType) && !machine) {
-			custom, err = s.currentCustomClaims(r.Context(), request.GetSession().GetSubject(), request.GetGrantedScopes())
-		}
-		if err != nil {
-			if isUnavailableErr(err) {
-				s.writeTokenError(r.Context(), sw, request, err)
-			} else {
+			var wg sync.WaitGroup
+			wg.Add(3)
+			go func() {
+				defer wg.Done()
+				rawPrincipal, principalErr = s.currentPrincipal(r.Context(), session.Subject)
+			}()
+			go func() {
+				defer wg.Done()
+				custom, customErr = s.currentCustomClaims(r.Context(), session.Subject, request.GetGrantedScopes())
+			}()
+			go func() {
+				defer wg.Done()
+				policy, policySet, policyErr = s.clientGroupPolicy(r.Context(), request.GetClient().GetID())
+			}()
+			wg.Wait()
+			if principalErr != nil {
+				slog.Error("OAuth principal resolution failed", "error", principalErr)
+				if isUnavailableErr(principalErr) {
+					s.writeTokenError(r.Context(), sw, request, principalErr)
+				} else {
+					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				}
+				return
+			}
+			principal = rawPrincipal
+			if !request.GetGrantedScopes().Has(groupsScope) {
+				principal.Groups = nil
+			}
+			if err := setPrincipalClaims(request, principal); err != nil {
+				slog.Error("OAuth principal resolution failed", "error", err)
 				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				return
 			}
-			return
-		}
-		if setCustomAccessClaims(request, custom.access) != nil {
-			s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
-			return
+			if customErr != nil {
+				if isUnavailableErr(customErr) {
+					s.writeTokenError(r.Context(), sw, request, customErr)
+				} else {
+					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				}
+				return
+			}
+			if setCustomAccessClaims(request, custom.access) != nil {
+				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				return
+			}
+		} else {
+			principal, err = s.applyCurrentPrincipalClaims(r.Context(), request)
+			if err != nil {
+				slog.Error("OAuth principal resolution failed", "error", err)
+				if isUnavailableErr(err) {
+					s.writeTokenError(r.Context(), sw, request, err)
+				} else {
+					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				}
+				return
+			}
+			if isUserGrant {
+				custom, err = s.currentCustomClaims(r.Context(), request.GetSession().GetSubject(), request.GetGrantedScopes())
+				if err != nil {
+					if isUnavailableErr(err) {
+						s.writeTokenError(r.Context(), sw, request, err)
+					} else {
+						s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+					}
+					return
+				}
+			}
+			if setCustomAccessClaims(request, custom.access) != nil {
+				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
+				return
+			}
 		}
 		clientClaims := clientCredentialsClaimsSnapshot{}
 		if request.GetGrantTypes().ExactOne("client_credentials") && request.GetClient().GetID() == s.store.client.GetID() {
@@ -789,21 +855,25 @@ func (s *Server) TokenHandler() http.Handler {
 			issueContext := context.WithValue(r.Context(), principalSnapshotContextKey{}, principalSnapshot{clientClaims: clientClaims})
 			r = r.WithContext(context.WithValue(issueContext, clientCredentialsClaimsClientIDContextKey{}, request.GetClient().GetID()))
 		}
-		var policy ClientGroupPolicy
-		var policySet bool
-		if request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token") || request.GetGrantTypes().ExactOne(DeviceGrantType) || request.GetGrantTypes().ExactOne("password") || (request.GetGrantTypes().ExactOne(TokenExchangeGrantType) && !machine) {
-			policy, policySet, err = s.clientGroupPolicy(r.Context(), request.GetClient().GetID())
-			if err != nil {
-				slog.Error("OAuth client group policy resolution failed", "error", err)
-				if isUnavailableErr(err) {
-					s.writeTokenError(r.Context(), sw, request, err)
+		if isUserGrant {
+			if s.oidc == nil {
+				policy, policySet, policyErr = s.clientGroupPolicy(r.Context(), request.GetClient().GetID())
+			}
+			if policyErr != nil {
+				slog.Error("OAuth client group policy resolution failed", "error", policyErr)
+				if isUnavailableErr(policyErr) {
+					s.writeTokenError(r.Context(), sw, request, policyErr)
 				} else {
 					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
 				}
 				return
 			}
 			admissionClaims := principal
-			if policy.Prefix != "" {
+			if policy.Prefix != "" && s.oidc != nil {
+				// Reuse the linearizable principal snapshot already loaded in
+				// the parallel batch above (with full unfiltered groups).
+				admissionClaims = rawPrincipal
+			} else if policy.Prefix != "" {
 				session, ok := request.GetSession().(*fosite.DefaultSession)
 				if !ok || session.Subject == "" {
 					s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
@@ -914,6 +984,27 @@ func (s *Server) TokenHandler() http.Handler {
 				return
 			}
 		}
+		tokenIssuedBatched := false
+		if s.tokenIssuedStatement != nil {
+			flow := r.PostForm.Get("grant_type")
+			switch flow {
+			case "authorization_code", "client_credentials", "password", TokenExchangeGrantType, DeviceGrantType:
+				if flow == DeviceGrantType {
+					flow = "device_code"
+				}
+				email := ""
+				if snap, ok := r.Context().Value(idTokenProfileContextKey{}).(idTokenProfileSnapshot); ok && snap.needed && snap.profile.Email != nil {
+					email = *snap.profile.Email
+				}
+				stmt, include, stmtErr := s.tokenIssuedStatement(r.Context(), flow, request.GetClient().GetID(), request.GetSession().GetSubject(), email)
+				if stmtErr != nil {
+					slog.Error("OAuth token-issued event preparation failed")
+				} else if include {
+					r = r.WithContext(context.WithValue(r.Context(), tokenIssuedEventContextKey{}, stmt))
+					tokenIssuedBatched = true
+				}
+			}
+		}
 		responseStarted = true
 		response, err := s.provider.NewAccessResponse(r.Context(), request)
 		if err != nil {
@@ -950,8 +1041,10 @@ func (s *Server) TokenHandler() http.Handler {
 			}
 			response.SetExpiresIn(remaining)
 		}
-		if err := s.emitTokenIssued(r.Context(), r.PostForm.Get("grant_type"), request.GetClient().GetID(), request.GetSession().GetSubject()); err != nil {
-			slog.Error("OAuth token-issued event failed")
+		if !tokenIssuedBatched {
+			if err := s.emitTokenIssued(r.Context(), r.PostForm.Get("grant_type"), request.GetClient().GetID(), request.GetSession().GetSubject()); err != nil {
+				slog.Error("OAuth token-issued event failed")
+			}
 		}
 		if r.PostForm.Get("grant_type") == "password" && s.passwordLoginObserver != nil {
 			if err := s.passwordLoginObserver(sw, r, request.GetSession().GetSubject()); err != nil {
@@ -1248,6 +1341,9 @@ func (s *Store) forceMFA(client fosite.Client) bool {
 }
 
 func (s *Server) parseAuthorizationRequest(r *http.Request) (fosite.AuthorizeRequester, error) {
+	if _, ok := r.Context().Value(managedClientSnapshotsKey{}).(*managedClientSnapshots); !ok {
+		r = r.WithContext(context.WithValue(r.Context(), managedClientSnapshotsKey{}, newManagedClientSnapshots()))
+	}
 	if err := r.ParseForm(); err != nil {
 		return fosite.NewAuthorizeRequest(), fosite.ErrInvalidRequest.WithHint("invalid authorization request")
 	}
@@ -1478,19 +1574,35 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 		}
 		authTime, authMethod = tableAuth.authTime, tableAuth.method
 	}
-	policy, policySet, err := s.clientGroupPolicy(r.Context(), authorizeRequest.GetClient().GetID())
-	if err != nil {
+	issueContext := r.Context()
+	var (
+		policy    ClientGroupPolicy
+		policySet bool
+		policyErr error
+		custom    customClaimsSnapshot
+		customErr error
+		wg        sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		policy, policySet, policyErr = s.clientGroupPolicy(issueContext, authorizeRequest.GetClient().GetID())
+	}()
+	go func() {
+		defer wg.Done()
+		custom, customErr = s.currentCustomClaims(issueContext, subject, authorizeRequest.GetGrantedScopes())
+	}()
+	wg.Wait()
+	if policyErr != nil {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
 		return
 	}
-	issueContext := r.Context()
-	principal := PrincipalClaims{}
-	custom, customErr := s.currentCustomClaims(issueContext, subject, authorizeRequest.GetGrantedScopes())
 	if customErr != nil {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
 		return
 	}
-	if custom.enabled {
+	principal := PrincipalClaims{}
+	if custom.enabled || (policySet && policy.Prefix != "") {
 		principal, err = s.currentPrincipal(issueContext, subject)
 		if err != nil {
 			s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
@@ -1499,11 +1611,6 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 	}
 	if policySet {
 		if policy.Prefix != "" {
-			principal, err = s.currentPrincipal(issueContext, subject)
-			if err != nil {
-				s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
-				return
-			}
 			if err := enforceClientGroupPolicy(principal, policy); err != nil {
 				s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
 				return
@@ -2109,9 +2216,36 @@ func validHMACSecret(secret []byte) bool {
 
 type managedClientSnapshotsKey struct{}
 
+type managedClientSnapshots struct {
+	mu sync.Mutex
+	m  map[string]fosite.Client
+}
+
+func newManagedClientSnapshots() *managedClientSnapshots {
+	return &managedClientSnapshots{m: make(map[string]fosite.Client)}
+}
+
+func (s *managedClientSnapshots) get(id string) fosite.Client {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.m[id]
+}
+
+func (s *managedClientSnapshots) set(id string, client fosite.Client) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.m[id] = client
+}
+
 func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error) {
-	snapshots, _ := ctx.Value(managedClientSnapshotsKey{}).(map[string]fosite.Client)
-	if client := snapshots[id]; client != nil {
+	snapshots, _ := ctx.Value(managedClientSnapshotsKey{}).(*managedClientSnapshots)
+	if client := snapshots.get(id); client != nil {
 		return client, nil
 	}
 	if s.client != nil && id == s.client.GetID() {
@@ -2142,9 +2276,7 @@ func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error)
 					return nil, errors.New("managed client uses unsupported grant type")
 				}
 			}
-			if snapshots != nil {
-				snapshots[id] = client
-			}
+			snapshots.set(id, client)
 			return client, nil
 		}
 	}

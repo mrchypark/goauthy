@@ -1,6 +1,7 @@
 package login
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"html/template"
@@ -78,7 +79,7 @@ func (h *Handler) Consent(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) consentGET(w http.ResponseWriter, r *http.Request) {
-	session, sessionToken, ok := h.session(r)
+	session, sessionToken, ok := h.sessionReadOnly(r)
 	if !ok || !session.Authenticated() {
 		http.Error(w, "Invalid consent request", http.StatusForbidden)
 		return
@@ -116,10 +117,13 @@ func (h *Handler) consentGET(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Invalid consent request", http.StatusForbidden)
 			return
 		}
-		resolved, err := h.resolveAuthenticationRequest(r, consumed.Payload)
-		if err != nil || resolved.original == nil || resolved.approval != nil {
-			http.Error(w, "Invalid consent request", http.StatusForbidden)
-			return
+		resolved := target
+		if !bytes.Equal(consumed.Payload, interaction.Payload) {
+			resolved, err = h.resolveAuthenticationRequest(r, consumed.Payload)
+			if err != nil || resolved.original == nil || resolved.approval != nil {
+				http.Error(w, "Invalid consent request", http.StatusForbidden)
+				return
+			}
 		}
 		h.oauth.CompleteAuthorizationWithSession(w, resolved.original, session.Subject, resolved.policy.RequestedScopes, session.CreatedAt, session.ID, session.AuthenticationMethod)
 		return
@@ -139,7 +143,7 @@ func (h *Handler) consentPOST(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid consent request", http.StatusForbidden)
 		return
 	}
-	session, sessionToken, ok := h.session(r)
+	session, sessionToken, ok := h.sessionReadOnly(r)
 	if !ok || !session.Authenticated() {
 		http.Error(w, "Invalid consent request", http.StatusForbidden)
 		return
@@ -179,10 +183,13 @@ func (h *Handler) consentPOST(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid consent request", http.StatusForbidden)
 		return
 	}
-	resolved, err := h.resolveAuthenticationRequest(r, consumed.Payload)
-	if err != nil || resolved.original == nil || resolved.approval != nil {
-		http.Error(w, "Invalid consent request", http.StatusForbidden)
-		return
+	resolved := target
+	if !bytes.Equal(consumed.Payload, interaction.Payload) {
+		resolved, err = h.resolveAuthenticationRequest(r, consumed.Payload)
+		if err != nil || resolved.original == nil || resolved.approval != nil {
+			http.Error(w, "Invalid consent request", http.StatusForbidden)
+			return
+		}
 	}
 	if form.decision == "deny" {
 		h.oauth.WriteAuthorizationDenied(w, resolved.original)

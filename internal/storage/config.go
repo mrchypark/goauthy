@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -52,16 +53,20 @@ var rhizaClusterEnv = []string{
 	"GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY",
 	"GOAUTHY_RHIZA_OBJECT_STORE_SYNC_INTERVAL",
 	"GOAUTHY_RHIZA_OBJECT_STORE_BATCH_DELAY",
+	"GOAUTHY_RHIZA_OBJECT_STORE_ARCHIVE_COMPRESSION",
+	"GOAUTHY_RHIZA_OBJECT_STORE_ARCHIVE_INLINE",
 	"GOAUTHY_RHIZA_OBJECT_STORE_GC_INTERVAL",
 	"GOAUTHY_RHIZA_OBJECT_STORE_GC_GRACE_PERIOD",
 	"GOAUTHY_RHIZA_CHECKPOINT_INTERVAL",
 }
 
 const (
-	rhizaCheckpointIntervalEnv      = "GOAUTHY_RHIZA_CHECKPOINT_INTERVAL"
-	rhizaObjectStoreDurabilityEnv   = "GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY"
-	rhizaObjectStoreSyncIntervalEnv = "GOAUTHY_RHIZA_OBJECT_STORE_SYNC_INTERVAL"
-	rhizaObjectStoreBatchDelayEnv   = "GOAUTHY_RHIZA_OBJECT_STORE_BATCH_DELAY"
+	rhizaCheckpointIntervalEnv         = "GOAUTHY_RHIZA_CHECKPOINT_INTERVAL"
+	rhizaObjectStoreDurabilityEnv      = "GOAUTHY_RHIZA_OBJECT_STORE_DURABILITY"
+	rhizaObjectStoreSyncIntervalEnv    = "GOAUTHY_RHIZA_OBJECT_STORE_SYNC_INTERVAL"
+	rhizaObjectStoreBatchDelayEnv      = "GOAUTHY_RHIZA_OBJECT_STORE_BATCH_DELAY"
+	rhizaObjectStoreArchiveCompEnv     = "GOAUTHY_RHIZA_OBJECT_STORE_ARCHIVE_COMPRESSION"
+	rhizaObjectStoreArchiveInlineEnv   = "GOAUTHY_RHIZA_OBJECT_STORE_ARCHIVE_INLINE"
 	// One second matches the deterministic HA backup E2E polling cadence;
 	// 24 hours prevents an accidental interval from disabling useful checkpoints.
 	rhizaCheckpointIntervalMin = time.Second
@@ -225,6 +230,20 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 	if err != nil {
 		return rhiza.Config{}, err
 	}
+	archiveCompression, err := optionalBool(getenv(rhizaObjectStoreArchiveCompEnv))
+	if err != nil {
+		return rhiza.Config{}, fmt.Errorf("%s: %w", rhizaObjectStoreArchiveCompEnv, err)
+	}
+	archiveInline, err := optionalBool(getenv(rhizaObjectStoreArchiveInlineEnv))
+	if err != nil {
+		return rhiza.Config{}, fmt.Errorf("%s: %w", rhizaObjectStoreArchiveInlineEnv, err)
+	}
+	if archiveInline && !archiveCompression {
+		return rhiza.Config{}, fmt.Errorf("%s requires %s=true", rhizaObjectStoreArchiveInlineEnv, rhizaObjectStoreArchiveCompEnv)
+	}
+	if archiveCompression && (config.Local || len(config.Members) < 2) {
+		return rhiza.Config{}, fmt.Errorf("%s requires a new HA cluster profile", rhizaObjectStoreArchiveCompEnv)
+	}
 	provider := getenv("GOAUTHY_RHIZA_OBJECT_STORE_PROVIDER")
 	if provider == "" {
 		provider = "s3"
@@ -249,6 +268,9 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 		config.ObjStorePrefix = prefix
 		config.ObjStoreDurability = rhiza.ObjectStoreDurabilityBeforeAck
 		config.ObjStoreBatchDelay = batchDelay
+		if err := setArchiveCodecOptions(&config, archiveCompression, archiveInline); err != nil {
+			return rhiza.Config{}, err
+		}
 		config.CheckpointInterval = checkpointInterval
 		return config, nil
 	}
@@ -286,8 +308,29 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 	config.ObjStoreDurability = durability
 	config.ObjStoreSyncInterval = syncInterval
 	config.ObjStoreBatchDelay = batchDelay
+	if err := setArchiveCodecOptions(&config, archiveCompression, archiveInline); err != nil {
+		return rhiza.Config{}, err
+	}
 	config.CheckpointInterval = checkpointInterval
 	return config, nil
+}
+
+// setArchiveCodecOptions sets ObjStoreArchiveCompression and ObjStoreArchiveInline
+// via reflection so internal/storage keeps compiling against historical pinned
+// Rhiza releases used by scripts/test-rhiza-local-upgrade.sh.
+func setArchiveCodecOptions(config *rhiza.Config, compression, inline bool) error {
+	if !compression && !inline {
+		return nil
+	}
+	v := reflect.ValueOf(config).Elem()
+	compField := v.FieldByName("ObjStoreArchiveCompression")
+	inlineField := v.FieldByName("ObjStoreArchiveInline")
+	if !compField.IsValid() || !compField.CanSet() || !inlineField.IsValid() || !inlineField.CanSet() {
+		return fmt.Errorf("current Rhiza version does not support archive compression/inline options")
+	}
+	compField.SetBool(compression)
+	inlineField.SetBool(inline)
+	return nil
 }
 
 func localS3Durability(getenv func(string) string) (rhiza.ObjectStoreDurability, time.Duration, error) {

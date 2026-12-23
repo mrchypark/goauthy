@@ -37,7 +37,7 @@ cat >"$temp_dir/api-key-bootstrap.json" <<'EOF'
 EOF
 # The bootstrap secret is deliberately fixed for this isolated test cluster
 # and is removed with the cluster.
-docker build --tag "$GOAUTHY_IMAGE" "$root"
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" "$root"
 kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s
 created=true
 "$root/scripts/e2e-preflight.sh" kind-inotify --cluster "$KIND_CLUSTER"

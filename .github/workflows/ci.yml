@@ -173,7 +173,7 @@ jobs:
           sh scripts/race-shards.sh 1 > /dev/null
 
       - name: go vet
-        run: go vet -p=3 ./...
+        run: go vet -tags=s3,gcs -p=3 ./...
 
       - name: session-policy
         run: make test-e2e-session-policy
@@ -202,7 +202,7 @@ jobs:
               done
 
       - name: test
-        run: go test -timeout=60m -p 3 ./...
+        run: go test -tags=s3,gcs -timeout=60m -p 3 ./...
 
   race-plan:
     name: Race plan
@@ -289,7 +289,7 @@ jobs:
           set -f
           set -- $(cat "$RUNNER_TEMP/race-packages.txt")
           [ "$#" -gt 0 ]
-          go test -json -race -short -timeout=90m -p 3 "$@" | tee "$RUNNER_TEMP/race-shard-$SHARD.json"
+          go test -tags=s3,gcs -json -race -short -timeout=90m -p 3 "$@" | tee "$RUNNER_TEMP/race-shard-$SHARD.json"
       - name: Upload race timings
         if: always()
         uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882
@@ -314,7 +314,7 @@ jobs:
         timeout-minutes: 15
         run: sh scripts/test-init-local-s3.sh
       - name: Registered refresh shutdown integration -race
-        run: go test -race -tags=goauthy_integration ./cmd/goauthy -run '^TestRuntimeShutdownRegisteredRefresh$' -count=1 -timeout=120s
+        run: go test -race -tags=goauthy_integration,s3,gcs ./cmd/goauthy -run '^TestRuntimeShutdownRegisteredRefresh$' -count=1 -timeout=120s
 
   tests-race:
     name: Race tests

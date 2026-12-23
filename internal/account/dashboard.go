@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/mrchypark/goauthy/internal/branding"
 	"github.com/mrchypark/goauthy/internal/browser"
@@ -58,7 +59,16 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	session, token, ok := h.session(r)
+	var (
+		session browser.Session
+		token   string
+		ok      bool
+	)
+	if r.URL.Path == "/account" || r.URL.Path == "/account/data" {
+		session, token, ok = h.session(r)
+	} else {
+		session, token, ok = h.sessionReadOnly(r)
+	}
 	if !ok {
 		if r.URL.Path == "/account" && strings.Contains(r.Header.Get("Accept"), "text/html") {
 			issuer, _ := url.Parse(h.issuer)
@@ -68,25 +78,18 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		unauthorized(w)
 		return
 	}
-	var profile identity.AccountProfile
-	var passkeyOnly bool
-	var err error
-	if r.URL.Path == "/account/data" {
-		profile, passkeyOnly, err = h.identity.AccountDataBySubject(r.Context(), session.Subject)
-	} else {
-		profile, err = h.identity.AccountProfileBySubject(r.Context(), session.Subject)
-	}
-	if err != nil {
-		if errors.Is(err, identity.ErrInactiveSubject) && !errors.Is(err, identity.ErrAccountDataMode) {
-			unauthorized(w)
-		} else {
-			http.Error(w, "Account unavailable", http.StatusServiceUnavailable)
-		}
-		return
-	}
 	issuer, _ := url.Parse(h.issuer)
 	base := strings.TrimRight(issuer.Path, "/")
 	if r.URL.Path == "/account/data" {
+		profile, passkeyOnly, err := h.identity.AccountDataBySubject(r.Context(), session.Subject)
+		if err != nil {
+			if errors.Is(err, identity.ErrInactiveSubject) && !errors.Is(err, identity.ErrAccountDataMode) {
+				unauthorized(w)
+			} else {
+				http.Error(w, "Account unavailable", http.StatusServiceUnavailable)
+			}
+			return
+		}
 		csrf, err := browser.DeriveCSRFToken(token)
 		if err != nil {
 			unauthorized(w)
@@ -134,16 +137,31 @@ func (h *Handler) Dashboard(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Language", language)
 		w.Header().Add("Vary", "Accept-Language")
 		w.Header().Add("Vary", "Cookie")
-		admin, err := h.isAdminResult(r.Context(), session.Subject)
-		isAdmin := err == nil && admin
-		brand := branding.Brand{Name: "GoAuthy"}
+		var (
+			admin    bool
+			adminErr error
+			brand    = branding.Brand{Name: "GoAuthy"}
+			brandErr error
+			wg       sync.WaitGroup
+		)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			admin, adminErr = h.isAdminResult(r.Context(), session.Subject)
+		}()
 		if h.brand != nil {
-			brand, err = h.brand(r.Context())
-			if err != nil {
-				http.Error(w, "Brand unavailable", http.StatusServiceUnavailable)
-				return
-			}
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				brand, brandErr = h.brand(r.Context())
+			}()
 		}
+		wg.Wait()
+		if brandErr != nil {
+			http.Error(w, "Brand unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		isAdmin := adminErr == nil && admin
 		_ = dashboardTemplate.Execute(w, struct {
 			BasePath, Language string
 			IsAdmin            bool

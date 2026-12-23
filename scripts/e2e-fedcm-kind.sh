@@ -11,7 +11,7 @@ kind get clusters | grep -Fx "$cluster" >/dev/null && { echo "refusing to use ex
 for offset in 0 1; do check_port=$((port + offset)); nc -z 127.0.0.1 "$check_port" >/dev/null 2>&1 && { echo "E2E host port $check_port is already in use; choose E2E_PORT" >&2; exit 1; }; done
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$temp/tls.key" -out "$temp/tls.crt" -days 1 -subj /CN=localhost -addext subjectAltName=DNS:localhost >/dev/null 2>&1
 printf '%s\n' '{"client_origins":{"rp-client":"https://rp.example.test"},"login_url":"/auth/login"}' >"$temp/fedcm.json"
-docker build --tag "$image" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$image" .
 kind create cluster --name "$cluster" --wait 120s; created=true
 ./scripts/e2e-preflight.sh kind-inotify --cluster "$cluster"
 kind load docker-image "$image" --name "$cluster"
