@@ -2249,8 +2249,9 @@ func browserAdministrator(rbacStore *rbac.Store, browserStore *browser.Store, id
 			w.WriteHeader(http.StatusUnauthorized)
 			return false
 		}
+		// LoadSessionForPeer enforces activeSessionSubjectSQL (disabled=0 and unexpired).
 		session, err := browserStore.LoadSessionForPeer(r.Context(), cookie.Value, browser.PeerIPFromContext(r.Context()))
-		if err != nil || !session.Authenticated() || identityStore.ValidateSubject(r.Context(), session.Subject) != nil {
+		if err != nil || !session.Authenticated() {
 			w.WriteHeader(http.StatusUnauthorized)
 			return false
 		}

@@ -411,6 +411,15 @@ func (s *ThemeStore) deleteAuthorized(ctx context.Context, clientID string, keys
 	return nil
 }
 
+func stylesheetURLFor(clientID string, theme Theme) string {
+	digest := sha256.Sum256([]byte(theme.CSS()))
+	version := binary.BigEndian.Uint64(digest[:8]) & ((1 << 63) - 1)
+	if clientID == "" {
+		return "/auth/v1/branding/theme/" + strconv.FormatUint(version, 10)
+	}
+	return "/auth/v1/theme/" + url.PathEscape(clientID) + "/" + strconv.FormatUint(version, 10)
+}
+
 // StylesheetURL versions the public CSS URL by the effective stylesheet. This
 // also invalidates built-in defaults when a new binary changes their CSS.
 func (s *ThemeStore) StylesheetURL(ctx context.Context, clientID string) (string, error) {
@@ -424,10 +433,5 @@ func (s *ThemeStore) StylesheetURL(ctx context.Context, clientID string) (string
 	if err != nil {
 		return "", err
 	}
-	digest := sha256.Sum256([]byte(theme.CSS()))
-	version := binary.BigEndian.Uint64(digest[:8]) & ((1 << 63) - 1)
-	if clientID == "" {
-		return "/auth/v1/branding/theme/" + strconv.FormatUint(version, 10), nil
-	}
-	return "/auth/v1/theme/" + url.PathEscape(clientID) + "/" + strconv.FormatUint(version, 10), nil
+	return stylesheetURLFor(clientID, theme), nil
 }

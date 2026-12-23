@@ -1325,6 +1325,9 @@ func (s *Store) forceMFA(client fosite.Client) bool {
 }
 
 func (s *Server) parseAuthorizationRequest(r *http.Request) (fosite.AuthorizeRequester, error) {
+	if _, ok := r.Context().Value(managedClientSnapshotsKey{}).(map[string]fosite.Client); !ok {
+		r = r.WithContext(context.WithValue(r.Context(), managedClientSnapshotsKey{}, make(map[string]fosite.Client)))
+	}
 	if err := r.ParseForm(); err != nil {
 		return fosite.NewAuthorizeRequest(), fosite.ErrInvalidRequest.WithHint("invalid authorization request")
 	}
@@ -1555,31 +1558,51 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 		}
 		authTime, authMethod = tableAuth.authTime, tableAuth.method
 	}
-	policy, policySet, err := s.clientGroupPolicy(r.Context(), authorizeRequest.GetClient().GetID())
-	if err != nil {
+	issueContext := r.Context()
+	var (
+		policy    ClientGroupPolicy
+		policySet bool
+		policyErr error
+		custom    customClaimsSnapshot
+		customErr error
+		wg        sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		policy, policySet, policyErr = s.clientGroupPolicy(issueContext, authorizeRequest.GetClient().GetID())
+	}()
+	go func() {
+		defer wg.Done()
+		custom, customErr = s.currentCustomClaims(issueContext, subject, authorizeRequest.GetGrantedScopes())
+	}()
+	wg.Wait()
+	if policyErr != nil {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
 		return
 	}
-	issueContext := r.Context()
-	principal := PrincipalClaims{}
-	custom, customErr := s.currentCustomClaims(issueContext, subject, authorizeRequest.GetGrantedScopes())
 	if customErr != nil {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
 		return
 	}
-	if custom.enabled {
+	principal := PrincipalClaims{}
+	principalLoaded := false
+	if custom.enabled || (policySet && policy.Prefix != "") {
 		principal, err = s.currentPrincipal(issueContext, subject)
 		if err != nil {
 			s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
 			return
 		}
+		principalLoaded = true
 	}
 	if policySet {
 		if policy.Prefix != "" {
-			principal, err = s.currentPrincipal(issueContext, subject)
-			if err != nil {
-				s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
-				return
+			if !principalLoaded {
+				principal, err = s.currentPrincipal(issueContext, subject)
+				if err != nil {
+					s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrServerError)
+					return
+				}
 			}
 			if err := enforceClientGroupPolicy(principal, policy); err != nil {
 				s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)

@@ -797,12 +797,13 @@ func (h *Handler) FedCMLanding(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) fedCMGet(w http.ResponseWriter, r *http.Request) {
-	if current, token, ok := h.session(r); ok && current.Authenticated() {
-		if _, err := h.identity.UserBySubject(r.Context(), current.Subject); current.PeerIP == "" || err != nil || h.fedcmForceMFA && current.AuthenticationMethod != "mfa" {
+	initial, initialToken, initialOK := h.sessionReadOnly(r)
+	if initialOK && initial.Authenticated() {
+		if _, err := h.identity.UserBySubject(r.Context(), initial.Subject); initial.PeerIP == "" || err != nil || h.fedcmForceMFA && initial.AuthenticationMethod != "mfa" {
 			http.Error(w, "Invalid login request", http.StatusForbidden)
 			return
 		}
-		if err := h.setFedCMSessionCookie(w, token, current.ExpiresAt); err != nil {
+		if err := h.setFedCMSessionCookie(w, initialToken, initial.ExpiresAt); err != nil {
 			http.Error(w, http.StatusText(http.StatusInternalServerError), http.StatusInternalServerError)
 			return
 		}
@@ -814,23 +815,21 @@ func (h *Handler) fedCMGet(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid login request", http.StatusBadRequest)
 		return
 	}
-	var session browser.IssuedSession
-	if current, token, ok := h.session(r); ok && !current.Authenticated() && current.PeerIP != "" {
-		session = browser.IssuedSession{Session: current, Token: token}
-	} else {
-		var err error
-		session, err = h.browser.CreateInitSession(r.Context(), h.now().Add(interactionLifetime), peerIP)
-		if err != nil {
-			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
-			return
-		}
-	}
 	requestID, err := newFedCMRequestID()
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
 	}
-	interaction, err := h.browser.CreateAuthorizationInteraction(r.Context(), session.Token, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
+	var (
+		session     browser.IssuedSession
+		interaction browser.IssuedAuthorizationInteraction
+	)
+	if initialOK && !initial.Authenticated() && initial.PeerIP != "" {
+		session = browser.IssuedSession{Session: initial, Token: initialToken}
+		interaction, err = h.browser.CreateAuthorizationInteraction(r.Context(), session.Token, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
+	} else {
+		session, interaction, err = h.browser.CreateInitSessionWithAuthorizationInteraction(r.Context(), peerIP, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
+	}
 	if err != nil {
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return

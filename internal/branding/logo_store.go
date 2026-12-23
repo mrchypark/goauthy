@@ -441,3 +441,93 @@ func (s *ClientLogoStore) deleteDarkAuthorized(ctx context.Context, clientID str
 	}
 	return nil
 }
+
+type brandAssetTimestamps struct {
+	lightUpdated   int64
+	hasLight       bool
+	darkUpdated    int64
+	hasDark        bool
+	faviconUpdated int64
+	hasFavicon     bool
+}
+
+// brandAssetMetadata fetches only updated timestamps (never BLOB data) for
+// Brand() URL construction in a single linearizable query.
+func (s *ClientLogoStore) brandAssetMetadata(ctx context.Context, clientID string) (brandAssetTimestamps, error) {
+	var meta brandAssetTimestamps
+	if s == nil || storage.IsNilDatabase(s.db) {
+		return meta, nil
+	}
+	var sqlQuery string
+	var args []any
+	if clientID == "" {
+		sqlQuery = `SELECT
+			(SELECT updated FROM global_brand_logos WHERE client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1),
+			(SELECT updated FROM brand_dark_logos WHERE scope='global' AND client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1),
+			(SELECT updated FROM global_brand_logos WHERE client_id=? AND res='favicon' LIMIT 1)`
+		args = []any{GlobalBrandID, GlobalBrandID, GlobalBrandID}
+	} else {
+		if !validClientID(clientID) {
+			return meta, nil
+		}
+		clientLight := `SELECT updated FROM client_logos WHERE client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`
+		if clientID == GlobalBrandID {
+			clientLight = `SELECT updated FROM (` + clientLight + `) WHERE EXISTS(SELECT 1 FROM branding_legacy_resolution WHERE singleton=1)`
+		}
+		clientDark := `SELECT updated FROM brand_dark_logos WHERE scope='client' AND client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`
+		globalLight := `SELECT updated FROM global_brand_logos WHERE client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`
+		globalDark := `SELECT updated FROM brand_dark_logos WHERE scope='global' AND client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`
+		clientFav := `SELECT updated FROM client_logos WHERE client_id=? AND res='favicon' LIMIT 1`
+		sqlQuery = `SELECT
+			(` + clientLight + `),
+			(` + globalLight + `),
+			(` + clientDark + `),
+			(` + globalDark + `),
+			(` + clientFav + `)`
+		args = []any{clientID, GlobalBrandID, clientID, GlobalBrandID, clientID}
+	}
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: sqlQuery, Args: args, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return meta, err
+	}
+	if len(result.Rows) == 0 {
+		return meta, nil
+	}
+	row := result.Rows[0]
+	if clientID == "" {
+		if v, ok := row[0].(int64); ok {
+			meta.lightUpdated, meta.hasLight = v, true
+		}
+		if v, ok := row[1].(int64); ok {
+			meta.darkUpdated, meta.hasDark = v, true
+		}
+		if v, ok := row[2].(int64); ok {
+			meta.faviconUpdated, meta.hasFavicon = v, true
+		}
+		return meta, nil
+	}
+	clientLightVal, hasClientLight := row[0].(int64)
+	globalLightVal, hasGlobalLight := row[1].(int64)
+	clientDarkVal, hasClientDark := row[2].(int64)
+	globalDarkVal, hasGlobalDark := row[3].(int64)
+	if hasClientLight {
+		meta.lightUpdated, meta.hasLight = clientLightVal, true
+		// Never mix a client's custom light logo with the global dark logo.
+		if hasClientDark {
+			meta.darkUpdated, meta.hasDark = clientDarkVal, true
+		}
+	} else {
+		if hasGlobalLight {
+			meta.lightUpdated, meta.hasLight = globalLightVal, true
+		}
+		if hasClientDark {
+			meta.darkUpdated, meta.hasDark = clientDarkVal, true
+		} else if hasGlobalDark {
+			meta.darkUpdated, meta.hasDark = globalDarkVal, true
+		}
+	}
+	if v, ok := row[4].(int64); ok {
+		meta.faviconUpdated, meta.hasFavicon = v, true
+	}
+	return meta, nil
+}

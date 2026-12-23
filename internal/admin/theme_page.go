@@ -715,7 +715,7 @@ func (u *UI) renderThemeEditor(w http.ResponseWriter, r *http.Request, clientID 
 	if !isGlobal {
 		brandID = clientID
 	}
-	brand, err := u.themes.Brand(r.Context(), u.logos, brandID)
+	brand, err := u.themes.BrandWithTheme(r.Context(), u.logos, brandID, theme)
 	if err != nil {
 		http.Error(w, "Brand unavailable", http.StatusServiceUnavailable)
 		return
@@ -1232,7 +1232,7 @@ func (u *UI) handleThemePreview(w http.ResponseWriter, r *http.Request) {
 	if !themeHasLanguage(theme, lang) {
 		lang = "en"
 	}
-	brand, err := u.themes.Brand(r.Context(), u.logos, clientID)
+	brand, err := u.themes.BrandWithTheme(r.Context(), u.logos, clientID, theme)
 	if err != nil {
 		http.Error(w, "Preview unavailable", http.StatusServiceUnavailable)
 		return

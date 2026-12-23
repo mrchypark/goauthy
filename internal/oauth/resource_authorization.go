@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	"github.com/mrchypark/goauthy/internal/clients"
 	"github.com/mrchypark/rhiza"
@@ -170,11 +171,38 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 	if !ok || session.Extra != nil && session.Extra["act"] != nil {
 		return reject("actor_claim", nil)
 	}
-	if err := s.store.validateTokenAccounts(r.Context(), request); err != nil {
-		return reject("token_accounts", err)
+	clientID, subject := request.GetClient().GetID(), request.GetSession().GetSubject()
+	needMFA := connectionUse && s.store.forceMFA(request.GetClient())
+	var (
+		accountErr error
+		mfaOK      bool
+		mfaErr     error
+		policy     ClientGroupPolicy
+		policySet  bool
+		policyErr  error
+		wg         sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		accountErr = s.store.validateTokenAccounts(r.Context(), request)
+	}()
+	go func() {
+		defer wg.Done()
+		policy, policySet, policyErr = s.clientGroupPolicy(r.Context(), clientID)
+	}()
+	if needMFA {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			mfaOK, mfaErr = s.hasConnectionUseMFA(r.Context(), request, session)
+		}()
 	}
-	if connectionUse && s.store.forceMFA(request.GetClient()) {
-		mfaOK, mfaErr := s.hasConnectionUseMFA(r.Context(), request, session)
+	wg.Wait()
+	if accountErr != nil {
+		return reject("token_accounts", accountErr)
+	}
+	if needMFA {
 		if mfaErr != nil {
 			return reject("force_mfa_lookup", mfaErr)
 		}
@@ -182,10 +210,8 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 			return reject("force_mfa", nil)
 		}
 	}
-	clientID, subject := request.GetClient().GetID(), request.GetSession().GetSubject()
-	policy, policySet, err := s.clientGroupPolicy(r.Context(), clientID)
-	if err != nil {
-		return reject("client_group_policy", err)
+	if policyErr != nil {
+		return reject("client_group_policy", policyErr)
 	}
 	if policySet && policy.Prefix != "" {
 		principal, principalErr := s.currentPrincipal(r.Context(), subject)
