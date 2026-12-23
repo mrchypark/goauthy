@@ -28,7 +28,7 @@ func TestContainerReleaseInjectsOpenAPIVersion(t *testing.T) {
 	for _, want := range []string{
 		`goauthy_version="sha-${sha:0:12}"`,
 		`echo "goauthy_version=$goauthy_version" >> "$GITHUB_OUTPUT"`,
-		`GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}`,
+		`GOAUTHY_VERSION=${{ needs.resolve.outputs.goauthy_version }}`,
 	} {
 		if !strings.Contains(string(publish), want) {
 			t.Fatalf("publish workflow missing %q", want)
