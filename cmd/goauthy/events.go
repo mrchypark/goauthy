@@ -126,6 +126,6 @@ func recordTokenIssued(ctx context.Context, db storage.Database, users *identity
 	if err != nil {
 		return err
 	}
-	_, err = storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: operation, Statements: []rhiza.SQLStatement{statement}})
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), db, rhiza.ExecuteRequest{RequestID: operation, Statements: []rhiza.SQLStatement{statement}})
 	return err
 }

@@ -248,7 +248,7 @@ func (w Worker) claim(ctx context.Context, now, leaseUntil time.Time) (delivery,
 	if err != nil {
 		return delivery{}, false, err
 	}
-	response, err := storage.Execute(ctx, w.DB, rhiza.ExecuteRequest{RequestID: "backchannel-claim/" + requestID, SQL: `UPDATE oidc_backchannel_deliveries
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), w.DB, rhiza.ExecuteRequest{RequestID: "backchannel-claim/" + requestID, SQL: `UPDATE oidc_backchannel_deliveries
 		SET lease_token = ?, lease_until_unix_ms = ?
 		WHERE event_id = ? AND client_id = ? AND delivered_at_unix_ms IS NULL AND failed_at_unix_ms IS NULL
 			AND next_attempt_at_unix_ms <= ? AND (lease_until_unix_ms IS NULL OR lease_until_unix_ms <= ?)`,

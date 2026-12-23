@@ -473,7 +473,7 @@ func (r *scimRuntime) recordGroupProjectionFailure(ctx context.Context, provider
 	}
 	// The request id stays within Rhiza's 64 byte limit and is unique per pass,
 	// while the event id keeps the durable record itself stable.
-	_, err = storage.Execute(ctx, r.outbox.DB, rhiza.ExecuteRequest{RequestID: "sp/" + event.ID + "/" + strconv.FormatInt(now.UnixMilli(), 10), Statements: []rhiza.SQLStatement{statement}})
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), r.outbox.DB, rhiza.ExecuteRequest{RequestID: "sp/" + event.ID + "/" + strconv.FormatInt(now.UnixMilli(), 10), Statements: []rhiza.SQLStatement{statement}})
 	return err
 }
 
