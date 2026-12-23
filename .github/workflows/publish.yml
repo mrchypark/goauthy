@@ -78,7 +78,9 @@ jobs:
             RELEASE_TAG=$(gh api "repos/$REPOSITORY/tags?per_page=100" --jq "[.[] | select(.commit.sha == \"$sha\" and (.name | test(\"^v(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)$\")))] | .[0].name // \"\"")
           fi
           tags="$IMAGE:sha-$sha"
+          s3_tags="$IMAGE:sha-$sha-s3"
           gcs_tags="$IMAGE:sha-$sha-gcs"
+          az_tags="$IMAGE:sha-$sha-az"
           if [ -n "$RELEASE_TAG" ]; then
             if ! [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
               echo "::error::Release tag must be vMAJOR.MINOR.PATCH"
@@ -89,14 +91,18 @@ jobs:
               echo "::error::Release tag does not point at the verified source SHA"
               exit 1
             fi
-            tags="$tags,$IMAGE:$RELEASE_TAG,$IMAGE:$RELEASE_TAG-s3"
+            tags="$tags,$IMAGE:$RELEASE_TAG"
+            s3_tags="$s3_tags,$IMAGE:$RELEASE_TAG-s3"
             gcs_tags="$gcs_tags,$IMAGE:$RELEASE_TAG-gcs"
+            az_tags="$az_tags,$IMAGE:$RELEASE_TAG-az"
             goauthy_version="${RELEASE_TAG#v}"
           else
             goauthy_version="sha-${sha:0:12}"
           fi
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          echo "s3_tags=$s3_tags" >> "$GITHUB_OUTPUT"
           echo "gcs_tags=$gcs_tags" >> "$GITHUB_OUTPUT"
+          echo "az_tags=$az_tags" >> "$GITHUB_OUTPUT"
           echo "version=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "goauthy_version=$goauthy_version" >> "$GITHUB_OUTPUT"
 
@@ -186,7 +192,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      - name: Build and push multi-arch image (s3 default)
+      - name: Build and push multi-arch image (no object store)
         id: push
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
         with:
@@ -194,6 +200,23 @@ jobs:
           push: true
           platforms: linux/amd64,linux/arm64
           tags: ${{ steps.source.outputs.tags }}
+          build-args: |
+            GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}
+            GOAUTHY_BUILD_TAGS=
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push multi-arch image (s3)
+        id: push_s3
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.source.outputs.s3_tags }}
           build-args: |
             GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}
             GOAUTHY_BUILD_TAGS=s3
@@ -214,6 +237,23 @@ jobs:
           build-args: |
             GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}
             GOAUTHY_BUILD_TAGS=gcs
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build and push multi-arch image (az)
+        id: push_az
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: ${{ steps.source.outputs.az_tags }}
+          build-args: |
+            GOAUTHY_VERSION=${{ steps.source.outputs.goauthy_version }}
+            GOAUTHY_BUILD_TAGS=azure
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
             org.opencontainers.image.revision=${{ steps.source.outputs.sha }}

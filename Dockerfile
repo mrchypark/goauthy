@@ -3,7 +3,7 @@ FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG GOAUTHY_VERSION=development
-ARG GOAUTHY_BUILD_TAGS=s3
+ARG GOAUTHY_BUILD_TAGS=
 ENV GOOS=$TARGETOS GOARCH=$TARGETARCH
 
 WORKDIR /src
@@ -63,7 +63,7 @@ USER 65532:65532
 ENTRYPOINT ["/goauthy-saas-oauth-fixture"]
 
 FROM build AS checkpoint-fault-build
-ARG GOAUTHY_BUILD_TAGS=s3
+ARG GOAUTHY_BUILD_TAGS=
 RUN CGO_ENABLED=0 go build -tags="${GOAUTHY_BUILD_TAGS}" -trimpath -ldflags='-s -w' -o /goauthy-checkpoint-fault ./cmd/goauthy-checkpoint-fault
 
 FROM scratch AS checkpoint-fault
@@ -74,7 +74,7 @@ ENTRYPOINT ["/goauthy-checkpoint-fault"]
 FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine AS journal-test-build
 ARG TARGETOS
 ARG TARGETARCH
-ARG GOAUTHY_BUILD_TAGS=s3
+ARG GOAUTHY_BUILD_TAGS=
 ENV GOOS=$TARGETOS GOARCH=$TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
