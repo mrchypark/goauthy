@@ -59,7 +59,7 @@ runner_id=$(docker create --network "container:$container_id" \
     printf "user = \"goauthy-init-test:%s\"\n" "$GOAUTHY_INIT_TEST_S3_SECRET" | curl --config - --fail --silent --show-error -X PUT --aws-sigv4 aws:amz:us-east-1:s3 "http://127.0.0.1:9000/goauthy-init-$GOAUTHY_INIT_TEST_S3_NONCE" >/dev/null
     if [ "$TEST_MODE" = --failure-control ]; then export GOAUTHY_INIT_TEST_S3_FAILURE_CONTROL=1; fi
     if [ "$TEST_MODE" = --skip-control ]; then unset GOAUTHY_INIT_TEST_S3_ENDPOINT; fi
-    go test -json -race ./cmd/goauthy-rhiza-init -run "$TEST_PATTERN" -count=1 -timeout=5m
+    go test -tags=s3,gcs -json -race ./cmd/goauthy-rhiza-init -run "$TEST_PATTERN" -count=1 -timeout=5m
   ')
 docker start -a "$runner_id" >"$work/results.json" &
 runner_pid=$!
