@@ -538,7 +538,7 @@ func (s *Store) loadSessionAndTouch(ctx context.Context, token string, peerIP *s
 	// Guard against changes since the read. Use the stored value so this
 	// statement stays identical across callers and legacy peer addresses.
 	touchArgs := []any{now.UnixMilli(), digest, now.UnixMilli(), idleCutoff, touchCutoff, now.UnixMilli(), session.PeerIP}
-	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	response, err := storage.Execute(rhiza.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: mutationID("session-touch-v2", digest, fmt.Sprint(now.UnixMilli())),
 		SQL:       touchSQL,
 		Args:      touchArgs,

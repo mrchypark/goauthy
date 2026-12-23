@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -267,8 +268,9 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 		config.ObjStorePrefix = prefix
 		config.ObjStoreDurability = rhiza.ObjectStoreDurabilityBeforeAck
 		config.ObjStoreBatchDelay = batchDelay
-		config.ObjStoreArchiveCompression = archiveCompression
-		config.ObjStoreArchiveInline = archiveInline
+		if err := setArchiveCodecOptions(&config, archiveCompression, archiveInline); err != nil {
+			return rhiza.Config{}, err
+		}
 		config.CheckpointInterval = checkpointInterval
 		return config, nil
 	}
@@ -306,10 +308,29 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 	config.ObjStoreDurability = durability
 	config.ObjStoreSyncInterval = syncInterval
 	config.ObjStoreBatchDelay = batchDelay
-	config.ObjStoreArchiveCompression = archiveCompression
-	config.ObjStoreArchiveInline = archiveInline
+	if err := setArchiveCodecOptions(&config, archiveCompression, archiveInline); err != nil {
+		return rhiza.Config{}, err
+	}
 	config.CheckpointInterval = checkpointInterval
 	return config, nil
+}
+
+// setArchiveCodecOptions sets ObjStoreArchiveCompression and ObjStoreArchiveInline
+// via reflection so internal/storage keeps compiling against historical pinned
+// Rhiza releases used by scripts/test-rhiza-local-upgrade.sh.
+func setArchiveCodecOptions(config *rhiza.Config, compression, inline bool) error {
+	if !compression && !inline {
+		return nil
+	}
+	v := reflect.ValueOf(config).Elem()
+	compField := v.FieldByName("ObjStoreArchiveCompression")
+	inlineField := v.FieldByName("ObjStoreArchiveInline")
+	if !compField.IsValid() || !compField.CanSet() || !inlineField.IsValid() || !inlineField.CanSet() {
+		return fmt.Errorf("current Rhiza version does not support archive compression/inline options")
+	}
+	compField.SetBool(compression)
+	inlineField.SetBool(inline)
+	return nil
 }
 
 func localS3Durability(getenv func(string) string) (rhiza.ObjectStoreDurability, time.Duration, error) {

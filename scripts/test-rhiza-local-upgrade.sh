@@ -103,7 +103,7 @@ if [ "$format" = 2 ]; then
 else
 consumer_rhiza_version=$(cd "$root" && go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)
 consumer_latticedb_version=$(cd "$root" && go list -m -f '{{.Version}}' github.com/mrchypark/latticedb-go)
-run go test ${race:+"$race"} -mod=readonly -p 1 -c -o "$work/consumer" ./cmd/goauthy-rhiza-init
+run go test -tags=s3,gcs ${race:+"$race"} -mod=readonly -p 1 -c -o "$work/consumer" ./cmd/goauthy-rhiza-init
 fi
 go version -m "$work/producer" | sed -n '/github.com\/mrchypark\/\(rhiza\|latticedb-go\)/p'
 go version -m "$work/consumer" | sed -n '/github.com\/mrchypark\/\(rhiza\|latticedb-go\)/p'
