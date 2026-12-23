@@ -352,7 +352,7 @@ func CleanupRetiredSigningKeys(ctx context.Context, db storage.Database, cutoff 
 	if len(pending.Rows) == 0 {
 		return nil
 	}
-	_, err = storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "oidc-key-cleanup/" + fmt.Sprint(cutoff.UnixMilli()), SQL: `DELETE FROM oidc_signing_keys WHERE state = 'retiring' AND retire_after_unix_ms < ?`, Args: []any{cutoff.UnixMilli()}})
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), db, rhiza.ExecuteRequest{RequestID: "oidc-key-cleanup/" + fmt.Sprint(cutoff.UnixMilli()), SQL: `DELETE FROM oidc_signing_keys WHERE state = 'retiring' AND retire_after_unix_ms < ?`, Args: []any{cutoff.UnixMilli()}})
 	return err
 }
 

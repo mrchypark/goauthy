@@ -87,7 +87,7 @@ func (h *Handler) EventsTest(w http.ResponseWriter, r *http.Request) {
 		h.unavailable(w)
 		return
 	}
-	result, err := storage.Execute(r.Context(), h.store.db, rhiza.ExecuteRequest{RequestID: operationID, SQL: statement.SQL, Args: statement.Args})
+	result, err := storage.Execute(storage.WithAsyncWrite(r.Context()), h.store.db, rhiza.ExecuteRequest{RequestID: operationID, SQL: statement.SQL, Args: statement.Args})
 	if err != nil {
 		h.unavailable(w)
 		return

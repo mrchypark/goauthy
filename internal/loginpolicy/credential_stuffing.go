@@ -69,7 +69,7 @@ func (s *Store) RecordAccountFailure(ctx context.Context, accountHash, ip string
 	if err != nil {
 		return AccountStatus{}, false, err
 	}
-	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: requestID,
 		SQL: `INSERT INTO login_account_ip_failures (key_digest, account_hash, ip_hash, window_start_unix_ms, expires_at_unix_ms)
 			VALUES (?, ?, ?, ?, ?)
@@ -106,8 +106,7 @@ func (s *Store) RecordAccountFailure(ctx context.Context, accountHash, ip string
 		}
 		lockedUntil := now.Add(AccountLockDuration)
 		status.LockedUntil = lockedUntil
-		_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-			RequestID: lockRequestID,
+		lockStmt := rhiza.SQLStatement{
 			SQL: `INSERT INTO login_account_locks (account_hash, locked_until_unix_ms, reason, created_at_unix_ms)
 				VALUES (?, ?, 'credential_stuffing', ?)
 				ON CONFLICT(account_hash) DO UPDATE SET
@@ -115,21 +114,20 @@ func (s *Store) RecordAccountFailure(ctx context.Context, accountHash, ip string
 					reason = CASE WHEN excluded.locked_until_unix_ms > login_account_locks.locked_until_unix_ms THEN excluded.reason ELSE login_account_locks.reason END,
 					created_at_unix_ms = CASE WHEN excluded.locked_until_unix_ms > login_account_locks.locked_until_unix_ms THEN excluded.created_at_unix_ms ELSE login_account_locks.created_at_unix_ms END`,
 			Args: []any{accountHash, lockedUntil.UnixMilli(), now.UnixMilli()},
+		}
+		statements := []rhiza.SQLStatement{lockStmt}
+		if eventRequestID, _ := randomRequestID("stuffing-event"); eventRequestID != "" {
+			event := eventlog.CredentialStuffingEvent(eventRequestID, accountHash, ip, int64(status.DistinctIPs), now)
+			if stmt, stmtErr := event.Statement("1=1"); stmtErr == nil {
+				statements = append(statements, stmt)
+			}
+		}
+		_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+			RequestID:  lockRequestID,
+			Statements: statements,
 		})
 		if err != nil {
 			return AccountStatus{}, false, err
-		}
-
-		// Emit security event.
-		eventRequestID, _ := randomRequestID("stuffing-event")
-		if eventRequestID != "" {
-			event := eventlog.CredentialStuffingEvent(eventRequestID, accountHash, ip, int64(status.DistinctIPs), now)
-			if stmt, err := event.Statement("1=1"); err == nil {
-				storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-					RequestID:  eventRequestID,
-					Statements: []rhiza.SQLStatement{stmt},
-				})
-			}
 		}
 	}
 

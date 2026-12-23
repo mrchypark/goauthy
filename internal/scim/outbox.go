@@ -540,7 +540,7 @@ func (o *Outbox) claim(ctx context.Context, now time.Time, stateContexts ...cont
 	if err != nil {
 		return Job{}, false, err
 	}
-	response, err := storage.Execute(ctx, o.DB, rhiza.ExecuteRequest{RequestID: o.mutationID("sco/c", c.jobID, lease, fmt.Sprint(now.UnixMilli())), SQL: `UPDATE scim_user_outbox SET status='processing',attempts=attempts+1,lease_token=?,lease_until_unix_ms=?,updated_at_unix_ms=?
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{RequestID: o.mutationID("sco/c", c.jobID, lease, fmt.Sprint(now.UnixMilli())), SQL: `UPDATE scim_user_outbox SET status='processing',attempts=attempts+1,lease_token=?,lease_until_unix_ms=?,updated_at_unix_ms=?
 		WHERE job_id=? AND attempts < ? AND ((status='pending' AND next_attempt_at_unix_ms <= ?) OR (status='processing' AND lease_until_unix_ms <= ?)) AND ` + claimableUserSQL(), Args: []any{lease, now.Add(o.LeaseDuration).UnixMilli(), now.UnixMilli(), c.jobID, int64(o.MaxAttempts), now.UnixMilli(), now.UnixMilli()}})
 	if err != nil {
 		return Job{}, false, err
@@ -589,7 +589,7 @@ func (o *Outbox) deadLetterExpired(ctx context.Context, c outboxCandidate, now t
 		return rhiza.ExecuteResponse{}, err
 	}
 	stmt := rhiza.SQLStatement{SQL: `UPDATE scim_user_outbox SET status='dead',lease_token=NULL,lease_until_unix_ms=NULL,last_error='maximum attempts reached',completed_at_unix_ms=?,updated_at_unix_ms=? WHERE ` + where, Args: append([]any{now.UnixMilli(), now.UnixMilli()}, args...)}
-	return storage.Execute(ctx, o.DB, rhiza.ExecuteRequest{RequestID: requestID, Statements: []rhiza.SQLStatement{event, stmt}})
+	return storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{RequestID: requestID, Statements: []rhiza.SQLStatement{event, stmt}})
 }
 
 // claimableUserSQL deliberately permits group and deletion work. A live-user
@@ -649,7 +649,7 @@ func (o *Outbox) finish(ctx context.Context, job Job, now time.Time, success, pe
 		}
 		request.Statements = []rhiza.SQLStatement{event, request.Statements[0]}
 	}
-	response, err := storage.Execute(ctx, o.DB, request)
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, request)
 	if response.ErrorCode == rhiza.MutationErrorCodePreconditionFailed {
 		return ErrOutboxLease
 	}

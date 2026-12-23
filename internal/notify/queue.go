@@ -151,7 +151,7 @@ func (q *RhizaQueue) Claim(ctx context.Context, target string, now time.Time, li
 	// threshold affects queued rows through this predicate; explicit Test events
 	// stay deliverable at every threshold.
 	req := rhiza.ExecuteRequest{RequestID: "notify-claim/" + tok, SQL: `UPDATE event_notification_deliveries SET lease_token=?,lease_until_unix_ms=?,attempts=attempts+1 WHERE rowid IN (SELECT d.rowid FROM event_notification_deliveries d WHERE d.target=? AND d.delivered_at_unix_ms IS NULL AND d.next_attempt_at_unix_ms<=? AND (d.lease_until_unix_ms IS NULL OR d.lease_until_unix_ms<?) AND (d.typ='Test' OR d.level>=(SELECT level FROM event_notification_targets WHERE target=d.target)) ORDER BY d.timestamp,d.event_id LIMIT ?)`, Args: []any{tok, until, target, now.UnixMilli(), now.UnixMilli(), int64(limit)}}
-	if _, err := storage.Execute(ctx, q.DB, req); err != nil {
+	if _, err := storage.Execute(storage.WithAsyncWrite(ctx), q.DB, req); err != nil {
 		return nil, err
 	}
 	r, err := q.DB.Query(ctx, rhiza.QueryRequest{SQL: `SELECT event_id,timestamp,level,typ,ip,data,text,attempts,lease_token FROM event_notification_deliveries WHERE target=? AND lease_token=?`, Args: []any{target, tok}, Consistency: rhiza.ConsistencyLinearizable})
@@ -192,7 +192,7 @@ func (q *RhizaQueue) Cleanup(ctx context.Context, now time.Time, retention time.
 	}
 	leaseDeadline := now.UTC().UnixMilli()
 	cutoff := now.UTC().Add(-retention).UnixMilli()
-	response, err := storage.Execute(ctx, q.DB, rhiza.ExecuteRequest{
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), q.DB, rhiza.ExecuteRequest{
 		RequestID: "notify-cleanup/" + base64.RawURLEncoding.EncodeToString(nonce[:]),
 		SQL: `DELETE FROM event_notification_deliveries WHERE rowid IN (
 			SELECT d.rowid FROM event_notification_deliveries d
