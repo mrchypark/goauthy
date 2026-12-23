@@ -379,6 +379,13 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	if raw := os.Getenv("GOAUTHY_FEDERATED_DETERMINISTIC_SUBJECT"); raw != "" {
+		enabled, err := strconv.ParseBool(raw)
+		if err != nil {
+			return fmt.Errorf("GOAUTHY_FEDERATED_DETERMINISTIC_SUBJECT: %w", err)
+		}
+		identityStore.SetDeterministicFederatedSubject(enabled)
+	}
 	webIDHandler, err := webid.NewHandler(issuer, identityStore)
 	if err != nil {
 		return fmt.Errorf("configure WebID handler: %w", err)

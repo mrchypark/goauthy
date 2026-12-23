@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -144,7 +145,19 @@ type Store struct {
 	tombstoneProvidersMu     sync.Mutex
 	tombstoneProviders       []SCIMTombstoneProvider
 	tombstoneProvidersFrozen bool
-	metrics                  *metrics.Registry
+	metrics                       *metrics.Registry
+	deterministicFederatedSubject atomic.Bool
+}
+
+// SetDeterministicFederatedSubject enables deterministic local subject
+// derivation for newly onboarded federated identities (keyed by
+// provider issuer/client namespace + upstream subject). When disabled (the
+// default), CreateFederatedIdentity generates a random 32-byte subject.
+func (s *Store) SetDeterministicFederatedSubject(enabled bool) {
+	if s == nil {
+		return
+	}
+	s.deterministicFederatedSubject.Store(enabled)
 }
 
 type User struct {

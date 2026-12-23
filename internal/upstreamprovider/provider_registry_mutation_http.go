@@ -100,10 +100,16 @@ func (h *RegistryHandler) CreateProvider(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	providerID, err := GenerateProviderID()
-	if err != nil {
-		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
-		return
+	var providerID string
+	var err error
+	if req.ID != nil {
+		providerID = *req.ID
+	} else {
+		providerID, err = GenerateProviderID()
+		if err != nil {
+			http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+			return
+		}
 	}
 	requestID, err := providerMutationRequestID("create", providerID)
 	if err != nil {

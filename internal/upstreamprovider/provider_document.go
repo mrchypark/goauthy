@@ -58,6 +58,7 @@ var (
 // ProviderRequest is the pinned v0.36.2 create/update DTO. ID is generated
 // by the persisted entity and is therefore intentionally absent here.
 type ProviderRequest struct {
+	ID                    *string          `json:"id,omitempty"`
 	Name                  string           `json:"name"`
 	Typ                   AuthProviderType `json:"typ"`
 	Enabled               bool             `json:"enabled"`
@@ -111,6 +112,9 @@ func (r *ProviderRequest) UnmarshalJSON(data []byte) error {
 // ProviderRequest. Endpoint reachability and protocol-specific checks belong
 // to the endpoint/runtime layer, just as they do in the source API handler.
 func (r ProviderRequest) Validate() error {
+	if r.ID != nil && !ValidProviderID(*r.ID) {
+		return invalidProviderField("id")
+	}
 	if !providerNamePattern.MatchString(r.Name) {
 		return invalidProviderField("name")
 	}
