@@ -411,9 +411,10 @@ func (s *Store) CreatePasswordMFASession(ctx context.Context, subject string, pa
 // PasswordInteraction binds the one-time login to the exact request validated
 // by the handler. A digest alone cannot prove the stored payload is unchanged.
 type PasswordInteraction struct {
-	Digest    string
-	RequestID string
-	Payload   []byte
+	Digest        string
+	RequestID     string
+	Payload       []byte
+	SuccessMeanMs int64
 }
 
 // CompletePasswordLogin consumes the interaction and replaces its initialization
@@ -476,6 +477,17 @@ func (s *Store) createPasswordAuthenticationSession(ctx context.Context, subject
 		rhiza.SQLStatement{SQL: `UPDATE browser_sessions SET revoked_at_unix_ms = COALESCE(revoked_at_unix_ms, ?) WHERE token_digest = ? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms > ? AND subject = '' AND auth_method = '' AND peer_ip = ?`, Args: []any{now.UnixMilli(), oldDigest, now.UnixMilli(), peerIP}, ExpectedRowsAffected: &one},
 		rhiza.SQLStatement{SQL: LoginRecordSQL, Args: []any{subject, digest, now.UnixMilli(), now.UnixMilli()}, ExpectedRowsAffected: &one},
 	)
+	if interaction != nil && interaction.SuccessMeanMs > 0 {
+		mean := interaction.SuccessMeanMs
+		if mean > 30000 {
+			mean = 30000
+		}
+		statements = append(statements, rhiza.SQLStatement{
+			SQL: `INSERT INTO login_timing (id,success_mean_unix_ms) VALUES (1, ?)
+				ON CONFLICT(id) DO UPDATE SET success_mean_unix_ms = (login_timing.success_mean_unix_ms + excluded.success_mean_unix_ms) / 2`,
+			Args: []any{mean},
+		})
+	}
 	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
 		RequestID:  mutationID("password-session-create", digest),
 		Statements: statements,

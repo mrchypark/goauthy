@@ -287,6 +287,9 @@ func (s *Store) Commit(ctx context.Context) error {
 			}
 		}
 	}
+	if stmt, ok := tokenIssuedStatementFrom(ctx); ok {
+		tx.statements = append(tx.statements, stmt)
+	}
 	tx.done = true
 	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: tx.requestID, Statements: tx.statements})
 	if err != nil {
@@ -1526,6 +1529,11 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 		}
 		statements = append(statements, rhiza.SQLStatement{SQL: `INSERT OR IGNORE INTO oidc_session_clients(sid,client_id,logout_uri,allow_private,allow_http,created_at_unix_ms)
 		 SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM oauth_access_tokens WHERE signature=? AND request_id=? AND client_id=?) AND EXISTS(SELECT 1 FROM oauth_token_requests WHERE signature=?)`, Args: []any{sid, request.GetClient().GetID(), logoutURI, allowPrivate, allowHTTP, s.now().UTC().UnixMilli(), signature, request.GetID(), request.GetClient().GetID(), signature}})
+	}
+	if tx == nil {
+		if stmt, ok := tokenIssuedStatementFrom(ctx); ok {
+			statements = append(statements, stmt)
+		}
 	}
 	if clientCredentialsGuarded {
 		// Batch cleanup and guarded issuance into a single before-ack commit on

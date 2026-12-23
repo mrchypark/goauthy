@@ -826,8 +826,8 @@ func run() (err error) {
 		return err
 	}
 	if tokenEvents {
-		oauthServer.SetTokenIssued(func(ctx context.Context, flow, clientID, subject string) error {
-			return recordTokenIssued(ctx, db, identityStore, tokenEventLevel, flow, clientID, subject)
+		oauthServer.SetTokenIssuedStatement(func(ctx context.Context, flow, clientID, subject, email string) (rhiza.SQLStatement, bool, error) {
+			return recordTokenIssuedStatement(ctx, identityStore, tokenEventLevel, flow, clientID, subject, email)
 		})
 	}
 	// GA-FED-005: delivery is started for every configuration. Deliveries are

@@ -164,6 +164,7 @@ type AuthorizationRequest struct {
 type Server struct {
 	passwordLoginObserver                   func(http.ResponseWriter, *http.Request, string) error
 	tokenIssued                             func(context.Context, string, string, string) error
+	tokenIssuedStatement                    func(context.Context, string, string, string, string) (rhiza.SQLStatement, bool, error)
 	provider                                fosite.OAuth2Provider
 	store                                   *Store
 	accessTokens                            oauth2.AccessTokenStrategy
@@ -983,6 +984,27 @@ func (s *Server) TokenHandler() http.Handler {
 				return
 			}
 		}
+		tokenIssuedBatched := false
+		if s.tokenIssuedStatement != nil {
+			flow := r.PostForm.Get("grant_type")
+			switch flow {
+			case "authorization_code", "client_credentials", "password", TokenExchangeGrantType, DeviceGrantType:
+				if flow == DeviceGrantType {
+					flow = "device_code"
+				}
+				email := ""
+				if snap, ok := r.Context().Value(idTokenProfileContextKey{}).(idTokenProfileSnapshot); ok && snap.needed && snap.profile.Email != nil {
+					email = *snap.profile.Email
+				}
+				stmt, include, stmtErr := s.tokenIssuedStatement(r.Context(), flow, request.GetClient().GetID(), request.GetSession().GetSubject(), email)
+				if stmtErr != nil {
+					slog.Error("OAuth token-issued event preparation failed")
+				} else if include {
+					r = r.WithContext(context.WithValue(r.Context(), tokenIssuedEventContextKey{}, stmt))
+					tokenIssuedBatched = true
+				}
+			}
+		}
 		responseStarted = true
 		response, err := s.provider.NewAccessResponse(r.Context(), request)
 		if err != nil {
@@ -1019,8 +1041,10 @@ func (s *Server) TokenHandler() http.Handler {
 			}
 			response.SetExpiresIn(remaining)
 		}
-		if err := s.emitTokenIssued(r.Context(), r.PostForm.Get("grant_type"), request.GetClient().GetID(), request.GetSession().GetSubject()); err != nil {
-			slog.Error("OAuth token-issued event failed")
+		if !tokenIssuedBatched {
+			if err := s.emitTokenIssued(r.Context(), r.PostForm.Get("grant_type"), request.GetClient().GetID(), request.GetSession().GetSubject()); err != nil {
+				slog.Error("OAuth token-issued event failed")
+			}
 		}
 		if r.PostForm.Get("grant_type") == "password" && s.passwordLoginObserver != nil {
 			if err := s.passwordLoginObserver(sw, r, request.GetSession().GetSubject()); err != nil {

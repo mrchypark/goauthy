@@ -639,7 +639,7 @@ func (h *Handler) loginPassword(w http.ResponseWriter, r *http.Request, form log
 		http.Error(w, "Invalid login request", http.StatusForbidden)
 		return
 	}
-	auth, peerIP, started, ok := h.authenticatePassword(w, r, form.username, form.password)
+	auth, _, started, ok := h.authenticatePassword(w, r, form.username, form.password)
 	if !ok {
 		return
 	}
@@ -728,12 +728,19 @@ func (h *Handler) loginPassword(w http.ResponseWriter, r *http.Request, form log
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return
 	}
-	// A due timing sample must still run after consumption and before rotation.
-	var onConsumed func() error
+	// A due timing sample is batched directly into CompletePasswordLogin so
+	// ordinary password logins do not split into consume + timing + rotate commits.
 	if h.policy != nil && policySuccessDue(h.lastPolicySuccessMs.Load(), h.now().UTC().UnixMilli()) {
-		onConsumed = func() error { return h.recordSuccessfulAuthentication(r.Context(), peerIP, h.now().Sub(started), nil) }
+		mean := h.now().Sub(started).Milliseconds()
+		if mean < 1 {
+			mean = 1
+		}
+		if mean > 30000 {
+			mean = 30000
+		}
+		r = r.WithContext(context.WithValue(r.Context(), pendingSuccessMeanKey{}, mean))
 	}
-	h.completeAuthenticationWithInteraction(w, r, sessionToken, form.interaction, interaction, auth.Subject, "pwd", auth.PasswordGeneration, auth.AuthenticationGeneration, onConsumed)
+	h.completeAuthenticationWithInteraction(w, r, sessionToken, form.interaction, interaction, auth.Subject, "pwd", auth.PasswordGeneration, auth.AuthenticationGeneration, nil)
 }
 
 // renderOTPStepUp answers a successful password step of a forced-MFA client
@@ -1476,6 +1483,8 @@ func (h *Handler) completeAuthenticationWithInteraction(w http.ResponseWriter, r
 	h.finishAuthentication(w, r, sessionToken, digest, subject, authMethod, passwordGeneration, authenticationGeneration, onConsumed, consume, peerIP, interaction)
 }
 
+type pendingSuccessMeanKey struct{}
+
 // finishAuthentication re-resolves the current authorization request from the
 // loaded interaction, enforces the ForceMFA gate, consumes the one-time
 // interaction atomically, and rotates the session only after every fence passes.
@@ -1488,7 +1497,8 @@ func (h *Handler) finishAuthentication(w http.ResponseWriter, r *http.Request, s
 	// Only ordinary password proofs without an intervening callback can
 	// atomically consume the interaction while rotating the init session.
 	if authMethod == "pwd" && passwordGeneration > 0 && authenticationGeneration > 0 && onConsumed == nil && target.acceptsSubject(subject) && (target.approval == nil || target.approval.ParentSessionDigest == "") {
-		pending := &browser.PasswordInteraction{Digest: interactionDigest, RequestID: interaction.RequestID, Payload: interaction.Payload}
+		successMeanMs, _ := r.Context().Value(pendingSuccessMeanKey{}).(int64)
+		pending := &browser.PasswordInteraction{Digest: interactionDigest, RequestID: interaction.RequestID, Payload: interaction.Payload, SuccessMeanMs: successMeanMs}
 		h.completeLoginSession(w, r, sessionToken, subject, authMethod, passwordGeneration, authenticationGeneration, target, peerIP, nil, nil, pending)
 		return
 	}
@@ -1547,6 +1557,9 @@ func (h *Handler) completeBrowserAuthentication(w http.ResponseWriter, r *http.R
 		return browser.IssuedSession{}, false
 	}
 	if pending != nil && h.policy != nil {
+		if pending.SuccessMeanMs > 0 {
+			h.lastPolicySuccessMs.Store(h.now().UTC().UnixMilli())
+		}
 		// As in recordSuccessfulAuthentication, count the debounced skip.
 		h.recordAuthStage(r.Context(), metrics.AuthStagePolicySuccess, time.Now())
 	}
