@@ -66,7 +66,7 @@ func (s *Store) recordPasswordFailure(ctx context.Context, auth Authentication) 
 		return err
 	}
 	now := s.now().UTC().UnixMilli()
-	_, err = storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: mutationID("password-failure", auth.Subject, nonce), SQL: `UPDATE identity_users SET last_failed_login_at_unix_ms=MAX(COALESCE(last_failed_login_at_unix_ms,0),?),failed_login_attempts=COALESCE(failed_login_attempts,0)+1 WHERE subject=? AND password_generation=? AND disabled=0 AND (user_expires_at_unix_ms IS NULL OR user_expires_at_unix_ms>?) AND EXISTS(SELECT 1 FROM identity_authentication_modes m WHERE m.subject=identity_users.subject AND m.generation=?)`, Args: []any{now, auth.Subject, auth.PasswordGeneration, now, auth.AuthenticationGeneration}})
+	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: mutationID("password-failure", auth.Subject, nonce), SQL: `UPDATE identity_users SET last_failed_login_at_unix_ms=MAX(COALESCE(last_failed_login_at_unix_ms,0),?),failed_login_attempts=COALESCE(failed_login_attempts,0)+1 WHERE subject=? AND password_generation=? AND disabled=0 AND (user_expires_at_unix_ms IS NULL OR user_expires_at_unix_ms>?) AND EXISTS(SELECT 1 FROM identity_authentication_modes m WHERE m.subject=identity_users.subject AND m.generation=?)`, Args: []any{now, auth.Subject, auth.PasswordGeneration, now, auth.AuthenticationGeneration}})
 	// A changed credential/account makes this obsolete failure a no-op; the
 	// caller still returns the original generic authentication error.
 	return err
