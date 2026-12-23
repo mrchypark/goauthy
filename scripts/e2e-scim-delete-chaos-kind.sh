@@ -71,7 +71,7 @@ openssl req -new -newkey rsa:2048 -nodes -keyout "$temp_dir/fixture.key" -out "$
 openssl x509 -req -in "$temp_dir/fixture.csr" -CA "$temp_dir/ca.crt" -CAkey "$temp_dir/ca.key" -CAcreateserial -out "$temp_dir/fixture.crt" -days 1 -sha256 -copy_extensions copy >/dev/null 2>&1
 
 ./scripts/e2e-preflight.sh host-capacity
-docker build --tag "$GOAUTHY_IMAGE" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" .
 docker build --target scim-fixture --tag "$GOAUTHY_SCIM_FIXTURE_IMAGE" .
 docker build --target smtp-sink --tag "$GOAUTHY_SMTP_IMAGE" .
 kind create cluster --name "$KIND_CLUSTER" --wait 120s

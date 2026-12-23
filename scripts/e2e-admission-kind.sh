@@ -19,7 +19,7 @@ cleanup() {
 }
 trap cleanup 0 1 2 15
 e2e_port_lock_acquire
-docker build --tag "$GOAUTHY_IMAGE" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" .
 created=true
 kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s
 ./scripts/e2e-preflight.sh kind-inotify --cluster "$KIND_CLUSTER"

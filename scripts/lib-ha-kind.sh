@@ -46,7 +46,7 @@ ha_kind_cleanup() {
 }
 
 ha_kind_setup_cluster() {
-	docker build --tag "$GOAUTHY_IMAGE" "$root"
+	docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" "$root"
 	kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s
 	created=true
 	context=kind-$KIND_CLUSTER

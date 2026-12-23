@@ -35,7 +35,7 @@ for offset in 0 1 2 3 4 5; do
 	! nc -z 127.0.0.1 "$port" >/dev/null 2>&1 || { echo "E2E port $port is already in use" >&2; exit 1; }
 done
 
-docker build --tag "$GOAUTHY_IMAGE" "$root"
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" "$root"
 kind create cluster --name "$KIND_CLUSTER" --image "$KIND_NODE_IMAGE" --wait 120s
 created=true
 context=kind-$KIND_CLUSTER

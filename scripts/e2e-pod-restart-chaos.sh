@@ -48,7 +48,7 @@ fi
 cd "$root"
 ./scripts/e2e-preflight.sh host-capacity
 browser_phc=$(printf '%s\n' correct-horse-browser-staple | go run ./cmd/goauthy-password)
-docker build --tag "$image" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$image" .
 kind create cluster --name "$cluster" --wait 120s
 created=true
 ./scripts/e2e-preflight.sh kind-inotify --cluster "$cluster"

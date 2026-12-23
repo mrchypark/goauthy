@@ -33,7 +33,7 @@ if kind get clusters | grep -Fx "$cluster" >/dev/null; then
   exit 1
 fi
 ./scripts/e2e-preflight.sh host-capacity
-docker build --tag "$image" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$image" .
 kind create cluster --name "$cluster" --wait 120s
 created=true
 ./scripts/e2e-preflight.sh kind-inotify --cluster "$cluster"

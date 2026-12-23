@@ -58,7 +58,7 @@ openssl req -x509 -new -sha256 -key "$temp_dir/ca.key" -out "$temp_dir/ca.crt" -
 openssl req -new -newkey rsa:2048 -nodes -keyout "$temp_dir/goauthy.key" -out "$temp_dir/goauthy.csr" -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost' >/dev/null 2>&1
 openssl x509 -req -in "$temp_dir/goauthy.csr" -CA "$temp_dir/ca.crt" -CAkey "$temp_dir/ca.key" -CAcreateserial -out "$temp_dir/goauthy.crt" -days 1 -sha256 -copy_extensions copy >/dev/null 2>&1
 ./scripts/e2e-preflight.sh host-capacity
-docker build --tag "$GOAUTHY_IMAGE" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" .
 created=true
 kind create cluster --name "$cluster" --wait 120s
 ./scripts/e2e-preflight.sh kind-inotify --cluster "$cluster"

@@ -61,7 +61,7 @@ make_leaf goauthy 'DNS:localhost'
 make_leaf upstream-fixture 'DNS:localhost,DNS:upstream-fixture.goauthy.svc,DNS:upstream-fixture.goauthy.svc.cluster.local,DNS:github.com,DNS:api.github.com'
 
 ./scripts/e2e-preflight.sh host-capacity
-docker build --tag "$GOAUTHY_IMAGE" .
+docker build --build-arg GOAUTHY_BUILD_TAGS=s3 --tag "$GOAUTHY_IMAGE" .
 docker build --target upstream-fixture --tag "$GOAUTHY_UPSTREAM_FIXTURE_IMAGE" .
 docker build --target smtp-sink --tag "$GOAUTHY_SMTP_SINK_IMAGE" .
 image_container=$(docker create "$GOAUTHY_IMAGE")
