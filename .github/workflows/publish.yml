@@ -77,8 +77,8 @@ jobs:
           if [ -z "$RELEASE_TAG" ] && [ "$EVENT_NAME" = "workflow_run" ]; then
             RELEASE_TAG=$(gh api "repos/$REPOSITORY/tags?per_page=100" --jq "[.[] | select(.commit.sha == \"$sha\" and (.name | test(\"^v(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)\\\\.(0|[1-9][0-9]*)$\")))] | .[0].name // \"\"")
           fi
-          tags="$IMAGE:latest,$IMAGE:sha-$sha"
-          gcs_tags="$IMAGE:latest-gcs,$IMAGE:sha-$sha-gcs"
+          tags="$IMAGE:sha-$sha"
+          gcs_tags="$IMAGE:sha-$sha-gcs"
           if [ -n "$RELEASE_TAG" ]; then
             if ! [[ "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
               echo "::error::Release tag must be vMAJOR.MINOR.PATCH"
