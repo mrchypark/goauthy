@@ -1376,7 +1376,7 @@ func (h *Handler) CurrentExternalInitSession(r *http.Request) (string, string, e
 	if !ok {
 		return "", "", ErrExternalAuthentication
 	}
-	session, err := h.browser.LoadSessionForPeer(r.Context(), cookie.Value, peerIP)
+	session, err := h.browser.LoadSessionReadOnlyForPeer(r.Context(), cookie.Value, peerIP)
 	if err != nil || session.Authenticated() {
 		return "", "", ErrExternalAuthentication
 	}

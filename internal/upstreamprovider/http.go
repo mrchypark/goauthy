@@ -668,6 +668,10 @@ func (h *Handler) localCallbackWithSession(w http.ResponseWriter, r *http.Reques
 	if providerID == "" {
 		providerID = extractProviderID(r.URL.Path)
 	}
+	if providerID == "" {
+		callbackReject(w)
+		return
+	}
 	canonical, canonErr := browser.CanonicalTokenDigest(rawSessionToken)
 	if sessionErr != nil || canonErr != nil || rawSessionToken == "" || !validDigest(sessionDigest) ||
 		subtle.ConstantTimeCompare([]byte(canonical), []byte(sessionDigest)) != 1 {
@@ -790,17 +794,17 @@ func (h *Handler) CombinedCallbackHandler() http.Handler {
 			linkSession, linkErr = h.linkHooks.Current(r)
 		}()
 		wg.Wait()
+		if (errors.Is(localErr, context.DeadlineExceeded) || errors.Is(localErr, context.Canceled)) ||
+			(errors.Is(linkErr, context.DeadlineExceeded) || errors.Is(linkErr, context.Canceled)) {
+			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
+			return
+		}
 		if localErr == nil && linkErr != nil {
 			h.localCallbackWithSession(w, r, rawSessionToken, sessionDigest, nil)
 			return
 		}
 		if localErr != nil && linkErr == nil {
 			h.linkCallbackWithSession(w, r, linkSession, nil)
-			return
-		}
-		if (errors.Is(localErr, context.DeadlineExceeded) || errors.Is(localErr, context.Canceled)) ||
-			(errors.Is(linkErr, context.DeadlineExceeded) || errors.Is(linkErr, context.Canceled)) {
-			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
 		}
 		callbackFailure(w)
@@ -856,6 +860,10 @@ func (h *Handler) linkCallbackWithSession(w http.ResponseWriter, r *http.Request
 	providerID := r.PathValue("providerID")
 	if providerID == "" {
 		providerID = extractProviderID(r.URL.Path)
+	}
+	if providerID == "" {
+		linkReject(w)
+		return
 	}
 	localSubject := linkSession.Session.Subject
 	rawSessionToken, sessionDigest := linkSession.RawSessionToken, linkSession.Session.ID
