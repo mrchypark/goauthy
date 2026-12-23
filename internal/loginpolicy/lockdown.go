@@ -122,7 +122,7 @@ func (s *LockdownStore) ClearExpiredLockdown(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: requestID,
 		Statements: []rhiza.SQLStatement{
 			{SQL: `UPDATE system_lockdown SET enabled = 0, reason = '', until_unix_ms = 0, updated_at_unix_ms = ?

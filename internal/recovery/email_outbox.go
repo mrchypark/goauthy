@@ -151,7 +151,7 @@ func (o *EmailOutbox) Step(ctx context.Context) error {
 		return err
 	}
 	until := now.Add(outboxLeaseDuration).UnixMilli()
-	_, err = storage.Execute(ctx, o.DB, rhiza.ExecuteRequest{
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{
 		RequestID: "email-outbox-claim/" + tok,
 		Statements: []rhiza.SQLStatement{
 			// A final attempt whose lease expired without a completion write
@@ -205,7 +205,7 @@ func (o *EmailOutbox) Step(ctx context.Context) error {
 // reserve the ID nor acknowledge a re-claimed row.
 func (o *EmailOutbox) complete(ctx context.Context, id, lease string, now time.Time, attempts int64) error {
 	one := int64(1)
-	_, err := storage.Execute(ctx, o.DB, rhiza.ExecuteRequest{
+	_, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{
 		RequestID:  "email-outbox-ack/" + outboxCompletionID(id, lease, attempts),
 		Statements: []rhiza.SQLStatement{{SQL: `UPDATE email_outbox SET status='sent', lease_token=NULL, lease_until_unix_ms=NULL, updated_at_unix_ms=? WHERE id=? AND lease_token=?`, Args: []any{now.UnixMilli(), id, lease}, ExpectedRowsAffected: &one}},
 	})
@@ -227,7 +227,7 @@ func (o *EmailOutbox) fail(ctx context.Context, id, lease string, now time.Time,
 		nextRetry = now.UnixMilli()
 	}
 	one := int64(1)
-	_, err := storage.Execute(ctx, o.DB, rhiza.ExecuteRequest{
+	_, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{
 		RequestID:  "email-outbox-fail/" + outboxCompletionID(id, lease, attempts),
 		Statements: []rhiza.SQLStatement{{SQL: `UPDATE email_outbox SET status=?, last_error=?, next_retry_at_unix_ms=?, lease_token=NULL, lease_until_unix_ms=NULL, updated_at_unix_ms=? WHERE id=? AND lease_token=?`, Args: []any{status, errMsg, nextRetry, now.UnixMilli(), id, lease}, ExpectedRowsAffected: &one}},
 	})
@@ -249,7 +249,7 @@ func (o *EmailOutbox) Cleanup(ctx context.Context, limit int) (int64, error) {
 		return 0, err
 	}
 	cutoff := o.Now().Add(-outboxCleanupAge).UnixMilli()
-	response, err := storage.Execute(ctx, o.DB, rhiza.ExecuteRequest{
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{
 		RequestID: "email-outbox-cleanup/" + tok,
 		SQL:       `DELETE FROM email_outbox WHERE id IN (SELECT id FROM email_outbox WHERE status IN ('sent','failed') AND updated_at_unix_ms<? ORDER BY updated_at_unix_ms LIMIT ?)`,
 		Args:      []any{cutoff, int64(limit)},

@@ -144,7 +144,7 @@ func (s *Store) GetLoginLocations(ctx context.Context, subject string) ([]LoginL
 			WHERE subject = ?
 			ORDER BY last_seen_at_unix_ms DESC`,
 		Args:        []any{subject},
-		Consistency: rhiza.ConsistencyLinearizable,
+		Consistency: rhiza.ConsistencyLocal,
 	})
 	if err != nil {
 		return nil, err
@@ -203,7 +203,7 @@ func (s *Store) getLoginLocation(ctx context.Context, subject, ipAddress string)
 }
 
 func (s *Store) insertLoginLocation(ctx context.Context, subject, ipAddress string, now int64) error {
-	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	_, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: mutationID("login-location-insert", subject, ipAddress),
 		Statements: []rhiza.SQLStatement{
 			{SQL: `INSERT INTO identity_login_locations (subject, ip_address, first_seen_at_unix_ms, last_seen_at_unix_ms, login_count)
@@ -215,7 +215,7 @@ func (s *Store) insertLoginLocation(ctx context.Context, subject, ipAddress stri
 }
 
 func (s *Store) updateLoginLocation(ctx context.Context, subject, ipAddress string, now int64) error {
-	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	_, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: mutationID("login-location-update", subject, ipAddress),
 		Statements: []rhiza.SQLStatement{
 			{SQL: `UPDATE identity_login_locations
@@ -249,7 +249,7 @@ func (s *Store) countLoginLocations(ctx context.Context, subject string, since i
 
 func (s *Store) cleanupLoginLocations(ctx context.Context, subject string) error {
 	// Keep only the most recent locations
-	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	_, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: mutationID("login-location-cleanup", subject),
 		Statements: []rhiza.SQLStatement{
 			{SQL: `DELETE FROM identity_login_locations

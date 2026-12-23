@@ -359,7 +359,7 @@ func (w Worker) complete(ctx context.Context, d delivery, now time.Time, success
 		event.OutputRefs = []rhiza.SQLStatementOutputRef{{ArgIndex: 5, StatementIndex: 0, ColumnName: "attempts"}}
 		request.Statements = append(request.Statements, event)
 	}
-	_, err = storage.Execute(ctx, w.DB, request)
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), w.DB, request)
 	if err != nil {
 		return err
 	}

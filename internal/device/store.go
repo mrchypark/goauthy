@@ -504,7 +504,7 @@ func (s *Store) Poll(ctx context.Context, deviceCode, clientID string, now time.
 			next = row.nextPoll
 		}
 		id := "device-poll/" + d[:20] + "/" + fmt.Sprint(now.UnixMilli(), "/", row.nextPoll, "/", row.interval)
-		response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: id, SQL: `UPDATE oauth_device_grants SET next_poll_at_unix_ms = ?, interval_seconds = ? WHERE device_code_digest = ? AND client_id = ? AND state = 'pending' AND expires_at_unix_ms > ? AND next_poll_at_unix_ms = ? AND interval_seconds = ?`, Args: []any{next, int64(interval), d, clientID, now.UnixMilli(), row.nextPoll, row.interval}})
+		response, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: id, SQL: `UPDATE oauth_device_grants SET next_poll_at_unix_ms = ?, interval_seconds = ? WHERE device_code_digest = ? AND client_id = ? AND state = 'pending' AND expires_at_unix_ms > ? AND next_poll_at_unix_ms = ? AND interval_seconds = ?`, Args: []any{next, int64(interval), d, clientID, now.UnixMilli(), row.nextPoll, row.interval}})
 		if err != nil {
 			return PollResult{}, err
 		}

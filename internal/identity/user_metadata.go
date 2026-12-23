@@ -25,7 +25,7 @@ func (s *Store) RecordLoginForSession(ctx context.Context, subject, sessionID st
 		return err
 	}
 	now := s.now().UTC().UnixMilli()
-	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: mutationID("user-last-login", subject, sessionID, nonce),
 		SQL:       browser.LoginRecordSQL,
 		Args:      []any{subject, sessionID, now, now},
@@ -50,7 +50,7 @@ func (s *Store) RecordPasswordLogin(ctx context.Context, auth Authentication) er
 		return err
 	}
 	now := s.now().UTC().UnixMilli()
-	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: mutationID("password-last-login", auth.Subject, nonce), SQL: `UPDATE identity_users SET last_failed_login_at_unix_ms=NULL,failed_login_attempts=NULL,last_login_at_unix_ms=MAX(COALESCE(last_login_at_unix_ms,0),?) WHERE subject=? AND password_generation=? AND disabled=0 AND (user_expires_at_unix_ms IS NULL OR user_expires_at_unix_ms>?) AND EXISTS (SELECT 1 FROM identity_authentication_modes m WHERE m.subject=identity_users.subject AND m.mode='password' AND m.generation=?)`, Args: []any{now, auth.Subject, auth.PasswordGeneration, now, auth.AuthenticationGeneration}})
+	result, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{RequestID: mutationID("password-last-login", auth.Subject, nonce), SQL: `UPDATE identity_users SET last_failed_login_at_unix_ms=NULL,failed_login_attempts=NULL,last_login_at_unix_ms=MAX(COALESCE(last_login_at_unix_ms,0),?) WHERE subject=? AND password_generation=? AND disabled=0 AND (user_expires_at_unix_ms IS NULL OR user_expires_at_unix_ms>?) AND EXISTS (SELECT 1 FROM identity_authentication_modes m WHERE m.subject=identity_users.subject AND m.mode='password' AND m.generation=?)`, Args: []any{now, auth.Subject, auth.PasswordGeneration, now, auth.AuthenticationGeneration}})
 	if err != nil {
 		return err
 	}

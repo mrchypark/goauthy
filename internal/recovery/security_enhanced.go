@@ -288,7 +288,7 @@ func (s *Service) CleanupExpiredTokens(ctx context.Context) (int64, error) {
 	}
 
 	cutoff := s.now().UTC().UnixMilli()
-	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	result, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: recoveryMutationID("cleanup-expired-tokens", strconv.FormatInt(cutoff, 10)),
 		SQL:       `DELETE FROM identity_password_reset_tokens WHERE usage='password_reset' AND expires_at_unix_ms < ?`,
 		Args:      []any{cutoff},

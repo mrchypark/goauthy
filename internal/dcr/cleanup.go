@@ -74,7 +74,7 @@ func CleanupAnonymousClients(ctx context.Context, db storage.Database, config An
 	}
 	// storage.Execute resolves Rhiza's commit-unknown response with this exact
 	// request ID. A retry must not create a new ID, while each new pass does.
-	_, err = storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: requestID, Statements: statements})
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), db, rhiza.ExecuteRequest{RequestID: requestID, Statements: statements})
 	return err
 }
 

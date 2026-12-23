@@ -331,7 +331,7 @@ func (s *Store) CleanupExpiredOpenRegistrations(ctx context.Context, now time.Ti
 	if err != nil {
 		return err
 	}
-	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	_, err = storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: mutationID("password-new-cleanup", strconv.FormatInt(unixMillis, 10), nonce), Statements: statements,
 	})
 	return err
@@ -1114,7 +1114,7 @@ func (s *Store) bestEffortRehash(ctx context.Context, subject, oldPHC string, pa
 	if err != nil {
 		return
 	}
-	_, _ = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	_, _ = storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID: mutationID("password-rehash", subject, oldPHC, newPHC),
 		SQL: `UPDATE identity_users SET password_phc = ?
 			WHERE subject = ? AND password_phc = ? AND disabled = 0`,

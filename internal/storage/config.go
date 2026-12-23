@@ -230,18 +230,31 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 	if err != nil {
 		return rhiza.Config{}, err
 	}
-	archiveCompression, err := optionalBool(getenv(rhizaObjectStoreArchiveCompEnv))
-	if err != nil {
-		return rhiza.Config{}, fmt.Errorf("%s: %w", rhizaObjectStoreArchiveCompEnv, err)
+	isHA := !config.Local && len(config.Members) >= 2
+	rawComp := getenv(rhizaObjectStoreArchiveCompEnv)
+	rawInline := getenv(rhizaObjectStoreArchiveInlineEnv)
+	var archiveCompression bool
+	if rawComp == "" {
+		archiveCompression = isHA
+	} else {
+		archiveCompression, err = optionalBool(rawComp)
+		if err != nil {
+			return rhiza.Config{}, fmt.Errorf("%s: %w", rhizaObjectStoreArchiveCompEnv, err)
+		}
 	}
-	archiveInline, err := optionalBool(getenv(rhizaObjectStoreArchiveInlineEnv))
-	if err != nil {
-		return rhiza.Config{}, fmt.Errorf("%s: %w", rhizaObjectStoreArchiveInlineEnv, err)
+	var archiveInline bool
+	if rawInline == "" {
+		archiveInline = archiveCompression
+	} else {
+		archiveInline, err = optionalBool(rawInline)
+		if err != nil {
+			return rhiza.Config{}, fmt.Errorf("%s: %w", rhizaObjectStoreArchiveInlineEnv, err)
+		}
 	}
 	if archiveInline && !archiveCompression {
 		return rhiza.Config{}, fmt.Errorf("%s requires %s=true", rhizaObjectStoreArchiveInlineEnv, rhizaObjectStoreArchiveCompEnv)
 	}
-	if archiveCompression && (config.Local || len(config.Members) < 2) {
+	if archiveCompression && !isHA {
 		return rhiza.Config{}, fmt.Errorf("%s requires a new HA cluster profile", rhizaObjectStoreArchiveCompEnv)
 	}
 	provider := getenv("GOAUTHY_RHIZA_OBJECT_STORE_PROVIDER")
