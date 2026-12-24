@@ -124,10 +124,12 @@ func TestOAuth2CompletionRendersBrandLogo(t *testing.T) {
 	for _, want := range []string{
 		`src="/tenant/auth/v1/branding/logo?updated=5"`,
 		`alt="Acme ID"`,
-		`href="/tenant/auth/v1/branding/theme.css?v=5"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %s in %s", want, body)
 		}
+	}
+	if strings.Contains(body, `href="/tenant/auth/v1/branding/theme.css?v=5"`) {
+		t.Fatalf("oauth2 completion must use native elysdui theme instead of server ThemeURL: %s", body)
 	}
 }

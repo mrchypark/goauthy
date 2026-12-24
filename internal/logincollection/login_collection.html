@@ -14,10 +14,10 @@
 <h2 id="table-password-title">Change password</h2>
 <form method="post" action="{{.IssuerPath}}/auth/user-tables/{{.Collection.ID}}/password">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-<label>Current password<input name="current_password" type="password" autocomplete="current-password"></label>
-<label>New password<input name="new_password" type="password" autocomplete="new-password" required></label>
-<label>Confirm new password<input name="new_password_confirmation" type="password" autocomplete="new-password" required></label>
-<button type="submit">Update password</button>
+<label>Current password<input data-slot="input" name="current_password" type="password" autocomplete="current-password"></label>
+<label>New password<input data-slot="input" name="new_password" type="password" autocomplete="new-password" required></label>
+<label>Confirm new password<input data-slot="input" name="new_password_confirmation" type="password" autocomplete="new-password" required></label>
+<button data-slot="button" data-variant="primary" type="submit">Update password</button>
 </form>
 <p class="hint">Leave the current password empty after confirming your identity with a provider or passkey.</p>
 </section>
@@ -27,9 +27,9 @@
 <section aria-labelledby="table-email-title">
 <h2 id="table-email-title">Verify your email</h2>
 <form id="table-email-verify" method="post" action="{{.IssuerPath}}/auth/user-tables/{{.Collection.ID}}/email/verify">
-<button type="button" data-send-verification-code>Send verification code</button>
-<label>Verification code<input name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
-<button type="submit">Verify email</button>
+<button data-slot="button" data-variant="secondary" type="button" data-send-verification-code>Send verification code</button>
+<label>Verification code<input data-slot="input" name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
+<button data-slot="button" data-variant="primary" type="submit">Verify email</button>
 </form>
 <p role="status" id="table-email-status"></p>
 </section>
@@ -40,14 +40,14 @@
 <h2 id="table-reauth-title">Confirm your identity</h2>
 <p>Sign in again to change a sign-in method.</p>
 {{range .Methods}}{{if eq . "password"}}
-<form method="post" action="{{$.IssuerPath}}/auth/user-tables/{{$.Collection.ID}}/reauth" data-reauth-method="password"><label>Current password<input type="password" name="password" autocomplete="current-password" required></label><button type="submit">Confirm with password</button></form>
+<form method="post" action="{{$.IssuerPath}}/auth/user-tables/{{$.Collection.ID}}/reauth" data-reauth-method="password"><label>Current password<input data-slot="input" type="password" name="password" autocomplete="current-password" required></label><button data-slot="button" data-variant="primary" type="submit">Confirm with password</button></form>
 {{else if eq . "api_key"}}
-<form method="post" action="{{$.IssuerPath}}/auth/user-tables/{{$.Collection.ID}}/reauth" data-reauth-method="api_key"><label>Current API key<input type="password" name="api_key" autocomplete="off" required></label><button type="submit">Confirm with API key</button></form>
+<form method="post" action="{{$.IssuerPath}}/auth/user-tables/{{$.Collection.ID}}/reauth" data-reauth-method="api_key"><label>Current API key<input data-slot="input" type="password" name="api_key" autocomplete="off" required></label><button data-slot="button" data-variant="primary" type="submit">Confirm with API key</button></form>
 {{end}}{{end}}
 {{if .EmailOTP}}
-<form method="post" action="{{.IssuerPath}}/auth/user-tables/{{.Collection.ID}}/reauth" data-reauth-method="email_otp"><button type="button" data-send-reauth-code>Send confirmation code</button><label>Email code<input name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label><button type="submit">Confirm with email code</button></form>
+<form method="post" action="{{.IssuerPath}}/auth/user-tables/{{.Collection.ID}}/reauth" data-reauth-method="email_otp"><button data-slot="button" data-variant="secondary" type="button" data-send-reauth-code>Send confirmation code</button><label>Email code<input data-slot="input" name="code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label><button data-slot="button" data-variant="primary" type="submit">Confirm with email code</button></form>
 {{end}}
-{{if and .AccountPasskeys .Passkeys}}<button type="button" id="table-passkey-reauth">Confirm with a passkey</button>{{end}}
+{{if and .AccountPasskeys .Passkeys}}<button data-slot="button" data-variant="secondary" type="button" id="table-passkey-reauth">Confirm with a passkey</button>{{end}}
 {{range .Providers}}{{if .ReauthURL}}<a href="{{.ReauthURL}}">Confirm with {{.Name}}</a>{{end}}{{end}}
 <p role="status" id="table-reauth-status"></p>
 </section>
@@ -62,10 +62,10 @@
 <section aria-labelledby="table-passkeys-title">
 <h2 id="table-passkeys-title">Passkeys</h2>
 {{if and (eq (len .Passkeys) 1) (eq (len .Collection.TrustedMFAProviderIDs) 0)}}<p>Keep at least one passkey. An administrator can reset local MFA if you lose access.</p>{{end}}
-{{if .Passkeys}}<ul>{{range .Passkeys}}<li>{{.Name}} <button type="button" data-passkey-remove="{{.Name}}" aria-label="Remove passkey {{.Name}}"{{if and (eq (len $.Passkeys) 1) (eq (len $.Collection.TrustedMFAProviderIDs) 0)}} disabled{{end}}>Remove</button></li>{{end}}</ul>{{end}}
+{{if .Passkeys}}<ul>{{range .Passkeys}}<li>{{.Name}} <button data-slot="button" data-variant="outline" data-size="sm" type="button" data-passkey-remove="{{.Name}}" aria-label="Remove passkey {{.Name}}"{{if and (eq (len $.Passkeys) 1) (eq (len $.Collection.TrustedMFAProviderIDs) 0)}} disabled{{end}}>Remove</button></li>{{end}}</ul>{{end}}
 <form id="table-passkey-register">
-<label>Passkey name<input name="name" required maxlength="64"></label>
-<button type="submit">Add passkey</button>
+<label>Passkey name<input data-slot="input" name="name" required maxlength="64"></label>
+<button data-slot="button" data-variant="primary" type="submit">Add passkey</button>
 </form>
 <p role="status" id="table-passkey-status"></p>
 </section>
@@ -75,12 +75,12 @@
 <h2 id="table-sessions-title">Active sessions</h2>
 <ul>
 {{range .Sessions}}<li>{{.Method}} {{.CreatedAt}}{{if .Current}} (this device){{end}}
-<form method="post" action="{{$.IssuerPath}}/auth/user-tables/{{$.Collection.ID}}/sessions/{{.ID}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button type="submit">Sign out</button></form></li>
+<form method="post" action="{{$.IssuerPath}}/auth/user-tables/{{$.Collection.ID}}/sessions/{{.ID}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}"><button data-slot="button" data-variant="outline" data-size="sm" type="submit">Sign out</button></form></li>
 {{end}}
 </ul>
 </section>
 {{end}}
-<form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button type="submit">Sign out</button></form>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><button data-slot="button" data-variant="secondary" type="submit">Sign out</button></form>
 {{else if eq .Mode "created"}}
 <h1>Account created</h1>
 <p>Save this API key now. It is shown once.</p>
@@ -91,56 +91,56 @@
 {{if .OIDCConsent}}
 <p>Approve access to your account.</p>
 <p>{{range .OIDCScopes}}<span>{{.}}</span> {{end}}</p>
-<form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="request" value="{{.OIDCRequest}}"><button name="decision" value="allow" type="submit">Allow</button><button name="decision" value="deny" type="submit">Deny</button></form>
+<form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}"><input type="hidden" name="request" value="{{.OIDCRequest}}"><button data-slot="button" data-variant="primary" name="decision" value="allow" type="submit">Allow</button><button data-slot="button" data-variant="secondary" name="decision" value="deny" type="submit">Deny</button></form>
 {{else}}
 {{if eq .Mode "signup"}}
 {{if .LocalSignup}}
 {{if .SignupEmailOTP}}
 <form method="post" action="{{.Action}}">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">
-<label>Email<input name="identifier" type="email" autocomplete="email" required maxlength="254" value="{{index .Values "identifier"}}"></label>
-<button type="submit" name="send_code" value="1">{{if index .Values "identifier"}}Send another code{{else}}Send verification code{{end}}</button>
+<label>Email<input data-slot="input" name="identifier" type="email" autocomplete="email" required maxlength="254" value="{{index .Values "identifier"}}"></label>
+<button data-slot="button" data-variant="primary" type="submit" name="send_code" value="1">{{if index .Values "identifier"}}Send another code{{else}}Send verification code{{end}}</button>
 </form>
 {{end}}
 {{if or (not .SignupEmailOTP) (index .Values "identifier")}}
 <form method="post" action="{{.Action}}"><input type="hidden" name="csrf_token" value="{{.CSRF}}">
 {{if .SignupEmailOTP}}
 <input type="hidden" name="identifier" value="{{index .Values "identifier"}}">
-<label>Verification code<input name="email_code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
+<label>Verification code<input data-slot="input" name="email_code" inputmode="numeric" pattern="[0-9]{6}" autocomplete="one-time-code" required></label>
 {{else}}
-<label>{{.IdentifierLabel}}<input name="identifier" type="{{if eq .Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254" value="{{index .Values "identifier"}}"></label>
+<label>{{.IdentifierLabel}}<input data-slot="input" name="identifier" type="{{if eq .Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254" value="{{index .Values "identifier"}}"></label>
 {{end}}
 {{if .PasswordSignup}}
-<label>Password<input name="password" type="password" autocomplete="new-password" required></label>
-<label>Confirm password<input name="password_confirmation" type="password" autocomplete="new-password" required></label>
+<label>Password<input data-slot="input" name="password" type="password" autocomplete="new-password" required></label>
+<label>Confirm password<input data-slot="input" name="password_confirmation" type="password" autocomplete="new-password" required></label>
 {{end}}
 {{if and .APIKeySignup (not .PasswordSignup)}}<p>An API key will be issued after account creation.</p>{{end}}
-{{range .Collection.Fields}}<label>{{if .Label}}{{.Label}}{{else}}{{.Name}}{{end}}{{if eq .Type "boolean"}}<select name="{{.Name}}"{{if .Required}} required{{end}}><option value="">Select</option><option value="true">Yes</option><option value="false">No</option></select>{{else if eq .Type "select"}}<select name="{{.Name}}"{{if .Required}} required{{end}}><option value="">Select</option>{{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input name="{{.Name}}" type="{{if eq .Type "date"}}date{{else if eq .Type "number"}}number{{else if eq .Type "email"}}email{{else if eq .Type "url"}}url{{else}}text{{end}}"{{if .Required}} required{{end}}{{if .MaxLength}} maxlength="{{.MaxLength}}"{{end}}>{{end}}</label>{{end}}
-<button type="submit">{{.Submit}}</button></form>
+{{range .Collection.Fields}}<label>{{if .Label}}{{.Label}}{{else}}{{.Name}}{{end}}{{if eq .Type "boolean"}}<select data-slot="select" name="{{.Name}}"{{if .Required}} required{{end}}><option value="">Select</option><option value="true">Yes</option><option value="false">No</option></select>{{else if eq .Type "select"}}<select data-slot="select" name="{{.Name}}"{{if .Required}} required{{end}}><option value="">Select</option>{{range .Options}}<option value="{{.}}">{{.}}</option>{{end}}</select>{{else}}<input data-slot="input" name="{{.Name}}" type="{{if eq .Type "date"}}date{{else if eq .Type "number"}}number{{else if eq .Type "email"}}email{{else if eq .Type "url"}}url{{else}}text{{end}}"{{if .Required}} required{{end}}{{if .MaxLength}} maxlength="{{.MaxLength}}"{{end}}>{{end}}</label>{{end}}
+<button data-slot="button" data-variant="primary" type="submit">{{.Submit}}</button></form>
 {{end}}
 <a href="{{.LoginURL}}">Sign in</a>
 {{end}}
 {{else}}
 {{range .Methods}}{{if or (eq . "password") (eq . "api_key")}}
 <form method="post" action="{{$.Action}}"><input type="hidden" name="csrf_token" value="{{$.CSRF}}">{{if $.OIDCRequest}}<input type="hidden" name="request" value="{{$.OIDCRequest}}">{{end}}<input type="hidden" name="method" value="{{.}}">
-<label>{{$.IdentifierLabel}}<input name="identifier" type="{{if eq $.Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254"></label>
-{{if eq . "password"}}<label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit">Sign in with password</button>
-{{else}}<label>API key<input name="api_key" type="password" autocomplete="off" required></label><button type="submit">Sign in with API key</button>{{end}}</form>{{end}}{{end}}
+<label>{{$.IdentifierLabel}}<input data-slot="input" name="identifier" type="{{if eq $.Collection.Identifier "email"}}email{{else}}text{{end}}" autocomplete="username" required maxlength="254"></label>
+{{if eq . "password"}}<label>Password<input data-slot="input" name="password" type="password" autocomplete="current-password" required></label><button data-slot="button" data-variant="primary" type="submit">Sign in with password</button>
+{{else}}<label>API key<input data-slot="input" name="api_key" type="password" autocomplete="off" required></label><button data-slot="button" data-variant="primary" type="submit">Sign in with API key</button>{{end}}</form>{{end}}{{end}}
 {{if .EmailOTP}}
 <form method="post" action="{{.Action}}">
 <input type="hidden" name="csrf_token" value="{{.CSRF}}">{{if .OIDCRequest}}<input type="hidden" name="request" value="{{.OIDCRequest}}">{{end}}<input type="hidden" name="method" value="email_otp">
-<label>Email<input name="identifier" type="email" autocomplete="username" required maxlength="254" value="{{index .Values "identifier"}}"></label>
+<label>Email<input data-slot="input" name="identifier" type="email" autocomplete="username" required maxlength="254" value="{{index .Values "identifier"}}"></label>
 {{if index .Values "identifier"}}
-<label>Email code<input name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></label>
-<button type="submit">Sign in with email code</button>
-<button type="submit" name="send_code" value="1" formnovalidate>Send another code</button>
+<label>Email code<input data-slot="input" name="code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="one-time-code" required autofocus></label>
+<button data-slot="button" data-variant="primary" type="submit">Sign in with email code</button>
+<button data-slot="button" data-variant="secondary" type="submit" name="send_code" value="1" formnovalidate>Send another code</button>
 {{else}}
-<button type="submit" name="send_code" value="1">Send email code</button>
+<button data-slot="button" data-variant="primary" type="submit" name="send_code" value="1">Send email code</button>
 {{end}}
 </form>
 {{end}}
 {{if .Nonce}}
-<button type="button" id="table-passkey-login">Sign in with a passkey</button>
+<button data-slot="button" data-variant="secondary" type="button" id="table-passkey-login">Sign in with a passkey</button>
 <p role="status" id="table-passkey-status"></p>
 <noscript>Enable JavaScript to use a passkey.</noscript>
 {{end}}

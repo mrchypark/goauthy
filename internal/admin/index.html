@@ -4,8 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{if .Brand.Name}}{{.Brand.Name}}{{else}}GoAuthy{{end}} administration</title>{{template "goauthy-head" .BasePath}}<link rel="stylesheet" href="{{.BasePath}}/auth/v1/admin/admin.css">
-<link rel="stylesheet" href="{{.BasePath}}/auth/v1/branding/brand.css">{{if .Brand.ThemeURL}}<link rel="stylesheet" href="{{.BasePath}}{{.Brand.ThemeURL}}">{{end}}</head>
-<body class="common-brand">
+<link rel="stylesheet" href="{{.BasePath}}/auth/v1/branding/brand.css"></head>
+<body class="ely-theme">
   <main class="ui-card ui-stack">
     <p class="brand-lockup">{{template "goauthy-brand" (dict "Base" .BasePath "LogoURL" .Brand.LogoURL "LogoDarkURL" .Brand.LogoDarkURL "Name" .Brand.Name)}}</p><h1>Administration</h1><p class="lede">Manage identities, applications and access.</p>
     <nav class="index-nav" aria-label="Administration">

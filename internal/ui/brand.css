@@ -4,6 +4,21 @@ html:has(> body:not(.ely-theme)) { background: transparent; }
 body { min-height: 100svh; box-sizing: border-box; }
 .auth-page.ely-theme { color: var(--color-ink); background-color: var(--color-paper); }
 .auth-page.ely-theme .auth-brand { color: var(--color-ink); }
+.auth-page.ely-theme .auth-panel button:not([data-variant="secondary"]):not([data-variant="outline"]):not([data-variant="ghost"]):not([data-variant="destructive"]) { background: var(--color-primary); color: var(--color-primary-foreground); border-color: var(--color-primary); }
+.auth-page.ely-theme .auth-panel button[data-variant="secondary"], .auth-page.ely-theme .auth-panel button[data-variant="outline"] { background: transparent; color: var(--color-ink); border-color: var(--color-line); }
+.auth-page.ely-theme .auth-panel input { background: var(--surface); color: var(--color-ink); border-color: var(--border); }
+.auth-page.ely-theme .auth-panel a:not([data-slot=button]):not(.provider-button) { color: var(--color-ink); }
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]):has(> body.ely-theme) {
+    --color-paper: #252525; --surface: #2C2C2C; --sidebar: #2C2C2C;
+    --color-ink: #F3F1F0; --color-muted: #C4C2C0; --color-line: #3F3F3F; --line: #3F3F3F; --border: #858380;
+    --color-accent: #F3F1F0; --accent-hover: #D9D7D5; --accent-tint: #383838; --on-accent: #252525; --focus: #69A1E8;
+    --color-background: #252525; --color-foreground: #F3F1F0; --color-primary: #F3F1F0; --color-primary-foreground: #252525;
+    --color-secondary: #383838; --color-secondary-foreground: #F3F1F0; --color-card: #2C2C2C; --color-card-foreground: #F3F1F0;
+    --color-muted-foreground: #C4C2C0; --color-accent-foreground: #252525; --color-border: #3F3F3F; --color-input: #858380; --color-ring: #69A1E8;
+    --goauthy-error: #E5756E; --color-destructive: #E5756E; --error: #E5756E; --error-tint: #3A1D1B;
+  }
+}
 @layer theme {
   body:not(.ely-theme), html[data-theme="light"] body:not(.ely-theme), body.theme-light:not(.ely-theme) {
     --text: 150 8% 32%; --text-high: 150 16% 13%;

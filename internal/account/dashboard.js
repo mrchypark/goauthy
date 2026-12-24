@@ -84,7 +84,7 @@
   }
   const subjectPath = () => `/auth/v1/users/${encodeURIComponent(state.account.subject)}`;
   const webauthnAvailable = (operation) => Boolean(globalThis.navigator && navigator.credentials && navigator.credentials[operation] && globalThis.PublicKeyCredential && typeof globalThis.PublicKeyCredential[`parse${operation === 'create' ? 'Creation' : 'Request'}OptionsFromJSON`] === 'function');
-  const syncNavigation = () => document.querySelectorAll?.('.account-nav a').forEach((link) => { const section = document.querySelector(link.getAttribute('href')); link.hidden = !section || section.hidden; });
+  const syncNavigation = () => document.querySelectorAll?.('.account-nav a').forEach((link) => { const href = link.getAttribute('href'); if (!href || !href.startsWith('#')) return; const section = document.querySelector(href); link.hidden = !section || section.hidden; });
 
   function displayProfile(account) {
     const profile = $('#profile-content'); profile.textContent = '';
