@@ -1845,6 +1845,7 @@ func run() (err error) {
 	handler.HandleFunc("GET /account/connections.js", accountHandler.Dashboard)
 	handler.HandleFunc("GET /account/connection-grants.js", accountHandler.Dashboard)
 	handler.HandleFunc("GET /account/devices.js", accountHandler.Dashboard)
+	handler.HandleFunc("GET /account/consent.js", accountHandler.Dashboard)
 	handler.HandleFunc("GET /account/account.css", accountHandler.Dashboard)
 	handler.HandleFunc("PUT /auth/v1/users/{subject}/self", accountHandler.PutSelfPassword)
 	docFeatures := apidocs.Features{

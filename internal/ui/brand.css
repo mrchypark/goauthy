@@ -1,7 +1,43 @@
 /* Defaults are layered so the existing per-client/theme CSS always wins. */
 :root { color-scheme: light dark; }
+html:has(> body:not(.ely-theme)) { background: transparent; }
+body { min-height: 100svh; box-sizing: border-box; }
+body.ely-theme { --goauthy-error: var(--error); --border-radius: var(--ely-control-radius); }
+.auth-page.ely-theme { color: var(--color-ink); background-color: var(--color-paper); }
+.auth-page.ely-theme .auth-brand, .auth-page.ely-theme .brand-symbol { color: var(--color-ink); }
+.auth-page.ely-theme .auth-panel label, .auth-page.ely-theme .auth-panel [role=status]:not(:empty) { color: var(--color-ink); }
+.auth-page.ely-theme .auth-panel [role=status]:not(:empty) { border: 1px solid var(--color-line); }
+.auth-page.ely-theme .auth-panel .auth-error { border: 1px solid var(--error); color: var(--error); }
+.auth-page.ely-theme .auth-panel .auth-error[role=alert] { background: var(--error-tint); border: 1px solid var(--error); color: var(--color-ink); }
+.auth-page.ely-theme .auth-panel .auth-error[role=alert] .auth-error-icon { color: var(--error); }
+.auth-page.ely-theme .auth-panel .auth-error[role=alert] .auth-error-title { color: var(--color-ink); }
+.auth-page.ely-theme .auth-panel :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.auth-page.ely-theme .auth-footer, .auth-page.ely-theme .auth-return { color: var(--color-muted); }
+.auth-page.ely-theme .auth-panel button:not([data-variant="secondary"]):not([data-variant="outline"]):not([data-variant="ghost"]):not([data-variant="subtle"]):not([data-variant="destructive"]):not([data-variant="danger"]) { background: var(--color-primary); color: var(--color-primary-foreground); border: 1px solid var(--color-primary); }
+.auth-page.ely-theme .auth-panel button:is([data-variant="secondary"], [data-variant="outline"]) { background: transparent; color: var(--color-ink); border: 1px solid var(--color-line); }
+.auth-page.ely-theme .auth-panel button:is([data-variant="ghost"], [data-variant="subtle"]) { background: transparent; color: var(--color-ink); border: 1px solid transparent; }
+.auth-page.ely-theme .auth-panel button:is([data-variant="destructive"], [data-variant="danger"]) { background: var(--error); color: var(--on-accent); border: 1px solid var(--error); }
+@media (hover: hover) {
+  .auth-page.ely-theme .auth-panel button:not([data-variant="secondary"]):not([data-variant="outline"]):not([data-variant="ghost"]):not([data-variant="subtle"]):not([data-variant="destructive"]):not([data-variant="danger"]):hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+  .auth-page.ely-theme .auth-panel button:is([data-variant="secondary"], [data-variant="outline"], [data-variant="ghost"], [data-variant="subtle"]):hover { background: var(--accent-tint); }
+}
+.auth-page.ely-theme .auth-panel input { background: var(--surface); color: var(--color-ink); border: 1px solid var(--border); }
+.auth-page.ely-theme .auth-panel input:focus { border-color: var(--focus); }
+.auth-page.ely-theme .auth-panel a:not([data-slot=button]):not(.provider-button) { color: var(--color-ink); }
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]):has(> body.ely-theme) {
+    --color-paper: #252525; --surface: #2C2C2C; --sidebar: #2C2C2C;
+    --color-ink: #F3F1F0; --color-muted: #C4C2C0; --color-line: #3F3F3F; --line: #3F3F3F; --border: #858380;
+    --color-accent: #F3F1F0; --accent-hover: #D9D7D5; --accent-tint: #383838; --on-accent: #252525; --focus: #69A1E8;
+    --color-background: #252525; --color-foreground: #F3F1F0; --color-primary: #F3F1F0; --color-primary-foreground: #252525;
+    --color-secondary: #383838; --color-secondary-foreground: #F3F1F0; --color-card: #2C2C2C; --color-card-foreground: #F3F1F0;
+    --color-muted-foreground: #C4C2C0; --color-accent-foreground: #252525; --color-border: #3F3F3F; --color-input: #858380; --color-ring: #69A1E8;
+    --goauthy-error: #E5756E; --color-destructive: #E5756E; --error: #E5756E; --error-tint: #3A1D1B;
+    --draft: #C4C2C0; --draft-tint: #202020; --approved: #6BBC89; --approved-tint: #182C1F; --warning: #E8B45E; --warning-tint: #342611;
+  }
+}
 @layer theme {
-  body, html[data-theme="light"] body, body.theme-light {
+  body:not(.ely-theme), html[data-theme="light"] body:not(.ely-theme), body.theme-light:not(.ely-theme) {
     --text: 150 8% 32%; --text-high: 150 16% 13%;
     --bg: 45 23% 96%; --bg-high: 42 17% 89%;
     --action: 153 28% 25%; --accent: 18 88% 60%; --error: 0 60% 40%;
@@ -10,12 +46,12 @@
     --btn-text: #faf9f5; --border-radius: 10px;
   }
   @media (prefers-color-scheme: dark) {
-    body {
+    body:not(.ely-theme) {
       --text: 150 8% 75%; --text-high: 150 12% 92%; --bg: 150 12% 9%; --bg-high: 150 10% 17%; --action: 153 32% 66%; --error: 0 70% 72%; --btn-text: #10231b;
       --approved: hsl(153 40% 62%); --approved-tint: hsl(153 40% 62% / .14);
       --warning: hsl(38 85% 66%); --warning-tint: hsl(38 85% 66% / .14);
     }
-    html[data-theme="light"] body, body.theme-light {
+    html[data-theme="light"] body:not(.ely-theme), body.theme-light:not(.ely-theme) {
       --text: 150 8% 32%; --text-high: 150 16% 13%;
       --bg: 45 23% 96%; --bg-high: 42 17% 89%;
       --action: 153 28% 25%; --accent: 18 88% 60%; --error: 0 60% 40%;
@@ -24,14 +60,14 @@
       --btn-text: #faf9f5;
     }
   }
-  html[data-theme="dark"] body, body.theme-dark {
+  html[data-theme="dark"] body:not(.ely-theme), body.theme-dark:not(.ely-theme) {
     --text: 150 8% 75%; --text-high: 150 12% 92%; --bg: 150 12% 9%; --bg-high: 150 10% 17%; --action: 153 32% 66%; --error: 0 70% 72%; --btn-text: #10231b;
     --approved: hsl(153 40% 62%); --approved-tint: hsl(153 40% 62% / .14);
     --warning: hsl(38 85% 66%); --warning-tint: hsl(38 85% 66% / .14);
   }
 }
 /* Resolve aliases on body, where server-managed brand variables are defined. */
-body {
+body:not(.ely-theme) {
   --color-paper: hsl(var(--bg)); --surface: hsl(var(--bg)); --sidebar: var(--surface);
   --color-ink: hsl(var(--text-high)); --color-muted: hsl(var(--text));
   --color-line: hsl(var(--text) / .22); --line: var(--color-line); --border: hsl(var(--text) / .4);
@@ -45,7 +81,7 @@ body {
   --color-muted-foreground: var(--color-muted); --color-accent-foreground: var(--on-accent);
   --color-border: var(--color-line); --color-input: var(--border); --color-ring: var(--focus);
   --goauthy-error: hsl(var(--error)); --color-destructive: var(--goauthy-error);
-  --error: var(--goauthy-error); --error-tint: hsl(var(--error) / .1);
+  --error-tint: hsl(var(--error) / .1);
   --draft: hsl(var(--text)); --draft-tint: hsl(var(--bg-high));
   --radius-sm: var(--border-radius); --radius-md: var(--border-radius); --radius-lg: var(--border-radius);
   --ely-control-radius: var(--border-radius);
@@ -57,9 +93,9 @@ dialog:modal { overscroll-behavior: contain; }
 dialog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 :is(input, select, textarea):user-invalid { border-color: var(--goauthy-error); }
 /* Advanced Ely components use a color token; GoAuthy stores HSL channels. */
-[data-ely-family] { --error: var(--goauthy-error); }
+body:not(.ely-theme) [data-ely-family] { --error: var(--goauthy-error); }
 /* Ely expects a color here too; retain GoAuthy's HSL channels for legacy CSS. */
-:is([data-slot="button"], [data-slot="input"], [data-slot="select"], [data-slot="textarea"]):not(.native-preview *) { border-radius: var(--border-radius); }
+body:not(.ely-theme) :is([data-slot="button"], [data-slot="input"], [data-slot="select"], [data-slot="textarea"]):not(.native-preview *) { border-radius: var(--border-radius); }
 .theme-toggle-btn { flex: none; }
 .theme-toggle-btn::before { content: ""; display: inline-block; width: 16px; height: 16px; background: currentColor; -webkit-mask: url("ely/icons/monitor.svg") center/contain no-repeat; mask: url("ely/icons/monitor.svg") center/contain no-repeat; }
 html[data-theme-pref="light"] .theme-toggle-btn::before { -webkit-mask-image: url("ely/icons/sun.svg"); mask-image: url("ely/icons/sun.svg"); }
@@ -73,17 +109,17 @@ html[data-theme-pref="dark"] .theme-toggle-btn::before { -webkit-mask-image: url
 }
 html[data-theme="dark"] .auth-brand .client-login-logo.client-login-logo--light, html[data-theme="dark"] .client-login-logo--light, body.theme-dark .auth-brand .client-login-logo.client-login-logo--light, body.theme-dark .client-login-logo--light { display: none; }
 html[data-theme="dark"] .auth-brand .client-login-logo.client-login-logo--dark, html[data-theme="dark"] .client-login-logo--dark, body.theme-dark .auth-brand .client-login-logo.client-login-logo--dark, body.theme-dark .client-login-logo--dark { display: inline-block; }
-body [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 60% 40%); color: #faf9f5; }
-html[data-theme="dark"] body [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]), body.theme-dark [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 70% 72%); color: #10231b; }
+body:not(.ely-theme) [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 60% 40%); color: #faf9f5; }
+html[data-theme="dark"] body:not(.ely-theme) [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]), body.theme-dark:not(.ely-theme) [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 70% 72%); color: #10231b; }
 @media (prefers-color-scheme: dark) {
-  body [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 70% 72%); color: #10231b; }
-  html[data-theme="light"] body [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]), body.theme-light [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 60% 40%); color: #faf9f5; }
+  body:not(.ely-theme) [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 70% 72%); color: #10231b; }
+  html[data-theme="light"] body:not(.ely-theme) [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]), body.theme-light:not(.ely-theme) [data-slot="button"]:is([data-variant="destructive"], [data-variant="danger"]) { background: hsl(0 60% 40%); color: #faf9f5; }
 }
-body .ui-alert[data-tone="error"] { background: hsl(var(--error) / .1); border-color: hsl(var(--error) / .4); color: hsl(var(--text-high)); }
-html[data-theme="dark"] body .ui-alert[data-tone="error"], body.theme-dark .ui-alert[data-tone="error"] { background: hsl(var(--error) / .14); border-color: hsl(var(--error) / .4); color: hsl(var(--text-high)); }
+body:not(.ely-theme) .ui-alert[data-tone="error"] { background: hsl(var(--error) / .1); border-color: hsl(var(--error) / .4); color: hsl(var(--text-high)); }
+html[data-theme="dark"] body:not(.ely-theme) .ui-alert[data-tone="error"], body.theme-dark:not(.ely-theme) .ui-alert[data-tone="error"] { background: hsl(var(--error) / .14); border-color: hsl(var(--error) / .4); color: hsl(var(--text-high)); }
 @media (prefers-color-scheme: dark) {
-  body .ui-alert[data-tone="error"] { background: hsl(var(--error) / .14); border-color: hsl(var(--error) / .4); color: hsl(var(--text-high)); }
-  html[data-theme="light"] body .ui-alert[data-tone="error"], body.theme-light .ui-alert[data-tone="error"] { background: hsl(var(--error) / .1); border-color: hsl(var(--error) / .4); color: hsl(var(--text-high)); }
+  body:not(.ely-theme) .ui-alert[data-tone="error"] { background: hsl(var(--error) / .14); border-color: hsl(var(--error) / .4); color: hsl(var(--text-high)); }
+  html[data-theme="light"] body:not(.ely-theme) .ui-alert[data-tone="error"], body.theme-light:not(.ely-theme) .ui-alert[data-tone="error"] { background: hsl(var(--error) / .1); border-color: hsl(var(--error) / .4); color: hsl(var(--text-high)); }
 }
 html:has(> body.email-preview) { height: 100%; }
 body.email-preview { min-height: 100dvh; box-sizing: border-box; margin: 0; padding: 28px; display: grid; align-content: start; gap: 12px; }

@@ -80,6 +80,7 @@ func addAccountOperations(doc *openapi3.T, features Features) error {
 		{"/account/connections.js", "accountConnectionsScript", "text/javascript"},
 		{"/account/connection-grants.js", "accountConnectionGrantsScript", "text/javascript"},
 		{"/account/devices.js", "accountDevicesScript", "text/javascript"},
+		{"/account/consent.js", "accountConsentScript", "text/javascript"},
 		{"/account/account.css", "accountDashboardStyle", "text/css"},
 	} {
 		add(page.path, "get", page.id, "Authenticated account dashboard", 200, secure)

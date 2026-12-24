@@ -51,7 +51,7 @@ var totpPageTemplate = template.Must(template.Must(ui.NewTemplates("totp-manage"
 {{template "goauthy-head" .IssuerPath}}
 <link rel="stylesheet" href="{{.IssuerPath}}/auth/v1/theme/global.css">
 </head>
-<body class="auth-page">
+<body class="auth-page ely-theme">
 <main class="auth-panel">
 <h1>{{.Title}}</h1>
 {{if .Notice}}<p role="status">{{.Notice}}</p>{{end}}

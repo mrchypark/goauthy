@@ -17,10 +17,13 @@ func TestUICommonBrandEscapingAndIssuerPaths(t *testing.T) {
 	})
 	w := httptest.NewRecorder()
 	u.ServeHTTP(w, httptest.NewRequest("GET", "/auth/v1/admin/branding", nil))
-	for _, want := range []string{`ID &#34;&lt;operator&gt;&#34;`, `href="/tenant/auth/v1/admin/branding"`, `src="/tenant/auth/v1/clients/rauthy/logo?updated=7"`, `href="/tenant/auth/v1/theme/rauthy/9"`} {
+	for _, want := range []string{`ID &#34;&lt;operator&gt;&#34;`, `href="/tenant/auth/v1/admin/branding"`, `src="/tenant/auth/v1/clients/rauthy/logo?updated=7"`} {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("status=%d missing %q body=%s", w.Code, want, w.Body.String())
 		}
+	}
+	if strings.Contains(w.Body.String(), `href="/tenant/auth/v1/theme/rauthy/9"`) {
+		t.Fatal("admin console must use native elysdui theme instead of server ThemeURL")
 	}
 	if strings.Contains(w.Body.String(), `<operator>`) {
 		t.Fatal("brand name rendered as HTML")
@@ -82,10 +85,13 @@ func TestAccessPageCommonBrand(t *testing.T) {
 	req.Header.Set("Accept", "text/html")
 	w := httptest.NewRecorder()
 	u.ServeHTTP(w, req)
-	for _, want := range []string{`<title>Acme ID</title>`, `href="/tenant/auth/v1/theme/acme/2"`, `src="/tenant/auth/v1/clients/acme/logo?v=1"`, `alt="Acme ID"`} {
+	for _, want := range []string{`<title>Acme ID</title>`, `src="/tenant/auth/v1/clients/acme/logo?v=1"`, `alt="Acme ID"`} {
 		if !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("missing %q in %s", want, w.Body.String())
 		}
+	}
+	if strings.Contains(w.Body.String(), `href="/tenant/auth/v1/theme/acme/2"`) {
+		t.Fatalf("admin access page must use native elysdui theme instead of server ThemeURL: %s", w.Body.String())
 	}
 
 	wDefault := httptest.NewRecorder()
@@ -108,10 +114,13 @@ func TestAccessPageCommonBrand(t *testing.T) {
 	if !strings.Contains(idxW.Header().Get("Content-Security-Policy"), "img-src 'self'") {
 		t.Fatalf("missing img-src 'self' in index CSP: %q", idxW.Header().Get("Content-Security-Policy"))
 	}
-	for _, want := range []string{`<title>Acme ID</title>`, `href="/tenant/auth/v1/theme/acme/2"`, `src="/tenant/auth/v1/clients/acme/logo?v=1"`} {
+	for _, want := range []string{`<title>Acme ID</title>`, `src="/tenant/auth/v1/clients/acme/logo?v=1"`} {
 		if !strings.Contains(idxW.Body.String(), want) {
 			t.Fatalf("index missing %q in %s", want, idxW.Body.String())
 		}
+	}
+	if strings.Contains(idxW.Body.String(), `href="/tenant/auth/v1/theme/acme/2"`) {
+		t.Fatalf("index access page must use native elysdui theme instead of server ThemeURL: %s", idxW.Body.String())
 	}
 }
 
