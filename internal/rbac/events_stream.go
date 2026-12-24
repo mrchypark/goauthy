@@ -13,6 +13,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/browser"
 	"github.com/mrchypark/goauthy/internal/eventlog"
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -115,8 +116,11 @@ func (h *Handler) EventsStream(w http.ResponseWriter, r *http.Request) {
 	if !write("retry: 10000\n\n") {
 		return
 	}
-	// ponytail: O(streams) idle reads, capped at 64/node; add shared Notify
-	// wakeups only if needed, retaining reconciliation for dropped notifications.
+	// Use zero-consensus table watch wakeups (Rhiza v0.53+) for immediate
+	// event delivery while retaining the 1s poll ticker for reconciliation and
+	// prompt authorization-revocation checks.
+	watchCh, cancelWatch, _ := storage.WatchTables(h.store.db, "event_log")
+	defer cancelWatch()
 	poll := time.NewTicker(time.Second)
 	defer poll.Stop()
 	heartbeat := time.NewTicker(15 * time.Second)
@@ -138,6 +142,11 @@ func (h *Handler) EventsStream(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-r.Context().Done():
 				return
+			case _, ok := <-watchCh:
+				if !ok {
+					watchCh = nil
+					continue
+				}
 			case <-poll.C:
 			case <-heartbeat.C:
 				if !h.eventStreamAuthorized(r.Context(), guard) || !write(": keep-alive\n\n") {

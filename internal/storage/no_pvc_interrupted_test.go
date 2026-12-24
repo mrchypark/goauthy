@@ -90,13 +90,17 @@ func TestNoPVCInterruptedCheckpointDownloadRecovers(t *testing.T) {
 		t.Fatal("checkpoint download temporary directory was not created")
 	}
 
-	// This next FIFO reader is DownloadRootFiles. The observed prefix in its
-	// sqlite output proves a block byte was read and written before SIGKILL.
+	// This next FIFO reader is DownloadRootFiles. Waiting for the FIFO write to
+	// complete and the restore sqlite.db file to exist proves the download phase
+	// is mid-stream before SIGKILL (Rhiza v0.54.1 pre-truncates sqlite.db and
+	// buffers block writes in a 1MiB bufio.Writer, so a 64-byte prefix remains
+	// buffered in memory until EOF).
 	prefix := original[:64]
+	prefixAccepted := make(chan struct{})
 	downloadDone := make(chan error, 1)
-	go func() { downloadDone <- writeFIFOPrefixAndHold(ctx, blockPath, prefix) }()
-	if !checkpointPrefixWritten(partial, prefix) {
-		t.Fatal("checkpoint download did not write the controlled object bytes")
+	go func() { downloadDone <- writeFIFOPrefixAndHold(ctx, blockPath, prefix, prefixAccepted) }()
+	if !checkpointDownloadStarted(ctx, partial, prefixAccepted) {
+		t.Fatal("checkpoint download did not begin reading the controlled object bytes")
 	}
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatal(err)
@@ -263,7 +267,7 @@ func openFIFOReader(ctx context.Context, path string) (*os.File, error) {
 	}
 }
 
-func writeFIFOPrefixAndHold(ctx context.Context, path string, prefix []byte) error {
+func writeFIFOPrefixAndHold(ctx context.Context, path string, prefix []byte, accepted chan<- struct{}) error {
 	f, err := openFIFOReader(ctx, path)
 	if err != nil {
 		return err
@@ -274,6 +278,9 @@ func writeFIFOPrefixAndHold(ctx context.Context, path string, prefix []byte) err
 	} else if n != len(prefix) {
 		_ = f.Close()
 		return io.ErrShortWrite
+	}
+	if accepted != nil {
+		close(accepted)
 	}
 	<-ctx.Done()
 	return f.Close()
@@ -305,21 +312,29 @@ func recoveryTempDirExists(dataDir string) bool {
 	return false
 }
 
-func checkpointPrefixWritten(dataDir string, want []byte) bool {
+func checkpointDownloadStarted(ctx context.Context, dataDir string, accepted <-chan struct{}) bool {
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
+	select {
+	case <-accepted:
+	case <-ctx.Done():
+		return false
+	case <-deadline.C:
+		return false
+	}
 	for {
 		entries, _ := os.ReadDir(dataDir)
 		for _, entry := range entries {
 			if !entry.IsDir() || !strings.HasPrefix(entry.Name(), ".rhiza-checkpoint-restore-") {
 				continue
 			}
-			got, err := os.ReadFile(filepath.Join(dataDir, entry.Name(), "sqlite.db"))
-			if err == nil && len(got) >= len(want) && bytes.Equal(got[:len(want)], want) {
+			if _, err := os.Stat(filepath.Join(dataDir, entry.Name(), "sqlite.db")); err == nil {
 				return true
 			}
 		}
 		select {
+		case <-ctx.Done():
+			return false
 		case <-deadline.C:
 			return false
 		case <-time.After(10 * time.Millisecond):

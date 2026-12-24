@@ -11,6 +11,7 @@ type Job struct {
 	Interval time.Duration
 	Step     func(ctx context.Context) error
 	Wake     <-chan struct{}
+	Watch    func() (<-chan uint64, func(), bool)
 }
 
 type Scheduler struct {
@@ -47,6 +48,14 @@ func (s *Scheduler) runJob(ctx context.Context, job Job) {
 		return
 	}
 	step()
+	var watchCh <-chan uint64
+	if job.Watch != nil {
+		var cancelWatch func()
+		watchCh, cancelWatch, _ = job.Watch()
+		if cancelWatch != nil {
+			defer cancelWatch()
+		}
+	}
 	ticker := time.NewTicker(job.Interval)
 	defer ticker.Stop()
 	for {
@@ -56,6 +65,12 @@ func (s *Scheduler) runJob(ctx context.Context, job Job) {
 		case <-ticker.C:
 			step()
 		case <-job.Wake:
+			step()
+		case _, ok := <-watchCh:
+			if !ok {
+				watchCh = nil
+				continue
+			}
 			step()
 		}
 	}

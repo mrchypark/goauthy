@@ -109,12 +109,20 @@ func (w Worker) Run(ctx context.Context) error {
 		return nil
 	}
 	w.stepOrReport(ctx, time.Now().UTC())
+	watchCh, cancelWatch, _ := storage.WatchTables(w.DB, "oidc_backchannel_deliveries")
+	defer cancelWatch()
 	ticker := time.NewTicker(w.TickInterval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case _, ok := <-watchCh:
+			if !ok {
+				watchCh = nil
+				continue
+			}
+			w.stepOrReport(ctx, time.Now().UTC())
 		case <-ticker.C:
 			// A tick buffered during a slow pass is already old when it is
 			// serviced; attempts and durable timestamps must carry the time the
