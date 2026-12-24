@@ -20,8 +20,9 @@ const (
 )
 
 // RetryingDatabase retries bounded pre-submission admission contention and one
-// live-caller SQL read deadline in rhiza@v0.27.6. Mutation recovery and error
-// classification retain Database's 1:1 request semantics.
+// live-caller SQL read deadline (errors still emitted by Rhiza's managed SQL
+// admission path). Mutation recovery and error classification retain
+// Database's 1:1 request semantics.
 type RetryingDatabase struct {
 	db             *Database
 	maxAttempts    int

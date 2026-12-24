@@ -540,12 +540,20 @@ func (o *Outbox) claim(ctx context.Context, now time.Time, stateContexts ...cont
 	if err != nil {
 		return Job{}, false, err
 	}
-	response, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{RequestID: o.mutationID("sco/c", c.jobID, lease, fmt.Sprint(now.UnixMilli())), SQL: `UPDATE scim_user_outbox SET status='processing',attempts=attempts+1,lease_token=?,lease_until_unix_ms=?,updated_at_unix_ms=?
-		WHERE job_id=? AND attempts < ? AND ((status='pending' AND next_attempt_at_unix_ms <= ?) OR (status='processing' AND lease_until_unix_ms <= ?)) AND ` + claimableUserSQL(), Args: []any{lease, now.Add(o.LeaseDuration).UnixMilli(), now.UnixMilli(), c.jobID, int64(o.MaxAttempts), now.UnixMilli(), now.UnixMilli()}})
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{
+		RequestID: o.mutationID("sco/c", c.jobID, lease, fmt.Sprint(now.UnixMilli())),
+		Statements: []rhiza.SQLStatement{{
+			SQL: `UPDATE scim_user_outbox SET status='processing',attempts=attempts+1,lease_token=?,lease_until_unix_ms=?,updated_at_unix_ms=?
+		WHERE job_id=? AND attempts < ? AND ((status='pending' AND next_attempt_at_unix_ms <= ?) OR (status='processing' AND lease_until_unix_ms <= ?)) AND ` + claimableUserSQL() + `
+		RETURNING job_id,client_id,external_id,request_json,request_digest,status,attempts,next_attempt_at_unix_ms,revision,last_error,created_at_unix_ms,updated_at_unix_ms,completed_at_unix_ms`,
+			Args:     []any{lease, now.Add(o.LeaseDuration).UnixMilli(), now.UnixMilli(), c.jobID, int64(o.MaxAttempts), now.UnixMilli(), now.UnixMilli()},
+			WantRows: true,
+		}},
+	})
 	if err != nil {
 		return Job{}, false, err
 	}
-	if response.MutationReceipt.RowsAffected != 1 {
+	if len(response.Statements) != 1 || len(response.Statements[0].Rows) != 1 {
 		// A crashed final attempt must not be reclaimed into an endless loop.
 		stateCtx := ctx
 		if len(stateContexts) != 0 && stateContexts[0] != nil {
@@ -557,8 +565,8 @@ func (o *Outbox) claim(ctx context.Context, now time.Time, stateContexts ...cont
 		}
 		return Job{}, false, nil
 	}
-	job, found, err := o.lookupOwned(ctx, c.jobID, lease)
-	if err != nil || !found {
+	job, err := decodeJob(response.Statements[0].Rows[0])
+	if err != nil {
 		return Job{}, false, err
 	}
 	job.leaseToken = lease
