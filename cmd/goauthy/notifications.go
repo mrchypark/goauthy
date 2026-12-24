@@ -124,6 +124,12 @@ const notificationMaintenanceInterval = time.Hour
 
 func runNotifications(ctx context.Context, runtime *notify.Runtime, now func() time.Time, onError func(error)) {
 	runtime.Now = now
+	var watchCh <-chan uint64
+	if runtime.Queue != nil {
+		var cancelWatch func()
+		watchCh, cancelWatch, _ = storage.WatchTables(runtime.Queue.DB, "event_notification_deliveries")
+		defer cancelWatch()
+	}
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	var lastMaintenance time.Time
@@ -149,6 +155,10 @@ func runNotifications(ctx context.Context, runtime *notify.Runtime, now func() t
 		select {
 		case <-ctx.Done():
 			return
+		case _, ok := <-watchCh:
+			if !ok {
+				watchCh = nil
+			}
 		case <-ticker.C:
 		}
 	}

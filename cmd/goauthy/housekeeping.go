@@ -66,6 +66,9 @@ func buildHousekeepingJobs(
 			Name:     "email-outbox",
 			Interval: time.Minute,
 			Wake:     emailOutboxWake,
+			Watch: func() (<-chan uint64, func(), bool) {
+				return storage.WatchTables(emailOutbox.DB, "email_outbox")
+			},
 			Step: func(ctx context.Context) error {
 				return emailOutbox.Step(ctx)
 			},

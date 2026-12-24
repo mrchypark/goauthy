@@ -508,12 +508,20 @@ func (r *scimRuntime) Run(ctx context.Context, interval time.Duration, now func(
 		return nil
 	}
 	step()
+	watchCh, cancelWatch, _ := storage.WatchTables(r.outbox.DB, "scim_user_outbox", "scim_user_tombstones")
+	defer cancelWatch()
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
+		case _, ok := <-watchCh:
+			if !ok {
+				watchCh = nil
+				continue
+			}
+			step()
 		case <-r.wake:
 			// ponytail: reuse the O(users*providers) scan; use targeted durable
 			// projection work if measured creation load makes scans too costly.
