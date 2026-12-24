@@ -7,8 +7,8 @@
   <title data-i18n="Account">Account</title>
   {{template "goauthy-head" .BasePath}}
   <link rel="stylesheet" href="{{.BasePath}}/account/account.css">
-<link rel="stylesheet" href="{{.BasePath}}/auth/v1/branding/brand.css?v=compact-2">{{if .Brand.ThemeURL}}<link rel="stylesheet" href="{{.BasePath}}{{.Brand.ThemeURL}}">{{end}}</head>
-<body class="common-brand" data-locale-mode="reload">
+<link rel="stylesheet" href="{{.BasePath}}/auth/v1/branding/brand.css?v=compact-2"></head>
+<body class="ely-theme" data-locale-mode="reload">
   <a class="skip-link" href="#account-content" data-i18n="Skip to account settings">Skip to account settings</a>
   <main id="account-content" class="ui-stack">
     <header class="account-header"><div class="account-topbar"><a class="brand-lockup" href="{{.BasePath}}/">{{template "goauthy-brand" (dict "Base" .BasePath "LogoURL" .Brand.LogoURL "LogoDarkURL" .Brand.LogoDarkURL "Name" .Brand.Name)}}</a><div class="account-topbar-controls">{{template "button" (dict "Type" "button" "Variant" "outline" "Size" "icon" "AriaLabel" "Switch theme" "Class" "theme-toggle-btn" "Attrs" (dict "data-theme-cycle" ""))}} {{template "select" (dict "Class" "language-select" "AriaLabel" "Language" "Value" .Language "Options" (list (dict "Value" "en" "Label" "English") (dict "Value" "ko" "Label" "한국어")) "Attrs" (dict "data-language-select" ""))}}</div></div><div class="page-header"><h1 data-i18n="Account settings">Account settings</h1><div class="account-tools">{{template "button" (dict "Href" (printf "%s/" .BasePath) "Label" "Home" "Variant" "outline" "Size" "sm" "Class" "button secondary" "Attrs" (dict "data-i18n" "Home"))}}{{if .IsAdmin}}{{template "button" (dict "Href" (printf "%s/auth/v1/admin/dashboard" .BasePath) "Label" "Back to dashboard" "Variant" "outline" "Size" "sm" "Class" "button secondary" "Attrs" (dict "data-i18n" "Back to dashboard"))}}{{end}}{{template "button" (dict "Href" (printf "%s/oidc/logout" .BasePath) "Label" "Sign out" "Variant" "outline" "Size" "sm" "Class" "button secondary" "Attrs" (dict "data-i18n" "Sign out"))}}</div></div></header>
@@ -31,7 +31,7 @@
   <script src="{{.BasePath}}/auth/v1/ui/htmx.min.js" defer></script>
   <script src="{{.BasePath}}/auth/v1/ui/ely-controls.js" defer></script>
   <script src="{{.BasePath}}/auth/v1/ui/ely-patterns.js" defer></script>
-  <script src="{{.BasePath}}/auth/v1/ui/theme.js" data-mode-only defer></script>
+  <script src="{{.BasePath}}/auth/v1/ui/theme.js" defer></script>
   <script src="{{.BasePath}}/auth/v1/branding/locale.js" defer></script>
   <script src="{{.BasePath}}/account/locale.js" defer></script>
   <script src="{{.BasePath}}/account/app.js" defer></script>

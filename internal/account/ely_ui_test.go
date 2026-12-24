@@ -72,10 +72,13 @@ func TestElyDashboardPreservesControlContracts(t *testing.T) {
 			t.Errorf("%s lost POST form contract", id)
 		}
 	}
-	for _, want := range []string{`lang="ko"`, `/realm/auth/v1/ui/app.css`, `/realm/auth/v1/branding/brand.css`, `/realm/theme/custom`, `/realm/account/app.js`, `data-i18n="Save username"`} {
+	for _, want := range []string{`lang="ko"`, `/realm/auth/v1/ui/app.css`, `/realm/auth/v1/branding/brand.css`, `/realm/account/app.js`, `data-i18n="Save username"`} {
 		if !strings.Contains(page.String(), want) {
 			t.Errorf("missing %s", want)
 		}
+	}
+	if strings.Contains(page.String(), `/realm/theme/custom`) {
+		t.Error("dashboard must not inject server ThemeURL")
 	}
 	if strings.Contains(page.String(), "hx-post") || strings.Contains(page.String(), "/assets/") {
 		t.Fatal("dashboard introduced an alternate mutation or unprefixed asset path")

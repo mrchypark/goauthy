@@ -1,7 +1,11 @@
 /* Defaults are layered so the existing per-client/theme CSS always wins. */
 :root { color-scheme: light dark; }
+html:has(> body:not(.ely-theme)) { background: transparent; }
+body { min-height: 100svh; box-sizing: border-box; }
+.auth-page.ely-theme { color: var(--color-ink); background-color: var(--color-paper); }
+.auth-page.ely-theme .auth-brand { color: var(--color-ink); }
 @layer theme {
-  body, html[data-theme="light"] body, body.theme-light {
+  body:not(.ely-theme), html[data-theme="light"] body:not(.ely-theme), body.theme-light:not(.ely-theme) {
     --text: 150 8% 32%; --text-high: 150 16% 13%;
     --bg: 45 23% 96%; --bg-high: 42 17% 89%;
     --action: 153 28% 25%; --accent: 18 88% 60%; --error: 0 60% 40%;
@@ -10,12 +14,12 @@
     --btn-text: #faf9f5; --border-radius: 10px;
   }
   @media (prefers-color-scheme: dark) {
-    body {
+    body:not(.ely-theme) {
       --text: 150 8% 75%; --text-high: 150 12% 92%; --bg: 150 12% 9%; --bg-high: 150 10% 17%; --action: 153 32% 66%; --error: 0 70% 72%; --btn-text: #10231b;
       --approved: hsl(153 40% 62%); --approved-tint: hsl(153 40% 62% / .14);
       --warning: hsl(38 85% 66%); --warning-tint: hsl(38 85% 66% / .14);
     }
-    html[data-theme="light"] body, body.theme-light {
+    html[data-theme="light"] body:not(.ely-theme), body.theme-light:not(.ely-theme) {
       --text: 150 8% 32%; --text-high: 150 16% 13%;
       --bg: 45 23% 96%; --bg-high: 42 17% 89%;
       --action: 153 28% 25%; --accent: 18 88% 60%; --error: 0 60% 40%;
@@ -24,14 +28,14 @@
       --btn-text: #faf9f5;
     }
   }
-  html[data-theme="dark"] body, body.theme-dark {
+  html[data-theme="dark"] body:not(.ely-theme), body.theme-dark:not(.ely-theme) {
     --text: 150 8% 75%; --text-high: 150 12% 92%; --bg: 150 12% 9%; --bg-high: 150 10% 17%; --action: 153 32% 66%; --error: 0 70% 72%; --btn-text: #10231b;
     --approved: hsl(153 40% 62%); --approved-tint: hsl(153 40% 62% / .14);
     --warning: hsl(38 85% 66%); --warning-tint: hsl(38 85% 66% / .14);
   }
 }
 /* Resolve aliases on body, where server-managed brand variables are defined. */
-body {
+body:not(.ely-theme) {
   --color-paper: hsl(var(--bg)); --surface: hsl(var(--bg)); --sidebar: var(--surface);
   --color-ink: hsl(var(--text-high)); --color-muted: hsl(var(--text));
   --color-line: hsl(var(--text) / .22); --line: var(--color-line); --border: hsl(var(--text) / .4);

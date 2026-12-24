@@ -138,10 +138,13 @@ func TestDashboardCommonBrandEscapingAndIssuerPaths(t *testing.T) {
 	r.AddCookie(cookie)
 	w := httptest.NewRecorder()
 	h.Dashboard(w, r)
-	for _, want := range []string{`ID &#34;&lt;operator&gt;&#34;`, `src="/tenant/auth/v1/clients/rauthy/logo?updated=7"`, `href="/tenant/auth/v1/theme/rauthy/9"`} {
+	for _, want := range []string{`ID &#34;&lt;operator&gt;&#34;`, `src="/tenant/auth/v1/clients/rauthy/logo?updated=7"`} {
 		if w.Code != 200 || !strings.Contains(w.Body.String(), want) {
 			t.Fatalf("status=%d missing %q body=%s", w.Code, want, w.Body.String())
 		}
+	}
+	if strings.Contains(w.Body.String(), `href="/tenant/auth/v1/theme/rauthy/9"`) {
+		t.Fatal("account dashboard must use native elysdui theme instead of server ThemeURL")
 	}
 	if !strings.Contains(w.Header().Get("Content-Security-Policy"), "img-src 'self'") || strings.Contains(w.Body.String(), `<operator>`) {
 		t.Fatal("unsafe brand projection")
