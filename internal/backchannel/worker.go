@@ -248,26 +248,25 @@ func (w Worker) claim(ctx context.Context, now, leaseUntil time.Time) (delivery,
 	if err != nil {
 		return delivery{}, false, err
 	}
-	response, err := storage.Execute(storage.WithAsyncWrite(ctx), w.DB, rhiza.ExecuteRequest{RequestID: "backchannel-claim/" + requestID, SQL: `UPDATE oidc_backchannel_deliveries
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), w.DB, rhiza.ExecuteRequest{
+		RequestID: "backchannel-claim/" + requestID,
+		Statements: []rhiza.SQLStatement{{
+			SQL: `UPDATE oidc_backchannel_deliveries
 		SET lease_token = ?, lease_until_unix_ms = ?
 		WHERE event_id = ? AND client_id = ? AND delivered_at_unix_ms IS NULL AND failed_at_unix_ms IS NULL
-			AND next_attempt_at_unix_ms <= ? AND (lease_until_unix_ms IS NULL OR lease_until_unix_ms <= ?)`,
-		Args: []any{lease, leaseUntil.UnixMilli(), d.eventID, d.clientID, now.UnixMilli(), now.UnixMilli()}})
+			AND next_attempt_at_unix_ms <= ? AND (lease_until_unix_ms IS NULL OR lease_until_unix_ms <= ?)
+		RETURNING event_id, client_id, sid, logout_uri, allow_private, allow_http, attempts, subject`,
+			Args:     []any{lease, leaseUntil.UnixMilli(), d.eventID, d.clientID, now.UnixMilli(), now.UnixMilli()},
+			WantRows: true,
+		}},
+	})
 	if err != nil {
 		return delivery{}, false, err
 	}
-	if response.MutationReceipt.RowsAffected != 1 {
+	if len(response.Statements) != 1 || len(response.Statements[0].Rows) != 1 {
 		return delivery{}, false, nil
 	}
-	winner, err := w.DB.Query(ctx, rhiza.QueryRequest{SQL: `SELECT event_id, client_id, sid, logout_uri, allow_private, allow_http, attempts, subject
-		FROM oidc_backchannel_deliveries WHERE event_id = ? AND client_id = ? AND lease_token = ? LIMIT 1`, Args: []any{d.eventID, d.clientID, lease}, Consistency: rhiza.ConsistencyLinearizable})
-	if err != nil {
-		return delivery{}, false, err
-	}
-	if len(winner.Rows) != 1 {
-		return delivery{}, false, nil
-	}
-	d, err = decodeDelivery(winner.Rows[0])
+	d, err = decodeDelivery(response.Statements[0].Rows[0])
 	if err != nil {
 		return delivery{}, false, err
 	}

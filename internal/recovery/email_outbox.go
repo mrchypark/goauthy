@@ -151,31 +151,27 @@ func (o *EmailOutbox) Step(ctx context.Context) error {
 		return err
 	}
 	until := now.Add(outboxLeaseDuration).UnixMilli()
-	_, err = storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{
 		RequestID: "email-outbox-claim/" + tok,
 		Statements: []rhiza.SQLStatement{
 			// A final attempt whose lease expired without a completion write
 			// (for example a crash) is terminal here; otherwise it would stay
 			// pending forever and never reach retention.
 			{SQL: `UPDATE email_outbox SET status='failed', last_error='maximum attempts reached', lease_token=NULL, lease_until_unix_ms=NULL, updated_at_unix_ms=? WHERE status='pending' AND attempts>=? AND (lease_until_unix_ms IS NULL OR lease_until_unix_ms<?)`, Args: []any{now.UnixMilli(), int64(outboxMaxAttempts), now.UnixMilli()}},
-			{SQL: `UPDATE email_outbox SET lease_token=?, lease_until_unix_ms=?, attempts=attempts+1, status='pending', updated_at_unix_ms=? WHERE rowid IN (SELECT rowid FROM email_outbox WHERE status='pending' AND next_retry_at_unix_ms<=? AND (lease_until_unix_ms IS NULL OR lease_until_unix_ms<?) AND attempts<? ORDER BY created_at_unix_ms LIMIT 1)`, Args: []any{tok, until, now.UnixMilli(), now.UnixMilli(), now.UnixMilli(), int64(outboxMaxAttempts)}},
+			{
+				SQL:      `UPDATE email_outbox SET lease_token=?, lease_until_unix_ms=?, attempts=attempts+1, status='pending', updated_at_unix_ms=? WHERE rowid IN (SELECT rowid FROM email_outbox WHERE status='pending' AND next_retry_at_unix_ms<=? AND (lease_until_unix_ms IS NULL OR lease_until_unix_ms<?) AND attempts<? ORDER BY created_at_unix_ms LIMIT 1) RETURNING id, recipient, subject, body_text, body_html, attempts, lease_token`,
+				Args:     []any{tok, until, now.UnixMilli(), now.UnixMilli(), now.UnixMilli(), int64(outboxMaxAttempts)},
+				WantRows: true,
+			},
 		},
 	})
 	if err != nil {
 		return err
 	}
-	result, err := o.DB.Query(ctx, rhiza.QueryRequest{
-		SQL:         `SELECT id, recipient, subject, body_text, body_html, attempts, lease_token FROM email_outbox WHERE lease_token=?`,
-		Args:        []any{tok},
-		Consistency: rhiza.ConsistencyLinearizable,
-	})
-	if err != nil {
-		return err
-	}
-	if len(result.Rows) == 0 {
+	if len(response.Statements) != 2 || len(response.Statements[1].Rows) == 0 {
 		return nil
 	}
-	row := result.Rows[0]
+	row := response.Statements[1].Rows[0]
 	id, _ := row[0].(string)
 	recipient, _ := row[1].(string)
 	subject, _ := row[2].(string)
