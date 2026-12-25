@@ -9,7 +9,7 @@ stringData:
     {
       "ApplicationProtocol": "rhiza-managed-request-append-only/v1",
       "EvidenceFormat": "rhiza-managed-request-append-only/v1",
-      "InitImage": "ghcr.io/mrchypark/rhiza-operator:v0.49.1@sha256:22d67207b08f823ea8af599318515c547615377d8687cbb5cdfdd555dfd5be1f",
+      "InitImage": "ghcr.io/mrchypark/rhiza-operator:v0.54.2@sha256:4f4413f35b44b3ef6c4cff3fc3f1209ebfb2383c16372591abed7ffdca6ffecf",
       "PeerPort": 8444,
       "ProfileSecretName": "runtime",
       "Storage": {
