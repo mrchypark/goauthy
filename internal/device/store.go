@@ -62,7 +62,8 @@ func NewStore(db database) *Store {
 	return &Store{db: db, now: time.Now}
 }
 
-// User codes use uppercase Crockford-like characters, grouped as XXXX-XXXX-XX.
+// User codes follow RFC 8628 Section 6.1: 8 uppercase consonants from the
+// 20-character alphabet (BCDFGHJKLMNPQRSTVWXZ), grouped as XXXX-XXXX.
 // Input normalization ignores ASCII spaces and hyphens and folds ASCII letters
 // to uppercase before hashing, so users can type the displayed code naturally.
 func NormalizeUserCode(code string) string {
@@ -692,8 +693,9 @@ func randomCode(n int) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 func randomUserCode() (string, error) {
-	const alphabet = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
-	b := make([]byte, 10)
+	// RFC 8628 Section 6.1 recommended 20-character consonant alphabet.
+	const alphabet = "BCDFGHJKLMNPQRSTVWXZ"
+	b := make([]byte, 8)
 	for i := range b {
 		for {
 			var random [1]byte
@@ -707,7 +709,7 @@ func randomUserCode() (string, error) {
 			}
 		}
 	}
-	return string(b[:4]) + "-" + string(b[4:8]) + "-" + string(b[8:]), nil
+	return string(b[:4]) + "-" + string(b[4:]), nil
 }
 func nilIfEmpty(v string) any {
 	if v == "" {

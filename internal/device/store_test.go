@@ -27,6 +27,22 @@ func TestDeviceGrantLifecycleAndSlowDown(t *testing.T) {
 	if NormalizeUserCode(" "+grant.UserCode+" ") != NormalizeUserCode(grant.UserCode) {
 		t.Fatal("user code normalization failed")
 	}
+	if len(grant.UserCode) != 9 || grant.UserCode[4] != '-' || len(NormalizeUserCode(grant.UserCode)) != 8 {
+		t.Fatalf("unexpected user_code format: %q", grant.UserCode)
+	}
+	const rfc8628Alphabet = "BCDFGHJKLMNPQRSTVWXZ"
+	for _, ch := range NormalizeUserCode(grant.UserCode) {
+		found := false
+		for _, allowed := range rfc8628Alphabet {
+			if ch == allowed {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("user_code %q contains non-RFC8628 character %q", grant.UserCode, ch)
+		}
+	}
 	result, err := store.Poll(ctx, grant.DeviceCode, "client", now)
 	if err != nil || result.Status != StatusPending {
 		t.Fatalf("pending=%#v err=%v", result, err)
