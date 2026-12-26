@@ -37,10 +37,33 @@ func (h *Handler) authCollectionBoundary(w http.ResponseWriter, r *http.Request)
 	return true
 }
 
+func (h *Handler) authCollectionAdminAuthority(w http.ResponseWriter, r *http.Request) (func() (string, []any), bool) {
+	if h.authCollections == nil {
+		h.unavailable(w)
+		return nil, false
+	}
+	if apikey.HasAuthorization(r) {
+		return h.adminProviderBearerBoundary(w, r)
+	}
+	if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodDelete) && len(r.Header.Values("X-CSRF-Token")) != 1 {
+		h.genericUnauthorized(w)
+		return nil, false
+	}
+	actor, ok := h.actor(w, r, r.Method != http.MethodGet)
+	if !ok {
+		return nil, false
+	}
+	return h.clientAuthority(r, actor, nil, "", apikey.Read), true
+}
+
 // Definitions are administrator-owned. Existing OAuth-client API keys do not
-// implicitly gain access to this separate product boundary.
+// implicitly gain access to this separate product boundary. Administrator
+// browser sessions (with CSRF) and admin-scoped Bearer tokens
+// (goauthy.providers.read/write on GOAUTHY_PROVIDERS_RESOURCE) are accepted.
 func (h *Handler) AuthCollections(w http.ResponseWriter, r *http.Request) {
-	if !h.authCollectionBoundary(w, r) {
+	h.securityHeaders(w)
+	if r.URL.RawQuery != "" || h.crossSite(r) {
+		h.genericUnauthorized(w)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -48,11 +71,10 @@ func (h *Handler) AuthCollections(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	actor, ok := h.actor(w, r, r.Method == http.MethodPost)
+	guard, ok := h.authCollectionAdminAuthority(w, r)
 	if !ok {
 		return
 	}
-	guard := h.clientAuthority(r, actor, nil, "", apikey.Read)
 	if r.Method == http.MethodGet {
 		items, err := h.authCollections.ListDefinitions(r.Context(), guard)
 		h.authCollectionResponse(w, items, 0, http.StatusOK, err)
@@ -73,7 +95,9 @@ func (h *Handler) AuthCollections(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) AuthCollection(w http.ResponseWriter, r *http.Request) {
-	if !h.authCollectionBoundary(w, r) {
+	h.securityHeaders(w)
+	if r.URL.RawQuery != "" || h.crossSite(r) {
+		h.genericUnauthorized(w)
 		return
 	}
 	if r.Method != http.MethodGet && r.Method != http.MethodPut && r.Method != http.MethodDelete {
@@ -81,11 +105,10 @@ func (h *Handler) AuthCollection(w http.ResponseWriter, r *http.Request) {
 		h.methodNotAllowed(w)
 		return
 	}
-	actor, ok := h.actor(w, r, r.Method != http.MethodGet)
+	guard, ok := h.authCollectionAdminAuthority(w, r)
 	if !ok {
 		return
 	}
-	guard := h.clientAuthority(r, actor, nil, "", apikey.Read)
 	id := r.PathValue("collection_id")
 	if r.Method == http.MethodGet {
 		item, err := h.authCollections.GetDefinition(r.Context(), id, guard)

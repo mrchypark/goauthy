@@ -71,8 +71,21 @@ func (c *APIKeyConnector) Info() APIKeyConnectorInfo {
 }
 
 func NewAPIKeyConnector(cfg APIKeyConnectorConfig) (*APIKeyConnector, error) {
-	if !validConnectorID(cfg.ID) || !validHeader(cfg.Header) || !validPrefix(cfg.Header, cfg.Prefix) || len(cfg.Operations) < 1 || len(cfg.Operations) > 32 {
+	if !validConnectorID(cfg.ID) || len(cfg.Operations) > 32 {
 		return nil, ErrAPIKeyConnectorConfig
+	}
+	deliveryOnly := len(cfg.Operations) == 0
+	var header string
+	if deliveryOnly {
+		if !validDeliveryHeader(cfg.Header) || !validDeliveryPrefix(cfg.Prefix) {
+			return nil, ErrAPIKeyConnectorConfig
+		}
+		header = canonicalDeliveryHeader(cfg.Header)
+	} else {
+		if !validHeader(cfg.Header) || !validPrefix(cfg.Header, cfg.Prefix) {
+			return nil, ErrAPIKeyConnectorConfig
+		}
+		header = canonicalHeader(cfg.Header)
 	}
 	ops := make(map[string]APIKeyOperationConfig, len(cfg.Operations))
 	for _, op := range cfg.Operations {
@@ -106,9 +119,16 @@ func NewAPIKeyConnector(cfg APIKeyConnectorConfig) (*APIKeyConnector, error) {
 		Header  string                     `json:"header"`
 		Prefix  string                     `json:"prefix"`
 		Ops     []canonicalAPIKeyOperation `json:"operations"`
-	}{"v1", "saas-api-key-connector", cfg.ID, canonicalHeader(cfg.Header), cfg.Prefix, canonical})
+	}{"v1", "saas-api-key-connector", cfg.ID, header, cfg.Prefix, canonical})
 	sum := sha256.Sum256(b)
-	return &APIKeyConnector{id: cfg.ID, header: canonicalHeader(cfg.Header), prefix: cfg.Prefix, operations: ops, digest: base64.RawURLEncoding.EncodeToString(sum[:]), client: newSaaSHTTPClient()}, nil
+	return &APIKeyConnector{id: cfg.ID, header: header, prefix: cfg.Prefix, operations: ops, digest: base64.RawURLEncoding.EncodeToString(sum[:]), client: newSaaSHTTPClient()}, nil
+}
+
+// SupportsProxy reports whether this connector has at least one GET operation
+// for GoAuthy's built-in proxy mode. Connectors with zero operations are
+// restricted to credential_delivery mode.
+func (c *APIKeyConnector) SupportsProxy() bool {
+	return c != nil && len(c.operations) > 0
 }
 
 func (c *APIKeyConnector) Digest() string {
@@ -171,6 +191,50 @@ func validPrefix(header, prefix string) bool {
 		return prefix == ""
 	}
 	return prefix == "" || prefix == "Bearer " || prefix == "Token "
+}
+
+func canonicalDeliveryHeader(s string) string {
+	if strings.EqualFold(s, "authorization") {
+		return "Authorization"
+	}
+	if strings.EqualFold(s, "x-api-key") {
+		return "X-API-Key"
+	}
+	return http.CanonicalHeaderKey(s)
+}
+
+func validDeliveryHeader(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for _, b := range []byte(s) {
+		if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_') {
+			return false
+		}
+	}
+	switch strings.ToLower(s) {
+	case "host", "content-length", "content-type", "transfer-encoding", "connection",
+		"keep-alive", "proxy-connection", "proxy-authenticate", "proxy-authorization",
+		"te", "trailer", "upgrade", "cookie", "set-cookie", "origin", "referer",
+		"forwarded", "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto":
+		return false
+	}
+	return true
+}
+
+func validDeliveryPrefix(prefix string) bool {
+	if prefix == "" {
+		return true
+	}
+	if len(prefix) > 32 || strings.TrimSpace(prefix) == "" || prefix[0] == ' ' {
+		return false
+	}
+	for _, b := range []byte(prefix) {
+		if b < 0x20 || b >= 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 func validHTTPSURL(raw string) bool {

@@ -1063,6 +1063,11 @@ func run() (err error) {
 	}); err != nil {
 		return fmt.Errorf("configure connection resource authorization: %w", err)
 	}
+	if err := rbacHandler.BindConnectionSecretAuthorizer(func(r *http.Request, scope string) (string, string, func() (string, []any), error) {
+		return oauthServer.AuthorizeUserResourceClient(r, scope, connectionsResource)
+	}); err != nil {
+		return fmt.Errorf("configure connection secret authorization: %w", err)
+	}
 	providersResource, err := resourceFromEnv(os.Getenv, "GOAUTHY_PROVIDERS_RESOURCE", allowedResources)
 	if err != nil {
 		return err
@@ -1757,6 +1762,8 @@ func run() (err error) {
 	handler.HandleFunc("GET /auth/v1/connections/{collection_id}/{connection_id}/grants/{grant_id}", rbacHandler.UserResourceConnectionUseGrant)
 	handler.HandleFunc("PUT /auth/v1/connections/{collection_id}/{connection_id}", rbacHandler.UserResourceConnection)
 	handler.HandleFunc("DELETE /auth/v1/connections/{collection_id}/{connection_id}", rbacHandler.UserResourceConnection)
+	handler.HandleFunc("PUT /auth/v1/connections/{collection_id}/{connection_id}/api-key", rbacHandler.UserResourceConnectionAPIKey)
+	handler.HandleFunc("DELETE /auth/v1/connections/{collection_id}/{connection_id}/api-key", rbacHandler.UserResourceConnectionAPIKey)
 	handler.HandleFunc("GET /auth/v1/account/devices", rbacHandler.AccountDevices)
 	handler.HandleFunc("DELETE /auth/v1/account/devices/{id}", rbacHandler.AccountDevices)
 	handler.HandleFunc("GET /auth/v1/account/consent", rbacHandler.AccountConsentGrants)

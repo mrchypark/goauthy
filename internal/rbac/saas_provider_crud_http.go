@@ -52,7 +52,15 @@ func (h *Handler) providerBoundary(w http.ResponseWriter, r *http.Request) (func
 }
 
 func (h *Handler) providerBearerBoundary(w http.ResponseWriter, r *http.Request) (func() (string, []any), bool) {
-	if h.saasProviderStore == nil || h.providerResourceAuthorizer == nil || len(r.Header.Values("Authorization")) != 1 || len(r.Header.Values("Cookie")) != 0 || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
+	if h.saasProviderStore == nil {
+		h.genericUnauthorized(w)
+		return nil, false
+	}
+	return h.adminProviderBearerBoundary(w, r)
+}
+
+func (h *Handler) adminProviderBearerBoundary(w http.ResponseWriter, r *http.Request) (func() (string, []any), bool) {
+	if h.providerResourceAuthorizer == nil || len(r.Header.Values("Authorization")) != 1 || len(r.Header.Values("Cookie")) != 0 || !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		h.genericUnauthorized(w)
 		return nil, false
 	}

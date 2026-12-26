@@ -12,6 +12,8 @@ import (
 	"golang.org/x/oauth2"
 )
 
+const maxManagedProviders = 512
+
 var (
 	ErrProviderInvalid      = errors.New("invalid SaaS provider")
 	ErrProviderNotFound     = errors.New("SaaS provider not found")
@@ -173,7 +175,7 @@ func (s *ProviderStore) Create(ctx context.Context, in ProviderInput, authority 
 	if requestID == "" {
 		return Provider{}, ErrProviderInvalid
 	}
-	r, err := storage.ExecuteEnvelope(ctx, s.db, active, rhiza.ExecuteRequest{RequestID: "saas-provider-create-" + requestID, SQL: `INSERT INTO saas_providers(id,name,kind,enabled,revision,callback_uri,client_id,auth_endpoint,token_endpoint,scopes_json,auth_style,identity_endpoint,subject_field,connector_json,generation,secret_envelope) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM saas_providers WHERE id=?) AND (SELECT COUNT(*) FROM saas_providers WHERE deleted=0) < 32 AND (` + g + `)`, Args: args})
+	r, err := storage.ExecuteEnvelope(ctx, s.db, active, rhiza.ExecuteRequest{RequestID: "saas-provider-create-" + requestID, SQL: `INSERT INTO saas_providers(id,name,kind,enabled,revision,callback_uri,client_id,auth_endpoint,token_endpoint,scopes_json,auth_style,identity_endpoint,subject_field,connector_json,generation,secret_envelope) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM saas_providers WHERE id=?) AND (SELECT COUNT(*) FROM saas_providers WHERE deleted=0) < 512 AND (` + g + `)`, Args: args})
 	if err != nil {
 		return Provider{}, err
 	}
@@ -187,11 +189,11 @@ func (s *ProviderStore) Get(ctx context.Context, id string, authority func() (st
 	return s.get(ctx, id, authority)
 }
 
-// GetMany reads up to 32 distinct providers in one linearizable query. Like Get,
-// missing, deleted or authority-hidden rows return ErrProviderNotFound. Results
-// are ordered by ID; no partial result is returned.
+// GetMany reads up to maxManagedProviders distinct providers in one linearizable
+// query. Like Get, missing, deleted or authority-hidden rows return
+// ErrProviderNotFound. Results are ordered by ID; no partial result is returned.
 func (s *ProviderStore) GetMany(ctx context.Context, ids []string, authority func() (string, []any)) ([]Provider, error) {
-	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) || len(ids) == 0 || len(ids) > 32 {
+	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) || len(ids) == 0 || len(ids) > maxManagedProviders {
 		return nil, ErrProviderInvalid
 	}
 	seen := make(map[string]bool, len(ids))
@@ -226,6 +228,8 @@ func (s *ProviderStore) GetMany(ctx context.Context, ids []string, authority fun
 	return out, nil
 }
 
+const providerListPageSize = 64
+
 func (s *ProviderStore) List(ctx context.Context, authority func() (string, []any)) ([]Provider, error) {
 	if ctx == nil || s == nil || storage.IsNilDatabase(s.db) {
 		return nil, ErrProviderInvalid
@@ -234,28 +238,39 @@ func (s *ProviderStore) List(ctx context.Context, authority func() (string, []an
 	if err != nil {
 		return nil, err
 	}
-	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `WITH authorized AS (SELECT 1 WHERE ` + g + `)
-		SELECT id,name,kind,enabled,revision,callback_uri,client_id,auth_endpoint,token_endpoint,scopes_json,auth_style,identity_endpoint,subject_field,connector_json FROM saas_providers WHERE deleted=0 AND EXISTS(SELECT 1 FROM authorized)
-		UNION ALL SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL WHERE NOT EXISTS(SELECT 1 FROM authorized)
-		ORDER BY id LIMIT 33`, Args: ga, Consistency: rhiza.ConsistencyLinearizable})
-	if err != nil {
-		return nil, err
-	}
-	if len(q.Rows) > 32 {
-		return nil, ErrProviderConflict
-	}
-	out := make([]Provider, 0, len(q.Rows))
-	for _, row := range q.Rows {
-		if len(row) == 14 && row[0] == nil {
-			return nil, ErrProviderUnauthorized
+	out := make([]Provider, 0)
+	cursor := ""
+	for {
+		args := append([]any(nil), ga...)
+		args = append(args, cursor, int64(providerListPageSize))
+		q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `WITH authorized AS (SELECT 1 WHERE ` + g + `)
+			SELECT id,name,kind,enabled,revision,callback_uri,client_id,auth_endpoint,token_endpoint,scopes_json,auth_style,identity_endpoint,subject_field,connector_json FROM saas_providers WHERE deleted=0 AND id>? AND EXISTS(SELECT 1 FROM authorized)
+			UNION ALL SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL WHERE NOT EXISTS(SELECT 1 FROM authorized)
+			ORDER BY id LIMIT ?`, Args: args, Consistency: rhiza.ConsistencyLinearizable})
+		if err != nil {
+			return nil, err
 		}
-		p, e := decodeProvider(row)
-		if e != nil {
-			return nil, e
+		if len(q.Rows) == 0 {
+			return out, nil
 		}
-		out = append(out, p)
+		for _, row := range q.Rows {
+			if len(row) == 14 && row[0] == nil {
+				return nil, ErrProviderUnauthorized
+			}
+			p, e := decodeProvider(row)
+			if e != nil {
+				return nil, e
+			}
+			out = append(out, p)
+			if len(out) > maxManagedProviders {
+				return nil, ErrProviderConflict
+			}
+		}
+		if len(q.Rows) < providerListPageSize {
+			return out, nil
+		}
+		cursor = out[len(out)-1].ID
 	}
-	return out, nil
 }
 
 func (s *ProviderStore) get(ctx context.Context, id string, authority func() (string, []any)) (Provider, error) {

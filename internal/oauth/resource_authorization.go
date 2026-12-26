@@ -23,6 +23,13 @@ func (s *Server) AuthorizeUserResource(r *http.Request, requiredScope, requiredA
 	return subject, authority, err
 }
 
+// AuthorizeUserResourceClient validates a human bearer token for a resource
+// scope and audience, returning the authenticated subject, OAuth client ID,
+// and SQL authority predicate. Machine (client_credentials) tokens are rejected.
+func (s *Server) AuthorizeUserResourceClient(r *http.Request, requiredScope, requiredAudience string) (string, string, func() (string, []any), error) {
+	return s.authorizeResource(r, requiredScope, requiredAudience, false)
+}
+
 // AuthorizeConnectionUse validates a human bearer or DPoP-bound token-exchange
 // token for a connection use operation and returns the authenticated subject,
 // client, and SQL guard.
@@ -316,7 +323,7 @@ func (s *Server) hasConnectionUseMFA(ctx context.Context, request fosite.Request
 }
 
 func resourceScopeAllowed(scope string) bool {
-	return scope == "goauthy.connections.read" || scope == "goauthy.connections.write" || scope == "goauthy.providers.read" || scope == "goauthy.providers.write"
+	return scope == "goauthy.connections.read" || scope == "goauthy.connections.write" || scope == "goauthy.connections.secret.write" || scope == "goauthy.providers.read" || scope == "goauthy.providers.write"
 }
 
 // tableResourceAuthority preserves the source session and table-local permission

@@ -149,6 +149,15 @@ func (s *CredentialStore) CreateUseHandoff(ctx context.Context, owner, requester
 		if binding.Generation != g.Generation || binding.ProviderID != g.ProviderID || binding.TokenVersion != version {
 			return "", UseHandoffReview{}, ErrUseGrantConflict
 		}
+		if in.Mode == "proxy" {
+			connector, connErr := s.APIKeyConnector(ctx, owner, in.CollectionID, in.ConnectionID, authority)
+			if connErr != nil {
+				return "", UseHandoffReview{}, connErr
+			}
+			if !connector.SupportsProxy() {
+				return "", UseHandoffReview{}, ErrUseGrantInvalid
+			}
+		}
 		g.ConnectorDigest = value.ConnectorDigest
 	} else if method != "oauth2" {
 		return "", UseHandoffReview{}, ErrUseGrantInvalid
