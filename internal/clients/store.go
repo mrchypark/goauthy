@@ -741,7 +741,7 @@ func validatePolicy(confidential bool, redirects, grants, scopes, defaults []str
 		return ErrInvalid
 	}
 	seen := map[string]bool{}
-	allowedScopes := map[string]bool{"openid": true, "email": true, "profile": true, "groups": true, "offline_access": true, "goauthy.read": true, "goauthy.connections.read": true, "goauthy.connections.write": true, "goauthy.connections.use": true, "goauthy.providers.read": true, "goauthy.providers.write": true}
+	allowedScopes := map[string]bool{"openid": true, "email": true, "profile": true, "groups": true, "offline_access": true, "goauthy.read": true, "goauthy.connections.read": true, "goauthy.connections.write": true, "goauthy.connections.secret.write": true, "goauthy.connections.use": true, "goauthy.providers.read": true, "goauthy.providers.write": true}
 	scopeSeen := map[string]bool{}
 	for _, scope := range scopes {
 		if !allowedScopes[scope] || scopeSeen[scope] {

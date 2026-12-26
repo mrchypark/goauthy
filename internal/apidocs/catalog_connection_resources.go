@@ -11,6 +11,9 @@ func addConnectionResourceOperations(doc *openapi3.T) error {
 	str := openapi3.NewStringSchema()
 	connection := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"id": str, "collection_id": str, "owner_subject": str, "state": openapi3.NewStringSchema().WithEnum("draft"), "revision": openapi3.NewInt64Schema().WithMin(1), "definition_revision": openapi3.NewInt64Schema().WithMin(1), "metadata": openapi3.NewObjectSchema(),
+		"auth_method":        openapi3.NewStringSchema().WithEnum("oauth2", "api_key", "device_flow"),
+		"credential_state":   openapi3.NewStringSchema().WithEnum("draft", "ready", "revoked", "uncertain"),
+		"credential_version": openapi3.NewInt64Schema().WithMin(0),
 	}).WithRequired([]string{"id", "collection_id", "owner_subject", "state", "revision", "definition_revision", "metadata"})
 	input := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{"definition_revision": openapi3.NewInt64Schema().WithMin(1), "metadata": openapi3.NewObjectSchema()}).WithRequired([]string{"definition_revision", "metadata"})
 	read, write := "goauthy.connections.read", "goauthy.connections.write"

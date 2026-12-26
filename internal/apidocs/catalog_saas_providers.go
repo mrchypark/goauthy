@@ -80,5 +80,7 @@ func connectorSchema() *openapi3.Schema {
 	responseFields := openapi3.NewObjectSchema()
 	responseFields.AdditionalProperties = openapi3.BoolSchema{Schema: &openapi3.SchemaRef{Value: str}}
 	field := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{"id": str, "url": str, "response_fields": responseFields}).WithRequired([]string{"id", "url", "response_fields"})
-	return openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{"id": str, "header": str, "prefix": str, "operations": openapi3.NewArraySchema().WithItems(field)}).WithRequired([]string{"id", "header", "prefix", "operations"})
+	schema := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{"id": str, "header": str, "prefix": str, "operations": openapi3.NewArraySchema().WithItems(field)}).WithRequired([]string{"id", "header", "prefix", "operations"})
+	schema.Description = "API-key connector definition. Non-empty operations enable GoAuthy built-in proxy mode (Authorization or X-API-Key header only). An empty operations array ([]) creates a credential_delivery-only connector supporting custom headers and prefixes (such as Basic ) while rejecting proxy mode."
+	return schema
 }

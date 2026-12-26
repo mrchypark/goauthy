@@ -42,6 +42,7 @@ type Handler struct {
 	loginCollections              *logincollection.Store
 	loginCollectionProviders      func(context.Context) ([]logincollection.ProviderInfo, error)
 	connectionResourceAuthorizer  func(*http.Request, string) (string, func() (string, []any), error)
+	connectionSecretAuthorizer    func(*http.Request, string) (string, string, func() (string, []any), error)
 	browser                       *browser.Store
 	identity                      *identity.Store
 	passkeyService                *passkey.Service

@@ -99,7 +99,13 @@ func validUseCredential(g UseGrant, v credential, method string, connectorJSON a
 		return false
 	}
 	connector, err := NewAPIKeyConnector(cfg)
-	return err == nil && connector.Digest() == g.ConnectorDigest
+	if err != nil || connector.Digest() != g.ConnectorDigest {
+		return false
+	}
+	if g.Mode == "proxy" && !connector.SupportsProxy() {
+		return false
+	}
+	return true
 }
 func (s *CredentialStore) usePolicy(g UseGrant, version int64) (string, []any) {
 	return s.useStatePolicy(g, version, false)
