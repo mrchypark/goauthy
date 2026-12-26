@@ -6,7 +6,6 @@ import (
 	"net"
 	"net/url"
 	"path/filepath"
-	"reflect"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +66,9 @@ const (
 	rhizaObjectStoreBatchDelayEnv      = "GOAUTHY_RHIZA_OBJECT_STORE_BATCH_DELAY"
 	rhizaObjectStoreArchiveCompEnv     = "GOAUTHY_RHIZA_OBJECT_STORE_ARCHIVE_COMPRESSION"
 	rhizaObjectStoreArchiveInlineEnv   = "GOAUTHY_RHIZA_OBJECT_STORE_ARCHIVE_INLINE"
+	rhizaWALSyncIntervalEnv            = "GOAUTHY_RHIZA_WAL_SYNC_INTERVAL"
+	rhizaWALGroupCommitDelayEnv        = "GOAUTHY_RHIZA_WAL_GROUP_COMMIT_DELAY"
+	rhizaWALAsyncPeriodicSyncEnv       = "GOAUTHY_RHIZA_WAL_ASYNC_PERIODIC_SYNC"
 	// One second matches the deterministic HA backup E2E polling cadence;
 	// 24 hours prevents an accidental interval from disabling useful checkpoints.
 	rhizaCheckpointIntervalMin = time.Second
@@ -140,6 +142,13 @@ func RhizaConfigFromEnv(getenv func(string) string) (rhiza.Config, error) {
 	}
 
 	config := rhiza.Config{ClusterID: clusterID, NodeID: nodeID, DataDir: dataDir}
+	tuning, err := parseRuntimeTuning(getenv)
+	if err != nil {
+		return rhiza.Config{}, err
+	}
+	if err := setRuntimeTuning(&config, tuning); err != nil {
+		return rhiza.Config{}, err
+	}
 	requireObjectStore, err := optionalBool(getenv("GOAUTHY_RHIZA_REQUIRE_OBJECT_STORE"))
 	if err != nil {
 		return rhiza.Config{}, fmt.Errorf("GOAUTHY_RHIZA_REQUIRE_OBJECT_STORE: %w", err)
@@ -285,6 +294,9 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 			return rhiza.Config{}, err
 		}
 		config.CheckpointInterval = checkpointInterval
+		if err := validateBeforeAckWALTuning(config, getenv); err != nil {
+			return rhiza.Config{}, err
+		}
 		return config, nil
 	}
 	endpoint := getenv("GOAUTHY_RHIZA_OBJECT_STORE_ENDPOINT")
@@ -325,25 +337,59 @@ func withObjectStore(config rhiza.Config, getenv func(string) string) (rhiza.Con
 		return rhiza.Config{}, err
 	}
 	config.CheckpointInterval = checkpointInterval
+	if err := validateBeforeAckWALTuning(config, getenv); err != nil {
+		return rhiza.Config{}, err
+	}
 	return config, nil
 }
 
-// setArchiveCodecOptions sets ObjStoreArchiveCompression and ObjStoreArchiveInline
-// via reflection so internal/storage keeps compiling against historical pinned
-// Rhiza releases used by scripts/test-rhiza-local-upgrade.sh.
-func setArchiveCodecOptions(config *rhiza.Config, compression, inline bool) error {
-	if !compression && !inline {
+func validateBeforeAckWALTuning(config rhiza.Config, getenv func(string) string) error {
+	if config.ObjStoreDurability != rhiza.ObjectStoreDurabilityBeforeAck {
 		return nil
 	}
-	v := reflect.ValueOf(config).Elem()
-	compField := v.FieldByName("ObjStoreArchiveCompression")
-	inlineField := v.FieldByName("ObjStoreArchiveInline")
-	if !compField.IsValid() || !compField.CanSet() || !inlineField.IsValid() || !inlineField.CanSet() {
-		return fmt.Errorf("current Rhiza version does not support archive compression/inline options")
+	if getenv(rhizaWALGroupCommitDelayEnv) != "" {
+		return fmt.Errorf("%s is not supported with before-ack object-store durability", rhizaWALGroupCommitDelayEnv)
 	}
-	compField.SetBool(compression)
-	inlineField.SetBool(inline)
+	if getenv(rhizaWALAsyncPeriodicSyncEnv) != "" {
+		return fmt.Errorf("%s is not supported with before-ack object-store durability", rhizaWALAsyncPeriodicSyncEnv)
+	}
 	return nil
+}
+
+type rhizaRuntimeTuning struct {
+	WALSyncInterval      time.Duration
+	WALGroupCommitDelay  time.Duration
+	WALAsyncPeriodicSync bool
+}
+
+func (t rhizaRuntimeTuning) isZero() bool {
+	return t == (rhizaRuntimeTuning{})
+}
+
+func parseRuntimeTuning(getenv func(string) string) (rhizaRuntimeTuning, error) {
+	var t rhizaRuntimeTuning
+	var err error
+	if t.WALSyncInterval, err = parseOptionalDurationRange(getenv(rhizaWALSyncIntervalEnv), rhizaWALSyncIntervalEnv, 10*time.Millisecond, time.Minute); err != nil {
+		return rhizaRuntimeTuning{}, err
+	}
+	if t.WALGroupCommitDelay, err = parseOptionalDurationRange(getenv(rhizaWALGroupCommitDelayEnv), rhizaWALGroupCommitDelayEnv, 0, 10*time.Millisecond); err != nil {
+		return rhizaRuntimeTuning{}, err
+	}
+	if t.WALAsyncPeriodicSync, err = optionalBool(getenv(rhizaWALAsyncPeriodicSyncEnv)); err != nil {
+		return rhizaRuntimeTuning{}, fmt.Errorf("%s: %w", rhizaWALAsyncPeriodicSyncEnv, err)
+	}
+	return t, nil
+}
+
+func parseOptionalDurationRange(raw, name string, minVal, maxVal time.Duration) (time.Duration, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(raw)
+	if err != nil || d < minVal || d > maxVal {
+		return 0, fmt.Errorf("%s must be a duration between %s and %s", name, minVal, maxVal)
+	}
+	return d, nil
 }
 
 func localS3Durability(getenv func(string) string) (rhiza.ObjectStoreDurability, time.Duration, error) {
