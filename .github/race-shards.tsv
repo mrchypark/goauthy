@@ -2,7 +2,7 @@
 # Prior full-race timings: https://github.com/mrchypark/goauthy/actions/runs/47512090598
 # Unmeasured/no-test packages use 0. Each shard starts with its slowest package.
 ./cmd/e2e-saas-isolation-fixture	1	1.075
-./cmd/goauthy	3	675.053
+./cmd/goauthy	4	675.053
 ./cmd/goauthy-backchannel-sink	2	1.030
 ./cmd/goauthy-backup	2	1.050
 ./cmd/goauthy-bootstrap-secrets	3	1.049

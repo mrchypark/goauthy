@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -292,6 +293,25 @@ func (s *goidService) brand(t *testing.T, name string, hue uint16) {
 
 }
 
+// Log only the stage and timing. OAuth URLs and errors can contain credentials.
+type federationTransport struct {
+	http.RoundTripper
+	t *testing.T
+}
+
+func (f federationTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	start := time.Now()
+	resp, err := f.RoundTripper.RoundTrip(r)
+	if r.URL.Path == "/oidc/token" || r.URL.Path == "/oidc/jwks.json" {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		f.t.Logf("federation %s status=%d elapsed=%s timeout=%t", r.URL.Path, status, time.Since(start), errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded))
+	}
+	return resp, err
+}
+
 func TestGOIDFederationBrowser(t *testing.T) {
 	cert, client, pin := goidFixtureCertificate(t)
 	goid := newGOIDService(t, cert, "localhost")
@@ -336,11 +356,13 @@ func TestGOIDFederationBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	configs := map[string]upstreamprovider.Config{pid: cfg}
-	exchanger, err := upstreamprovider.NewOAuth2TokenExchanger(configs, map[string]string{pid: *clear}, client)
+	upstreamClient := *client
+	upstreamClient.Transport = federationTransport{client.Transport, t}
+	exchanger, err := upstreamprovider.NewOAuth2TokenExchanger(configs, map[string]string{pid: *clear}, &upstreamClient)
 	if err != nil {
 		t.Fatal(err)
 	}
-	verifier, err := upstreamprovider.NewJWKSVerifier(configs, client)
+	verifier, err := upstreamprovider.NewJWKSVerifier(configs, &upstreamClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -440,27 +462,32 @@ func TestGOIDFederationBrowser(t *testing.T) {
 		})
 	}
 	var current, accountData string
-	err = run(emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}), chromedp.EmulateViewport(1280, 900), chromedp.Navigate(goid.issuer+"/"), chromedp.WaitVisible("#login-management-context", chromedp.ByQuery), capture("00-goauthy-management"), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible("#orbit-product-login", chromedp.ByQuery), capture("00-orbit-product"), clickStable("#orbit-product-login"), chromedp.WaitVisible("a[href*='/upstream/']", chromedp.ByQuery), capture("01-orbit-login"), clickStable("a[href*='/upstream/']"), chromedp.WaitVisible("input[name=username]", chromedp.ByQuery), chromedp.Location(&current), capture("02-goid-login"))
+	currentPath := func() string {
+		u, err := url.Parse(current)
+		if err != nil {
+			return "<invalid>"
+		}
+		return u.EscapedPath()
+	}
+	err = run(emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}), chromedp.EmulateViewport(1280, 900), chromedp.Navigate(goid.issuer+"/"), chromedp.WaitVisible("#login-management-context", chromedp.ByQuery), capture("00-goauthy-management"), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible("#orbit-product-login", chromedp.ByQuery), capture("00-orbit-product"), clickStable("#orbit-product-login"), chromedp.WaitVisible("a[href*='/upstream/']", chromedp.ByQuery), capture("01-orbit-login"), chromedp.Click("a[href*='/upstream/']", chromedp.ByQuery), chromedp.WaitVisible("input[name=username]", chromedp.ByQuery), chromedp.Location(&current), capture("02-goid-login"))
 	if err != nil {
-		var body string
-		_ = chromedp.Run(ctx, chromedp.Location(&current), chromedp.Text("body", &body, chromedp.ByQuery), capture("failure"))
-		t.Fatalf("GOID navigation: %v url=%s body=%s", err, current, body)
+		_ = chromedp.Run(ctx, chromedp.Location(&current), capture("failure"))
+		t.Fatalf("GOID navigation: %v path=%s goid tokens=%d jwks=%d orbit tokens=%d", err, currentPath(), goid.tokens.Load(), goid.jwks.Load(), orbit.tokens.Load())
 	}
 	authorizeURL, err := url.Parse(current)
 	if err != nil || authorizeURL.Query().Get("code_challenge_method") != "S256" || authorizeURL.Query().Get("code_challenge") == "" {
 		t.Fatal("GOID authorization request did not use S256 PKCE")
 	}
 	if !strings.HasPrefix(current, goid.issuer+"/") {
-		t.Fatalf("not on GOID: %s", current)
+		t.Fatalf("not on GOID: %s", currentPath())
 	}
 	err = run(chromedp.SendKeys("input[name=username]", "alice@goid.example.test", chromedp.ByQuery), chromedp.SendKeys("input[name=password]", "GoidDemoPass123!", chromedp.ByQuery), chromedp.Click("button[type=submit]", chromedp.ByQuery), chromedp.WaitVisible("#orbit-workspace", chromedp.ByQuery), chromedp.Location(&current), chromedp.Text("#orbit-account", &accountData, chromedp.ByQuery))
 	if err != nil {
-		var body string
-		_ = chromedp.Run(ctx, chromedp.Location(&current), chromedp.Text("body", &body, chromedp.ByQuery), capture("failure"))
-		t.Fatalf("login failed: %v url=%s body=%s", err, current, body)
+		_ = chromedp.Run(ctx, chromedp.Location(&current), capture("failure"))
+		t.Fatalf("login failed: %v path=%s goid tokens=%d jwks=%d orbit tokens=%d", err, currentPath(), goid.tokens.Load(), goid.jwks.Load(), orbit.tokens.Load())
 	}
 	if current != orbit.issuer+"/app/projects" {
-		t.Fatalf("not back on ORBIT: %s", current)
+		t.Fatalf("not back on ORBIT: %s", currentPath())
 	}
 	if !strings.Contains(accountData, "alice@goid.example.test") {
 		t.Fatalf("account data missing GOID identity: %s", accountData)
@@ -519,7 +546,7 @@ func TestGOIDFederationBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	if current != orbit.issuer+"/app/projects" || goid.tokens.Load() != 1 || orbit.tokens.Load() != 2 {
-		t.Fatalf("SSO did not return to product: url=%s goid tokens=%d orbit tokens=%d", current, goid.tokens.Load(), orbit.tokens.Load())
+		t.Fatalf("SSO did not return to product: path=%s goid tokens=%d orbit tokens=%d", currentPath(), goid.tokens.Load(), orbit.tokens.Load())
 	}
 	rows, err := orbit.db.Query(t.Context(), rhiza.QueryRequest{SQL: `SELECT local_subject FROM identity_external_links WHERE provider_id=?`, Args: []any{pid}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil || len(rows.Rows) != 1 {

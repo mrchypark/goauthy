@@ -6,9 +6,9 @@ The required check stays named `Race tests`. It reports full execution, verified
 
 Full race runs when the PR title, commit message, or label requests `[race]`/`race`, or when manual dispatch requests it. A change to Rhiza or LatticeDB Go also requests full coverage automatically. An unavailable comparison base on a push or PR requests coverage. Manual race dispatch always executes the tests.
 
-The 88 packages in `.github/race-shards.tsv` are divided among three runners. Each validates the complete manifest against `go list ./...` before selecting its shard. Missing, unknown, or duplicated packages fail validation. Add new packages to the manifest. Slow packages run first within each shard. The initial weights come from [CI run 47512090598](https://github.com/mrchypark/goauthy/actions/runs/47512090598); they are scheduling estimates, not a guarantee of elapsed time.
+Four runners share the packages in `.github/race-shards.tsv`. Shard 4 runs only `./cmd/goauthy` so other packages do not compete with its browser and local OIDC servers. Each validates the complete manifest against `go list ./...` before selecting its shard. Missing, unknown, or duplicated packages fail validation. Add new packages to the manifest. Slow packages run first within each shard. The initial weights come from [CI run 47512090598](https://github.com/mrchypark/goauthy/actions/runs/47512090598); they are scheduling estimates, not a guarantee of elapsed time.
 
-Each shard runs `go test -json -race -short -timeout=90m -p 3`. JSON timing artifacts retain package and individual test results for 14 days. Full unit CI does not use `-short`.
+Each shard runs `go test -tags=s3,gcs -json -race -short -timeout=90m`. JSON timing artifacts retain package and individual test results for 14 days. Full unit CI does not use `-short`.
 
 The serial authorization-interaction scaling test uses 64 live rows, expired-row counts 0, 32 and 33, and one sample in short mode. Its assertions remain active. Normal unit tests retain 2,048 live rows, the 0/32/256/2048 expired-row matrix and five samples. Concurrent session and single-consumer tests retain their original contention.
 
