@@ -94,11 +94,8 @@ jobs:
           else
             goauthy_version="sha-${sha:0:12}"
           fi
-          {
-            echo "sha=$sha"
-            echo "version=$RELEASE_TAG"
-            echo "goauthy_version=$goauthy_version"
-          } >> "$GITHUB_OUTPUT"
+          printf 'sha=%s\nversion=%s\n' "$sha" "$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "goauthy_version=$goauthy_version" >> "$GITHUB_OUTPUT"
 
       - name: Verify CI succeeded for source SHA
         id: verify

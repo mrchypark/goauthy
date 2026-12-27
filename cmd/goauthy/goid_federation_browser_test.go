@@ -12,6 +12,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"math/big"
 	"net"
@@ -292,6 +293,25 @@ func (s *goidService) brand(t *testing.T, name string, hue uint16) {
 
 }
 
+// Log only the stage and timing. OAuth URLs and errors can contain credentials.
+type federationTransport struct {
+	http.RoundTripper
+	t *testing.T
+}
+
+func (f federationTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	start := time.Now()
+	resp, err := f.RoundTripper.RoundTrip(r)
+	if r.URL.Path == "/oidc/token" || r.URL.Path == "/oidc/jwks.json" {
+		status := 0
+		if resp != nil {
+			status = resp.StatusCode
+		}
+		f.t.Logf("federation %s status=%d elapsed=%s timeout=%t", r.URL.Path, status, time.Since(start), errors.Is(err, context.DeadlineExceeded) || errors.Is(r.Context().Err(), context.DeadlineExceeded))
+	}
+	return resp, err
+}
+
 func TestGOIDFederationBrowser(t *testing.T) {
 	cert, client, pin := goidFixtureCertificate(t)
 	goid := newGOIDService(t, cert, "localhost")
@@ -336,11 +356,13 @@ func TestGOIDFederationBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	configs := map[string]upstreamprovider.Config{pid: cfg}
-	exchanger, err := upstreamprovider.NewOAuth2TokenExchanger(configs, map[string]string{pid: *clear}, client)
+	upstreamClient := *client
+	upstreamClient.Transport = federationTransport{client.Transport, t}
+	exchanger, err := upstreamprovider.NewOAuth2TokenExchanger(configs, map[string]string{pid: *clear}, &upstreamClient)
 	if err != nil {
 		t.Fatal(err)
 	}
-	verifier, err := upstreamprovider.NewJWKSVerifier(configs, client)
+	verifier, err := upstreamprovider.NewJWKSVerifier(configs, &upstreamClient)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -447,7 +469,7 @@ func TestGOIDFederationBrowser(t *testing.T) {
 		}
 		return u.EscapedPath()
 	}
-	err = run(emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}), chromedp.EmulateViewport(1280, 900), chromedp.Navigate(goid.issuer+"/"), chromedp.WaitVisible("#login-management-context", chromedp.ByQuery), capture("00-goauthy-management"), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible("#orbit-product-login", chromedp.ByQuery), capture("00-orbit-product"), clickStable("#orbit-product-login"), chromedp.WaitVisible("a[href*='/upstream/']", chromedp.ByQuery), capture("01-orbit-login"), clickStable("a[href*='/upstream/']"), chromedp.WaitVisible("input[name=username]", chromedp.ByQuery), chromedp.Location(&current), capture("02-goid-login"))
+	err = run(emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}), chromedp.EmulateViewport(1280, 900), chromedp.Navigate(goid.issuer+"/"), chromedp.WaitVisible("#login-management-context", chromedp.ByQuery), capture("00-goauthy-management"), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible("#orbit-product-login", chromedp.ByQuery), capture("00-orbit-product"), clickStable("#orbit-product-login"), chromedp.WaitVisible("a[href*='/upstream/']", chromedp.ByQuery), capture("01-orbit-login"), chromedp.Click("a[href*='/upstream/']", chromedp.ByQuery), chromedp.WaitVisible("input[name=username]", chromedp.ByQuery), chromedp.Location(&current), capture("02-goid-login"))
 	if err != nil {
 		_ = chromedp.Run(ctx, chromedp.Location(&current), capture("failure"))
 		t.Fatalf("GOID navigation: %v path=%s goid tokens=%d jwks=%d orbit tokens=%d", err, currentPath(), goid.tokens.Load(), goid.jwks.Load(), orbit.tokens.Load())
