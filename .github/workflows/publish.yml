@@ -44,6 +44,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:
+      deferred: ${{ steps.verify.outputs.deferred }}
       sha: ${{ steps.source.outputs.sha }}
       version: ${{ steps.source.outputs.version }}
       goauthy_version: ${{ steps.source.outputs.goauthy_version }}
@@ -93,11 +94,14 @@ jobs:
           else
             goauthy_version="sha-${sha:0:12}"
           fi
-          echo "sha=$sha" >> "$GITHUB_OUTPUT"
-          echo "version=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
-          echo "goauthy_version=$goauthy_version" >> "$GITHUB_OUTPUT"
+          {
+            echo "sha=$sha"
+            echo "version=$RELEASE_TAG"
+            echo "goauthy_version=$goauthy_version"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Verify CI succeeded for source SHA
+        id: verify
         env:
           EVENT_NAME: ${{ github.event_name }}
           SOURCE_SHA: ${{ steps.source.outputs.sha }}
@@ -123,6 +127,11 @@ jobs:
               echo "::error::No successful CI push run found for SHA $SOURCE_SHA on main"
               exit 1
             fi
+            if [ "$EVENT_NAME" = "push" ]; then
+              echo "deferred=true" >> "$GITHUB_OUTPUT"
+              echo "CI is active for $SOURCE_SHA. The successful main CI workflow_run will handle publication." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
             if [ "$SECONDS" -ge "$deadline" ]; then
               echo "::error::Timed out waiting for CI push run for SHA $SOURCE_SHA on main (workflow_run will publish once CI finishes)"
               exit 1
@@ -134,6 +143,7 @@ jobs:
   publish-variant:
     name: Build, scan & push (${{ matrix.name }})
     needs: resolve
+    if: needs.resolve.outputs.deferred != 'true'
     permissions:
       contents: read
       packages: write

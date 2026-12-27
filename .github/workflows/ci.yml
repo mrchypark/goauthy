@@ -195,7 +195,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         name: Checkout
@@ -214,10 +214,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          set -f
-          set -- $(cat "$RUNNER_TEMP/unit-packages.txt")
-          [ "$#" -gt 0 ]
-          go test -tags=s3,gcs -timeout=60m "$@"
+          mapfile -t packages < "$RUNNER_TEMP/unit-packages.txt"
+          [ "${#packages[@]}" -gt 0 ]
+          go test -tags=s3,gcs -timeout=60m "${packages[@]}"
 
   tests:
     name: Unit tests
@@ -264,9 +263,9 @@ jobs:
           commit_msg=$(git log -1 --pretty=%B HEAD^2 2>/dev/null || git log -1 --pretty=%B)
           if [ "$EVENT_NAME" = workflow_dispatch ] && [ "$INPUT_RUN_RACE" = true ]; then
             run_race=true
-          elif printf '%s\n%s' "$commit_msg" "$PR_TITLE" | grep -qiE '\[(run-)?race\]'; then
+          elif printf '%s\n%s' "$commit_msg" "$PR_TITLE" | grep -iE '\[(run-)?race\]' >/dev/null; then
             run_race=true
-          elif printf '%s' "$PR_LABELS" | tr ',' '\n' | grep -qiE '^(run-)?race$'; then
+          elif printf '%s' "$PR_LABELS" | tr ',' '\n' | grep -iE '^(run-)?race$' >/dev/null; then
             run_race=true
           fi
           # A storage SDK update always requests full race coverage.
@@ -300,7 +299,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e
@@ -316,10 +315,9 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: |
           set -euo pipefail
-          set -f
-          set -- $(cat "$RUNNER_TEMP/race-packages.txt")
-          [ "$#" -gt 0 ]
-          go test -tags=s3,gcs -json -race -short -timeout=90m "$@" | tee "$RUNNER_TEMP/race-shard-$SHARD.json"
+          mapfile -t packages < "$RUNNER_TEMP/race-packages.txt"
+          [ "${#packages[@]}" -gt 0 ]
+          go test -tags=s3,gcs -json -race -short -timeout=90m "${packages[@]}" | tee "$RUNNER_TEMP/race-shard-$SHARD.json"
       - name: Upload race timings
         if: always()
         uses: actions/upload-artifact@b4b15b8c7c6ac21ea08fcf65892d2ee8f75cf882

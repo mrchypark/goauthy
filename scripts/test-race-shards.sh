@@ -47,6 +47,10 @@ output=$(RACE_SHARDS_MANIFEST="$manifest" FAKE_GO_LIST='example.test
 example.test/alpha
 example.test/beta' PATH="$work/bin:$PATH" sh "$root/scripts/race-shards.sh" 1)
 [ "$output" = . ] || exit 1
+printf '%s\n' './cmd/goauthy 4 1.0' > "$manifest"
+output=$(RACE_SHARDS_MANIFEST="$manifest" FAKE_GO_LIST='example.test/cmd/goauthy' PATH="$work/bin:$PATH" sh "$root/scripts/race-shards.sh" 4)
+[ "$output" = ./cmd/goauthy ] || exit 1
+
 FAKE_GO_STATUS=1 check_failure "$manifest" 'example.test
 example.test/alpha
 example.test/beta'

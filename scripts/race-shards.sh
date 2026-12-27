@@ -3,8 +3,8 @@
 set -eu
 
 case "${1:-}" in
-  1|2|3) shard=$1 ;;
-  *) echo 'usage: race-shards.sh SHARD (1, 2, or 3)' >&2; exit 2 ;;
+  1|2|3|4) shard=$1 ;;
+  *) echo 'usage: race-shards.sh SHARD (1, 2, 3, or 4)' >&2; exit 2 ;;
 esac
 
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
@@ -25,7 +25,7 @@ awk '
   /^#/ || NF == 0 { next }
   NF != 3 { printf "invalid race shard manifest line %d\n", NR > "/dev/stderr"; exit 1 }
   $1 != "." && $1 !~ /^\.\// { printf "invalid package at manifest line %d: %s\n", NR, $1 > "/dev/stderr"; exit 1 }
-  $2 !~ /^[123]$/ { printf "invalid shard at manifest line %d: %s\n", NR, $2 > "/dev/stderr"; exit 1 }
+  $2 !~ /^[1234]$/ { printf "invalid shard at manifest line %d: %s\n", NR, $2 > "/dev/stderr"; exit 1 }
   $3 !~ /^[0-9]+([.][0-9]+)?$/ { printf "invalid duration at manifest line %d: %s\n", NR, $3 > "/dev/stderr"; exit 1 }
   { if (++seen[$1] != 1) { printf "duplicate package in race shard manifest: %s\n", $1 > "/dev/stderr"; exit 1 }; count++; print $1 }
   END { if (count == 0) { print "empty race shard manifest" > "/dev/stderr"; exit 1 } }
