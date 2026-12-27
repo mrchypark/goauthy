@@ -157,7 +157,7 @@ func TestApprovalUpstreamRoundTrip(t *testing.T) {
 				if destination == "device" {
 					saved.HandoffID = ""
 					saved.DeviceCode = &code
-					want = h.issuer + "/oidc/device/verify?user_code=" + code
+					want = h.issuer + "/oidc/device/verify?user_code=AB12-CD34"
 				}
 				cookie, interaction := approvalInteraction(t, h, saved)
 				var parentToken string

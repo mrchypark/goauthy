@@ -29,13 +29,16 @@ func TestDeviceReviewedRequestBinding(t *testing.T) {
 		h.ServeHTTP(w, r)
 		want := http.StatusForbidden
 		if code == first.UserCode {
-			want = http.StatusOK
+			want = http.StatusSeeOther
 		}
 		if w.Code != want {
 			t.Fatalf("decision status=%d want=%d", w.Code, want)
 		}
-		if want == http.StatusOK && !strings.Contains(w.Header().Get("Content-Security-Policy"), "font-src 'self'") {
-			t.Fatal("completion page blocks bundled fonts")
+		if want == http.StatusSeeOther {
+			done := followDeviceResult(t, h, w, "")
+			if !strings.Contains(done.Header().Get("Content-Security-Policy"), "font-src 'self'") {
+				t.Fatal("completion page blocks bundled fonts")
+			}
 		}
 	}
 	state, found, err := store.load(ctx, digest(second.DeviceCode), "other-app")

@@ -36,11 +36,14 @@ func (h *Handler) DeviceVerificationHandler(store *device.Store, handler *device
 		code := ""
 		if r.Method == http.MethodGet {
 			query, err := url.ParseQuery(r.URL.RawQuery)
-			if err != nil || len(query) > 1 || (len(query) == 1 && len(query["user_code"]) != 1) {
+			isDone := len(query) == 1 && len(query["done"]) == 1 && query.Get("done") == "1"
+			if err != nil || len(query) > 1 || (len(query) == 1 && !isDone && len(query["user_code"]) != 1) {
 				http.Error(w, "Invalid verification request", http.StatusBadRequest)
 				return
 			}
-			code = device.NormalizeUserCode(query.Get("user_code"))
+			if !isDone {
+				code = device.NormalizeUserCode(query.Get("user_code"))
+			}
 		} else {
 			if r.URL.RawQuery != "" {
 				http.Error(w, "Invalid verification request", http.StatusBadRequest)
@@ -142,7 +145,7 @@ func (h *Handler) DeviceAccountPage(store *device.Store) http.HandlerFunc {
 				if !valid {
 					review, err := store.Review(r.Context(), code, time.Now().UTC())
 					valid = err == nil && review.UserTableID == tableID
-					target += "?user_code=" + url.QueryEscape(code)
+					target += "?user_code=" + url.QueryEscape(device.FormatUserCode(code))
 				}
 				if valid && !strings.ContainsAny(code, "\r\n") {
 					h.redirect(w, r, target)

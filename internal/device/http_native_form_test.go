@@ -24,7 +24,7 @@ func TestDeviceVerificationNativeFormOrigin(t *testing.T) {
 			r.AddCookie(cookie)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
-			if w.Code != http.StatusOK {
+			if w.Code != http.StatusSeeOther {
 				t.Fatalf("status=%d", w.Code)
 			}
 			poll, err := store.Poll(ctx, grant.DeviceCode, "client-1", deviceHTTPTestNow)

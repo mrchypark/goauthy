@@ -70,6 +70,17 @@ func NormalizeUserCode(code string) string {
 	return strings.ToUpper(strings.NewReplacer("-", "", " ", "", "\t", "", "\n", "", "\r", "").Replace(code))
 }
 
+// FormatUserCode formats a normalized 8-character RFC 8628 user code as
+// XXXX-XXXX for display and redirect URLs. Non-8-character inputs (such as
+// empty or legacy codes) are returned in normalized uppercase form.
+func FormatUserCode(code string) string {
+	normalized := NormalizeUserCode(code)
+	if len(normalized) == 8 {
+		return normalized[:4] + "-" + normalized[4:]
+	}
+	return normalized
+}
+
 func (s *Store) Create(ctx context.Context, clientID string, scopes []string, now time.Time) (Grant, error) {
 	return s.create(ctx, clientID, scopes, ClientBinding{}, now)
 }

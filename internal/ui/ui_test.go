@@ -97,7 +97,7 @@ func TestAssetsEmbeddedContentCachingAndMethods(t *testing.T) {
 	if err := BindAssets(mux); err != nil {
 		t.Fatal(err)
 	}
-	names := append(append([]string(nil), stylesheets...), "htmx.min.js", "theme.js", "ely-controls.js", "ely-patterns.js", "ui-controls.js", "ely/icons/chevron-down.svg", "geist.woff2", "geist-mono.woff2", "pretendard.woff2", "providers/google.svg", "providers/naver.png")
+	names := append(append([]string(nil), stylesheets...), "htmx.min.js", "theme.js", "ely-controls.js", "ely-patterns.js", "ui-controls.js", "device-verify.js", "ely/icons/chevron-down.svg", "geist.woff2", "geist-mono.woff2", "pretendard.woff2", "providers/google.svg", "providers/naver.png")
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
 			w := httptest.NewRecorder()
@@ -106,7 +106,9 @@ func TestAssetsEmbeddedContentCachingAndMethods(t *testing.T) {
 				t.Fatalf("asset response: %d %v", w.Code, w.Header())
 			}
 			want := brandCSS
-			if name == "provider-buttons.css" || strings.HasPrefix(name, "providers/") {
+			if name == "device-verify.js" {
+				want = deviceVerifyJS
+			} else if name == "provider-buttons.css" || strings.HasPrefix(name, "providers/") {
 				var err error
 				want, err = providerAssets.ReadFile(name)
 				if err != nil {

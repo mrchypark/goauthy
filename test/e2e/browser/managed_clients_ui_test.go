@@ -320,7 +320,7 @@ func loginAndApproveDevice(t *testing.T, c *http.Client, grant deviceLoginGrant,
 	}
 	r = do(t, c, http.MethodPost, postBase+"/oidc/device/verify", strings.NewReader(url.Values{"user_code": {grant.UserCode}, "csrf_token": {csrf}, "action": {"approve"}}.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin", "Origin": primaryOrigin(t, primary)})
 	r.Body.Close()
-	if r.StatusCode != http.StatusOK {
+	if r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("device approval status=%d", r.StatusCode)
 	}
 }

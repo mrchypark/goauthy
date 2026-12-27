@@ -25,6 +25,9 @@ func addUserTableDeviceOperations(doc *openapi3.T) {
 		if operation.method == "GET" || strings.Contains(operation.path, "/mfa/") {
 			op.AddParameter(openapi3.NewQueryParameter("user_code").WithRequired(strings.Contains(operation.path, "/mfa/") || strings.Contains(operation.path, "/provider/")).WithSchema(openapi3.NewStringSchema()))
 		}
+		if operation.method == "GET" && strings.HasSuffix(operation.path, "/verify") {
+			op.AddParameter(openapi3.NewQueryParameter("done").WithDescription("Render the post-decision completion page (mutually exclusive with user_code)").WithSchema(openapi3.NewStringSchema().WithEnum("1")))
+		}
 		if strings.Contains(operation.path, "/mfa/") {
 			op.AddParameter(openapi3.NewHeaderParameter("X-CSRF-Token").WithRequired(true).WithSchema(openapi3.NewStringSchema()))
 		}
@@ -37,6 +40,9 @@ func addUserTableDeviceOperations(doc *openapi3.T) {
 		status := http.StatusOK
 		if strings.HasSuffix(operation.path, "/finish") {
 			status = http.StatusNoContent
+		} else if operation.method == "POST" && strings.HasSuffix(operation.path, "/verify") {
+			status = http.StatusSeeOther
+			op.Description += " On success, responds with 303 See Other to ?done=1 with a short-lived signed completion cookie."
 		}
 		op.AddResponse(status, openapi3.NewResponse().WithDescription(http.StatusText(status)))
 		for _, code := range []int{303, 400, 401, 403, 404, 409, 429, 503} {

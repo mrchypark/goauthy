@@ -36,7 +36,7 @@ func TestDeviceLoginHandoffRotatesSessionAndRedirects(t *testing.T) {
 	post.AddCookie(cookies[0])
 	response = httptest.NewRecorder()
 	h.DeviceLoginHandler(false).ServeHTTP(response, post)
-	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "http://localhost/oidc/device/verify?user_code=AB12CD34" {
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "http://localhost/oidc/device/verify?user_code=AB12-CD34" {
 		t.Fatalf("POST status=%d location=%q body=%s", response.Code, response.Header().Get("Location"), response.Body.String())
 	}
 	if len(response.Result().Cookies()) == 0 || response.Result().Cookies()[0].Value == cookies[0].Value {

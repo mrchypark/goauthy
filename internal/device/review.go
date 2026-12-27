@@ -15,6 +15,7 @@ type Review struct {
 	Scopes      []string
 	Resource    string
 	ForceMFA    bool
+	ExpiresAt   time.Time
 }
 
 // Review returns a pending, unexpired grant using the normalized user code.
@@ -25,7 +26,7 @@ func (s *Store) Review(ctx context.Context, userCode string, now time.Time) (Rev
 	}
 	now = now.UTC().Truncate(time.Millisecond)
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL: `SELECT g.client_id,g.scopes_json,g.resource,CASE WHEN COALESCE(c.force_mfa,0)=1 OR COALESCE(d.force_mfa,0)=1 THEN 1 ELSE 0 END,g.table_id
+		SQL: `SELECT g.client_id,g.scopes_json,g.resource,CASE WHEN COALESCE(c.force_mfa,0)=1 OR COALESCE(d.force_mfa,0)=1 THEN 1 ELSE 0 END,g.table_id,g.expires_at_unix_ms
    FROM oauth_device_grants g LEFT JOIN managed_oauth_clients c ON c.id=g.client_id
    LEFT JOIN login_collection_definitions d ON d.id=g.table_id
    WHERE g.user_code_digest = ? AND g.state = 'pending' AND g.expires_at_unix_ms > ?
@@ -38,7 +39,7 @@ func (s *Store) Review(ctx context.Context, userCode string, now time.Time) (Rev
 	if err != nil {
 		return Review{}, err
 	}
-	if len(result.Rows) != 1 || len(result.Rows[0]) != 5 {
+	if len(result.Rows) != 1 || len(result.Rows[0]) != 6 {
 		return Review{}, ErrInvalid
 	}
 	row := result.Rows[0]
@@ -76,5 +77,9 @@ func (s *Store) Review(ctx context.Context, userCode string, now time.Time) (Rev
 			return Review{}, ErrInvalid
 		}
 	}
-	return Review{ClientID: clientID, UserTableID: tableID, Scopes: scopes, Resource: resource, ForceMFA: mfa == 1}, nil
+	expiresMS, ok := row[5].(int64)
+	if !ok || expiresMS <= 0 {
+		return Review{}, ErrInvalid
+	}
+	return Review{ClientID: clientID, UserTableID: tableID, Scopes: scopes, Resource: resource, ForceMFA: mfa == 1, ExpiresAt: time.UnixMilli(expiresMS).UTC()}, nil
 }

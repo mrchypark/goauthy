@@ -81,7 +81,7 @@ func TestDeviceAuthorizationBrowserLogin(t *testing.T) {
 		"Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin", "Origin": primaryOrigin(t, primary),
 	})
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("approve status=%d", response.StatusCode)
 	}
 	tokens := deviceToken(t, client, secondary, clientSecret, grant.DeviceCode)
@@ -250,7 +250,7 @@ func TestDeviceAuthorizationPublicBrowserLogin(t *testing.T) {
 	approve := url.Values{"user_code": {grant.UserCode}, "csrf_token": {csrf}, "action": {"approve"}}
 	r = do(t, verify, http.MethodPost, tertiary+"/oidc/device/verify", strings.NewReader(approve.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Sec-Fetch-Site": "same-origin", "Origin": primaryOrigin(t, primary)})
 	r.Body.Close()
-	if r.StatusCode != http.StatusOK {
+	if r.StatusCode != http.StatusSeeOther {
 		t.Fatalf("public approve status=%d", r.StatusCode)
 	}
 	deviceForm := url.Values{"grant_type": {"urn:ietf:params:oauth:grant-type:device_code"}, "device_code": {grant.DeviceCode}, "client_id": {registration.ClientID}}
