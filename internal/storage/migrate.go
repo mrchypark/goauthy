@@ -409,16 +409,20 @@ func Migrate(ctx context.Context, db Database) error {
 	if err := migrateThroughV137(ctx, db); err != nil {
 		return err
 	}
+	return migrateSchemaV138(ctx, db)
+}
+
+func migrateSchemaV138(ctx context.Context, db Database) error {
 	// Only repair explicit public clients with absent or empty secret fields.
 	// Keep unexpected data visible to integrity checks and key retirement.
 	_, err := Execute(ctx, db, rhiza.ExecuteRequest{
 		RequestID: "goauthy-schema-v138-public-client-secrets",
 		Statements: []rhiza.SQLStatement{
 			{SQL: `UPDATE managed_oauth_clients SET secret_hash=NULL, secret_envelope=NULL
- WHERE json_type(metadata_json,'$.confidential')='false'
- AND (secret_hash IS NULL OR length(secret_hash)=0)
- AND (secret_envelope IS NULL OR length(secret_envelope)=0)
- AND (secret_hash IS NOT NULL OR secret_envelope IS NOT NULL)`},
+                WHERE json_type(metadata_json,'$.confidential')='false'
+                  AND (secret_hash IS NULL OR length(secret_hash)=0)
+                  AND (secret_envelope IS NULL OR length(secret_envelope)=0)
+                  AND (secret_hash IS NOT NULL OR secret_envelope IS NOT NULL)`},
 			{SQL: `INSERT OR IGNORE INTO goauthy_schema_migrations(version) VALUES(138)`},
 		},
 	})
