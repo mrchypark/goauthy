@@ -94,7 +94,7 @@ func loginAndApproveDeviceUI(t *testing.T, grant deviceLoginGrant, primary, user
 	}
 	select {
 	case status := <-approvalStatus:
-		if status != http.StatusSeeOther {
+		if status != 303 {
 			t.Fatalf("device approval HTTP status=%d", status)
 		}
 	case <-ctx.Done():
