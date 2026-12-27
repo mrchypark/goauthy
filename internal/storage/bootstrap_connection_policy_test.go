@@ -18,8 +18,8 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "bootstrap-policy-v112-fixture", Statements: []rhiza.SQLStatement{
 		{SQL: `CREATE TABLE goauthy_schema_migrations(version INTEGER PRIMARY KEY) STRICT`},
 		{SQL: `INSERT INTO goauthy_schema_migrations VALUES(112)`},
-		{SQL: `CREATE TABLE managed_oauth_clients(id TEXT PRIMARY KEY,generation TEXT,revision INTEGER,enabled INTEGER,deleted INTEGER,metadata_json TEXT) STRICT`},
-		{SQL: `INSERT INTO managed_oauth_clients VALUES('existing','original',7,1,0,'{}')`},
+		{SQL: `CREATE TABLE managed_oauth_clients(id TEXT PRIMARY KEY,generation TEXT,revision INTEGER,enabled INTEGER,deleted INTEGER,metadata_json TEXT,secret_hash BLOB,secret_envelope BLOB) STRICT`},
+		{SQL: `INSERT INTO managed_oauth_clients VALUES('existing','original',7,1,0,'{}',NULL,NULL)`},
 		{SQL: `CREATE TABLE managed_oauth_client_bootstrap(singleton INTEGER PRIMARY KEY,id TEXT) STRICT`},
 		{SQL: `CREATE TABLE dynamic_oauth_clients(client_id TEXT PRIMARY KEY) STRICT`},
 		{SQL: `CREATE TABLE bootstrap_client_claim_scopes(client_id TEXT PRIMARY KEY,allowed_scopes_json TEXT,revision INTEGER) STRICT`},
@@ -271,6 +271,14 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 	}
 	for range 2 {
 		if err := MigrateBrandDarkLogosSchema(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v137 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := migrateSchemaV138(ctx, db); err != nil {
 			t.Fatal(err)
 		}
 	}

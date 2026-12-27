@@ -196,7 +196,8 @@ func (s *Store) CreateWithGuard(ctx context.Context, in NewRequest, authority fu
 		}
 	}
 	meta, _ := json.Marshal(c.metadata())
-	q := append([]any{c.ID, c.Generation, c.Revision, 1, 0, string(meta), c.SecretHash, c.secretEnvelope, boolInt(c.ForceMFA), c.ID, c.UserTableID, c.UserTableID}, args...)
+	hash, envelope := c.secretArgs()
+	q := append([]any{c.ID, c.Generation, c.Revision, 1, 0, string(meta), hash, envelope, boolInt(c.ForceMFA), c.ID, c.UserTableID, c.UserTableID}, args...)
 	request := rhiza.ExecuteRequest{RequestID: "managed-client-create-" + randomID(), SQL: "INSERT INTO managed_oauth_clients(id,generation,revision,enabled,deleted,metadata_json,secret_hash,secret_envelope,force_mfa) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM dynamic_oauth_clients WHERE client_id=?) AND (?='' OR EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=? AND enabled=1 AND oidc_enabled=1 AND (" + userTableMFAAvailability(c.ForceMFA) + "))) AND (" + guard + ")", Args: q}
 	res, err := s.execute(ctx, request, in.Confidential)
 	if err != nil {
@@ -290,7 +291,8 @@ func (s *Store) updateWithGuard(ctx context.Context, id string, rev int64, in Up
 		c.secretEnvelope = old.secretEnvelope
 	}
 	meta, _ := json.Marshal(c.metadata())
-	q := append([]any{c.Generation, c.Revision, boolInt(c.Enabled), string(meta), c.SecretHash, c.secretEnvelope, boolInt(c.ForceMFA), id, rev, c.UserTableID, c.UserTableID}, args...)
+	hash, envelope := c.secretArgs()
+	q := append([]any{c.Generation, c.Revision, boolInt(c.Enabled), string(meta), hash, envelope, boolInt(c.ForceMFA), id, rev, c.UserTableID, c.UserTableID}, args...)
 	one := int64(1)
 	statements := []rhiza.SQLStatement{{SQL: "UPDATE managed_oauth_clients SET generation=?,revision=?,enabled=?,metadata_json=?,secret_hash=?,secret_envelope=?,force_mfa=? WHERE id=? AND revision=? AND deleted=0 AND (?='' OR EXISTS(SELECT 1 FROM login_collection_definitions WHERE id=? AND enabled=1 AND oidc_enabled=1 AND (" + userTableMFAAvailability(c.ForceMFA) + "))) AND (" + guard + ") RETURNING id", Args: q, WantRows: true, ExpectedReturnedRows: &one}}
 	if bindingChanged {
@@ -507,6 +509,16 @@ func guardArgs(fn func() (string, []any)) (string, []any) {
 	}
 	return g, a
 }
+
+// A typed nil []byte binds as an empty BLOB in Rhiza. Public clients
+// have no secret, so bind untyped nil for both columns.
+func (c Client) secretArgs() (any, any) {
+	if !c.Confidential {
+		return nil, nil
+	}
+	return c.SecretHash, c.secretEnvelope
+}
+
 func (c Client) metadata() map[string]any {
 	return map[string]any{"service_account": c.ServiceAccount, "backchannel_logout_uri": c.BackchannelLogoutURI, "restrict_group_prefix": c.RestrictGroupPrefix, "client_uri": c.ClientURI, "name": c.Name, "confidential": c.Confidential, "redirect_uris": c.RedirectURIs, "scopes": c.Scopes, "default_scopes": c.DefaultScopes, "enabled_flows": c.GrantTypes, "audience": c.Audiences, "default_aud": c.DefaultAudiences, "user_table_id": c.UserTableID}
 }
