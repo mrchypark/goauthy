@@ -21,6 +21,9 @@ const AssetPath = "/auth/v1/ui/"
 //go:embed brand.css
 var brandCSS []byte
 
+//go:embed device-verify.js
+var deviceVerifyJS []byte
+
 //go:embed provider-buttons.css providers/*.svg providers/*.png providers/*.woff2 providers/LICENSE-*.txt providers/sources.json
 var providerAssets embed.FS
 
@@ -117,6 +120,9 @@ func readAsset(name string) ([]byte, error) {
 	if name == "brand.css" {
 		return brandCSS, nil
 	}
+	if name == "device-verify.js" {
+		return deviceVerifyJS, nil
+	}
 	if name == "provider-buttons.css" || strings.HasPrefix(name, "providers/") {
 		return providerAssets.ReadFile(name)
 	}
@@ -164,6 +170,7 @@ func BindAssets(mux *http.ServeMux) error {
 		"ely-controls.js",
 		"ely-patterns.js",
 		"ui-controls.js",
+		"device-verify.js",
 		"geist.woff2", "geist-mono.woff2", "pretendard.woff2",
 		"ely/fonts/Inter-Regular.ttf", "ely/fonts/Inter-Medium.ttf",
 		"ely/fonts/Inter-SemiBold.ttf", "ely/fonts/Inter-Italic.ttf",

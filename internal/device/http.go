@@ -33,6 +33,9 @@ const (
 	deviceFormLimit         = 8 << 10
 	csrfCookieName          = "__Host-goauthy_device_csrf"
 	localCSRFCookieName     = "goauthy_device_csrf"
+	resultCookieName        = "__Host-goauthy_device_result"
+	localResultCookieName   = "goauthy_device_result"
+	resultCookieMaxAge      = 60
 )
 
 const (
@@ -41,20 +44,24 @@ const (
 	defaultVerificationLimit = 20
 )
 
-var verificationPage = template.Must(template.Must(ui.NewTemplates("device-verification")).Parse(`<!doctype html><html lang="{{.Language}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{if eq .Language "ko"}}기기 확인{{else}}Device verification{{end}}</title>{{template "goauthy-head" .BasePath}}<link rel="stylesheet" href="{{.CSS}}">{{if .Brand.ThemeURL}}<link rel="stylesheet" href="{{.BasePath}}{{.Brand.ThemeURL}}">{{end}}</head><body class="auth-page"><header><a class="auth-brand" href="{{.Account}}">{{template "goauthy-brand" (dict "Base" .BasePath "LogoURL" .Brand.LogoURL "LogoDarkURL" .Brand.LogoDarkURL "Name" .Brand.Name)}}</a></header><main class="auth-panel"><p class="auth-eyebrow">{{if eq .Language "ko"}}기기 접근{{else}}Device access{{end}}</p><h1>{{if eq .Language "ko"}}기기 확인{{else}}Device verification{{end}}</h1>
+var verificationPage = template.Must(template.Must(ui.NewTemplates("device-verification")).Parse(`<!doctype html><html lang="{{.Language}}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{if eq .Language "ko"}}기기 확인{{else}}Device verification{{end}}</title>{{template "goauthy-head" .BasePath}}<link rel="stylesheet" href="{{.CSS}}">{{if .Brand.ThemeURL}}<link rel="stylesheet" href="{{.BasePath}}{{.Brand.ThemeURL}}">{{end}}{{if or .Complete .Review}}<script defer src="{{.BasePath}}/auth/v1/ui/device-verify.js"></script>{{end}}</head><body class="auth-page"><header><a class="auth-brand" href="{{.Account}}">{{template "goauthy-brand" (dict "Base" .BasePath "LogoURL" .Brand.LogoURL "LogoDarkURL" .Brand.LogoDarkURL "Name" .Brand.Name)}}</a></header><main class="auth-panel"><p class="auth-eyebrow">{{if eq .Language "ko"}}기기 접근{{else}}Device access{{end}}</p><h1>{{if eq .Language "ko"}}기기 확인{{else}}Device verification{{end}}</h1>
 {{if .Message}}<p class="auth-error" role="alert">{{.Message}}</p>{{end}}
-{{if .Complete}}<p>{{$accountLabel := "Return to account"}}{{if eq .Language "ko"}}{{$accountLabel = "계정으로 돌아가기"}}{{end}}{{template "button" (dict "ID" "device-account-link" "Href" .Account "Label" $accountLabel "Variant" "default")}}</p>
-{{else if .Review}}<p>{{if eq .Language "ko"}}직접 시작했고 코드가 기기의 코드와 일치할 때만 승인하세요. 로그인만으로는 접근 권한이 부여되지 않습니다.{{else}}Only approve if you started this request and the code matches your device. Signing in has not granted access.{{end}}</p><dl class="connection-key-settings"><dt>{{if eq .Language "ko"}}요청 앱(클라이언트 ID){{else}}Requesting app (client ID){{end}}</dt><dd id="device-client">{{.Review.ClientID}}</dd>{{if .Review.Resource}}<dt>{{if eq .Language "ko"}}접근 권한을 받는 리소스{{else}}Resource receiving access{{end}}</dt><dd>{{.Review.Resource}}</dd>{{end}}</dl><h2>{{if eq .Language "ko"}}요청된 권한{{else}}Requested permissions{{end}}</h2><ul id="device-scopes">{{range .Review.Scopes}}<li>{{.}}</li>{{else}}<li>{{if eq .Language "ko"}}이름이 지정된 권한이 없습니다{{else}}No named permissions requested{{end}}</li>{{end}}</ul>
-<form method="post" action="verify"><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><label>{{if eq .Language "ko"}}코드{{else}}Code{{end}} {{template "input" (dict "Name" "user_code" "Value" .UserCode "Readonly" true "Required" true)}}</label>{{ $buttonLabel := "" }}{{if eq .Language "ko"}}{{$buttonLabel = "기기 승인"}}{{else}}{{$buttonLabel = "Approve device"}}{{end}}{{template "button" (dict "Label" $buttonLabel "Type" "submit" "Name" "action" "Value" "approve")}}{{ $buttonLabel := "" }}{{if eq .Language "ko"}}{{$buttonLabel = "요청 거부"}}{{else}}{{$buttonLabel = "Deny request"}}{{end}}{{template "button" (dict "Label" $buttonLabel "Class" "secondary" "Variant" "secondary" "Type" "submit" "Name" "action" "Value" "deny")}}</form><p class="auth-return"><a href="verify">{{if eq .Language "ko"}}다른 코드 입력{{else}}Enter a different code{{end}}</a> · <a href="{{.Account}}">{{if eq .Language "ko"}}계정으로 나가기{{else}}Exit to account{{end}}</a></p>
+{{if .Complete}}<div id="device-complete-panel"{{if .AutoClose}} data-auto-close="3" data-auto-close-template="{{if eq .Language "ko"}}{seconds}초 후 이 창이 자동으로 닫힙니다.{{else}}This window will attempt to close in {seconds}s.{{end}}"{{end}} data-close-blocked-message="{{if eq .Language "ko"}}이 창을 직접 닫아도 됩니다.{{else}}You can safely close this window.{{end}}"><p id="device-status" role="status">{{.StatusMessage}}</p><p id="device-close-hint" class="auth-return">{{if eq .Language "ko"}}이 창을 직접 닫아도 됩니다.{{else}}You can safely close this window.{{end}}</p><p>{{$closeLabel := "Close window"}}{{if eq .Language "ko"}}{{$closeLabel = "창 닫기"}}{{end}}{{template "button" (dict "ID" "device-close-btn" "Type" "button" "Label" $closeLabel "Variant" "secondary")}} {{$accountLabel := "Return to account"}}{{if eq .Language "ko"}}{{$accountLabel = "계정으로 돌아가기"}}{{end}}{{template "button" (dict "ID" "device-account-link" "Href" .Account "Label" $accountLabel "Variant" "default")}}</p></div>
+{{else if .Review}}<p>{{if eq .Language "ko"}}직접 시작했고 코드가 기기의 코드와 일치할 때만 승인하세요. 로그인만으로는 접근 권한이 부여되지 않습니다.{{else}}Only approve if you started this request and the code matches your device. Signing in has not granted access.{{end}}</p><dl class="connection-key-settings"><dt>{{if eq .Language "ko"}}요청 앱(클라이언트 ID){{else}}Requesting app (client ID){{end}}</dt><dd id="device-client">{{.Review.ClientID}}</dd>{{if .Review.Resource}}<dt>{{if eq .Language "ko"}}접근 권한을 받는 리소스{{else}}Resource receiving access{{end}}</dt><dd>{{.Review.Resource}}</dd>{{end}}</dl><h2>{{if eq .Language "ko"}}요청된 권한{{else}}Requested permissions{{end}}</h2><ul id="device-scopes">{{range .Review.Scopes}}<li>{{.}}</li>{{else}}<li>{{if eq .Language "ko"}}이름이 지정된 권한이 없습니다{{else}}No named permissions requested{{end}}</li>{{end}}</ul><p id="device-expiry-countdown" class="auth-return"></p><p id="device-expiry-status" class="auth-error" role="alert" hidden></p>
+<form id="device-verify-form" method="post" action="verify"{{if .ExpiresInMS}} data-expires-in-ms="{{.ExpiresInMS}}" data-expiry-template="{{if eq .Language "ko"}}남은 유효 시간: {time}{{else}}Code expires in {time}{{end}}" data-expired-message="{{if eq .Language "ko"}}코드가 만료되었습니다. 기기에서 새 요청을 시작하세요.{{else}}This code has expired. Start a new request on your device.{{end}}"{{end}}><input type="hidden" name="csrf_token" value="{{.CSRFToken}}"><label>{{if eq .Language "ko"}}코드{{else}}Code{{end}} {{template "input" (dict "Name" "user_code" "Value" .UserCode "Readonly" true "Required" true)}}</label>{{ $buttonLabel := "" }}{{if eq .Language "ko"}}{{$buttonLabel = "기기 승인"}}{{else}}{{$buttonLabel = "Approve device"}}{{end}}{{template "button" (dict "Label" $buttonLabel "Type" "submit" "Name" "action" "Value" "approve")}}{{ $buttonLabel := "" }}{{if eq .Language "ko"}}{{$buttonLabel = "요청 거부"}}{{else}}{{$buttonLabel = "Deny request"}}{{end}}{{template "button" (dict "Label" $buttonLabel "Class" "secondary" "Variant" "secondary" "Type" "submit" "Name" "action" "Value" "deny")}}</form><p class="auth-return"><a href="verify">{{if eq .Language "ko"}}다른 코드 입력{{else}}Enter a different code{{end}}</a> · <a href="{{.Account}}">{{if eq .Language "ko"}}계정으로 나가기{{else}}Exit to account{{end}}</a></p>
 {{else}}<p>{{if eq .Language "ko"}}기기에 표시된 코드를 입력하여 요청된 접근 권한을 검토하세요.{{else}}Enter the code shown on your device to review its requested access.{{end}}</p><form method="get" action="verify"><label>{{if eq .Language "ko"}}기기 코드{{else}}Device code{{end}} {{template "input" (dict "Name" "user_code" "Autocomplete" "one-time-code" "MaxLength" "64" "Required" true)}}</label>{{ $buttonLabel := "" }}{{if eq .Language "ko"}}{{$buttonLabel = "요청 검토"}}{{else}}{{$buttonLabel = "Review request"}}{{end}}{{template "button" (dict "Label" $buttonLabel "Type" "submit")}}</form><p class="auth-return"><a href="{{.Account}}">{{if eq .Language "ko"}}계정으로 나가기{{else}}Exit to account{{end}}</a></p>{{end}}</main></body></html>`))
 
 type verificationPageData struct {
 	UserCode, CSRFToken, CSS, Message string
+	StatusMessage                     string
 	BasePath                          string
 	Language, Account                 string
 	Brand                             branding.Brand
 	Review                            *Review
+	ExpiresInMS                       int64
 	Complete                          bool
+	Approved                          bool
+	AutoClose                         bool
 }
 
 // ClientAuthorizer authenticates the parsed request and checks device grant/scope
@@ -270,13 +277,56 @@ func (h *Handler) verifyPage(w http.ResponseWriter, r *http.Request) {
 	mfa := approver.mfaVerified()
 	data := verificationPageData{BasePath: strings.TrimRight(h.issuer.Path, "/"), CSS: h.endpoint("/auth/v1/theme/global.css"), Language: i18n.UILanguageFromRequest(r), Account: h.approverAccountEndpoint(approver), Brand: branding.ResolveOptional(r.Context(), h.brand)}
 	render := func(status int) {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+		formAction := "'self'"
+		if data.Complete {
+			formAction = "'none'"
+		}
+		scriptSrc := ""
+		if data.Complete || data.Review != nil {
+			scriptSrc = " script-src 'self';"
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self';"+scriptSrc+" font-src 'self'; img-src 'self'; base-uri 'none'; form-action "+formAction+"; frame-ancestors 'none'")
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Language", data.Language)
 		w.Header().Add("Vary", "Accept-Language")
 		w.Header().Add("Vary", "Cookie")
 		w.WriteHeader(status)
 		_ = verificationPage.Execute(w, data)
+	}
+	if query.Get("done") == "1" {
+		data.Complete = true
+		cookies := r.CookiesNamed(h.approverResultCookieName(approver))
+		if len(cookies) == 1 {
+			if outcome, ok := parseDeviceResultCookie(cookies[0].Value, approver, h.now().UTC()); ok {
+				data.Approved = outcome == "approved"
+				data.AutoClose = true
+				if data.Language == "ko" {
+					if data.Approved {
+						data.StatusMessage = "기기가 승인되었습니다."
+					} else {
+						data.StatusMessage = "기기 요청을 거부했습니다."
+					}
+				} else {
+					if data.Approved {
+						data.StatusMessage = "Device approved"
+					} else {
+						data.StatusMessage = "Device denied"
+					}
+				}
+				render(http.StatusOK)
+				return
+			}
+		}
+		if len(cookies) > 0 {
+			http.SetCookie(w, &http.Cookie{Name: h.approverResultCookieName(approver), Value: "", Path: h.approverCSRFCookiePath(approver), HttpOnly: true, Secure: h.issuer.Scheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: -1})
+		}
+		data.StatusMessage = "This request has already been completed or has expired."
+		if data.Language == "ko" {
+			data.StatusMessage = "이미 처리되었거나 만료된 요청입니다."
+		}
+		render(http.StatusOK)
+		return
 	}
 	code := query.Get("user_code")
 	if code == "" {
@@ -308,9 +358,18 @@ func (h *Handler) verifyPage(w http.ResponseWriter, r *http.Request) {
 		writeHTMLStatus(w, http.StatusServiceUnavailable, http.StatusText(http.StatusServiceUnavailable))
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: h.approverCSRFCookieName(approver, code), Value: token, Path: h.approverCSRFCookiePath(approver), HttpOnly: true, Secure: h.issuer.Scheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: 300})
+	now := h.now().UTC()
+	remaining := review.ExpiresAt.Sub(now)
+	if remaining < time.Second {
+		remaining = time.Second
+	}
+	csrfMaxAge := int(remaining / time.Second)
+	if maxAge := int(DefaultExpiry / time.Second); csrfMaxAge > maxAge {
+		csrfMaxAge = maxAge
+	}
+	http.SetCookie(w, &http.Cookie{Name: h.approverCSRFCookieName(approver, code), Value: token, Path: h.approverCSRFCookiePath(approver), HttpOnly: true, Secure: h.issuer.Scheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: csrfMaxAge})
 	data.Brand = h.resolveClientBrand(r.Context(), review.ClientID)
-	data.UserCode, data.CSRFToken, data.Review = code, reviewedDeviceCSRF(token, code), &review
+	data.UserCode, data.CSRFToken, data.Review, data.ExpiresInMS = FormatUserCode(code), reviewedDeviceCSRF(token, code), &review, remaining.Milliseconds()
 	render(http.StatusOK)
 }
 
@@ -361,10 +420,10 @@ func (h *Handler) verifyDevice(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var decisionErr error
-	message := "Device approved"
+	outcome := "approved"
 	if action == "deny" {
 		decisionErr = h.store.DenyWithSessionGuard(r.Context(), userCode, approver.sessionID(), approver.SessionGuard, h.now().UTC())
-		message = "Device denied"
+		outcome = "denied"
 	} else if approver.TableID != "" {
 		decisionErr = h.store.ApproveUserTableWithMFAAndSessionGuard(r.Context(), userCode, subject, approver.TableID, approver.sessionID(), mfa, approver.SessionGuard, h.now().UTC())
 	} else {
@@ -382,20 +441,66 @@ func (h *Handler) verifyDevice(w http.ResponseWriter, r *http.Request) {
 	}
 	// One-use cookie reduces accidental repeated approval from a browser back button.
 	http.SetCookie(w, &http.Cookie{Name: h.approverCSRFCookieName(approver, userCode), Value: "", Path: h.approverCSRFCookiePath(approver), HttpOnly: true, Secure: h.issuer.Scheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: -1})
-	data := verificationPageData{BasePath: strings.TrimRight(h.issuer.Path, "/"), CSS: h.endpoint("/auth/v1/theme/global.css"), Language: i18n.UILanguageFromRequest(r), Account: h.approverAccountEndpoint(approver), Brand: branding.ResolveOptional(r.Context(), h.brand), Message: message, Complete: true}
-	if data.Language == "ko" {
-		data.Message = "기기가 승인되었습니다."
-		if action == "deny" {
-			data.Message = "기기 요청을 거부했습니다."
-		}
+	exp := h.now().UTC().Add(time.Duration(resultCookieMaxAge) * time.Second).Unix()
+	http.SetCookie(w, &http.Cookie{Name: h.approverResultCookieName(approver), Value: signDeviceResultCookie(outcome, exp, approver), Path: h.approverCSRFCookiePath(approver), HttpOnly: true, Secure: h.issuer.Scheme == "https", SameSite: http.SameSiteLaxMode, MaxAge: resultCookieMaxAge})
+	w.Header().Set("Cache-Control", "no-store")
+	http.Redirect(w, r, h.approverVerifyPath(approver)+"?done=1", http.StatusSeeOther)
+}
+
+func (h *Handler) approverVerifyPath(approver AuthenticatedSubject) string {
+	if approver.TableID != "" {
+		return strings.TrimRight(h.issuer.Path, "/") + "/auth/user-tables/" + url.PathEscape(approver.TableID) + "/device/verify"
 	}
-	w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Content-Language", data.Language)
-	w.Header().Add("Vary", "Accept-Language")
-	w.Header().Add("Vary", "Cookie")
-	w.WriteHeader(http.StatusOK)
-	_ = verificationPage.Execute(w, data)
+	return strings.TrimRight(h.issuer.Path, "/") + verificationPath
+}
+
+func (h *Handler) approverResultCookieName(approver AuthenticatedSubject) string {
+	if approver.TableID != "" {
+		return "goauthy_table_device_result_" + approver.TableID
+	}
+	return h.resultCookieName()
+}
+
+func (h *Handler) resultCookieName() string {
+	if h.issuer.Scheme == "https" {
+		return resultCookieName
+	}
+	return localResultCookieName
+}
+
+func deviceResultCookieMAC(outcome string, rawExp string, approver AuthenticatedSubject) string {
+	mac := hmac.New(sha256.New, []byte(approver.sessionID()))
+	mac.Write([]byte("goauthy/device-result/v1\x00" + approver.TableID + "\x00" + outcome + "\x00" + rawExp))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+func signDeviceResultCookie(outcome string, exp int64, approver AuthenticatedSubject) string {
+	rawExp := strconv.FormatInt(exp, 10)
+	return outcome + ":" + rawExp + ":" + deviceResultCookieMAC(outcome, rawExp, approver)
+}
+
+func parseDeviceResultCookie(value string, approver AuthenticatedSubject, now time.Time) (string, bool) {
+	parts := strings.Split(value, ":")
+	if len(parts) != 3 {
+		return "", false
+	}
+	outcome, rawExp, gotMAC := parts[0], parts[1], parts[2]
+	if outcome != "approved" && outcome != "denied" {
+		return "", false
+	}
+	exp, err := strconv.ParseInt(rawExp, 10, 64)
+	if err != nil {
+		return "", false
+	}
+	nowSec := now.UTC().Unix()
+	if exp <= nowSec || exp > nowSec+resultCookieMaxAge+5 {
+		return "", false
+	}
+	wantMAC := deviceResultCookieMAC(outcome, rawExp, approver)
+	if subtle.ConstantTimeCompare([]byte(gotMAC), []byte(wantMAC)) != 1 {
+		return "", false
+	}
+	return outcome, true
 }
 
 func (h *Handler) approverCSRFCookieName(approver AuthenticatedSubject, code string) string {
@@ -570,8 +675,14 @@ func validVerificationQuery(query url.Values) bool {
 	if len(query) == 0 {
 		return true
 	}
+	if len(query) != 1 {
+		return false
+	}
+	if values, ok := query["done"]; ok {
+		return len(values) == 1 && values[0] == "1"
+	}
 	values, ok := query["user_code"]
-	if !ok || len(values) != 1 || len(query) != 1 {
+	if !ok || len(values) != 1 {
 		return false
 	}
 	return values[0] == "" || validUserCode(values[0])

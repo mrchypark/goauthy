@@ -45,7 +45,7 @@ func TestApprovalAuthenticationReturnsToReview(t *testing.T) {
 		saved approvalLoginInteraction
 		path  string
 	}{
-		{"device", approvalLoginInteraction{Purpose: approvalLoginPayload, DeviceCode: &code}, "/oidc/device/verify?user_code=AB12CD34"},
+		{"device", approvalLoginInteraction{Purpose: approvalLoginPayload, DeviceCode: &code}, "/oidc/device/verify?user_code=AB12-CD34"},
 		{"handoff", approvalLoginInteraction{Purpose: approvalLoginPayload, HandoffID: testHandoffID}, "/account/connection-handoffs/" + testHandoffID},
 		{"account", approvalLoginInteraction{Purpose: approvalLoginPayload, Account: true}, "/"},
 	} {
@@ -151,7 +151,7 @@ func TestApprovalContinuationRejectsInvalidDestinations(t *testing.T) {
 func TestApprovalEntryPagesCompleteOTP(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, entry, action, destination string }{
-		{"device", "/oidc/device/login?user_code=AB12-CD34", "/oidc/device/login", "/oidc/device/verify?user_code=AB12CD34"},
+		{"device", "/oidc/device/login?user_code=AB12-CD34", "/oidc/device/login", "/oidc/device/verify?user_code=AB12-CD34"},
 		{"handoff", "/account/connection-login?handoff_id=" + testHandoffID, "/account/connection-login", "/account/connection-handoffs/" + testHandoffID},
 		{"account", "/account/login", "/account/login", "/"},
 	} {
@@ -422,7 +422,7 @@ func TestDeviceReauthenticationBindsOriginalSubjectAndSession(t *testing.T) {
 				}
 				return
 			}
-			if end.Code != http.StatusSeeOther || end.Header().Get("Location") != h.issuer+"/oidc/device/verify?user_code=AB12CD34" {
+			if end.Code != http.StatusSeeOther || end.Header().Get("Location") != h.issuer+"/oidc/device/verify?user_code=AB12-CD34" {
 				t.Fatalf("end=%d %s", end.Code, end.Body.String())
 			}
 			session, err := h.browser.LoadSession(ctx, end.Result().Cookies()[0].Value)

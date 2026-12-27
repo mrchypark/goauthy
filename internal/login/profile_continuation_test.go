@@ -771,7 +771,7 @@ func TestProfileMaxAgeZeroDeterministicDelayPreservesSession(t *testing.T) {
 func TestApprovalProfileContinuationReturnsToReviewWithoutOAuth(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct{ name, entry, action, destination string }{
-		{"device", "/oidc/device/login?user_code=AB12-CD34", "/oidc/device/login", "/oidc/device/verify?user_code=AB12CD34"},
+		{"device", "/oidc/device/login?user_code=AB12-CD34", "/oidc/device/login", "/oidc/device/verify?user_code=AB12-CD34"},
 		{"handoff", "/account/connection-login?handoff_id=" + testHandoffID, "/account/connection-login", "/account/connection-handoffs/" + testHandoffID},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -283,8 +283,8 @@ func (h *Handler) connectionHandoffRedirect(w http.ResponseWriter, handoffID str
 }
 func (h *Handler) deviceLoginRedirect(w http.ResponseWriter, code string) {
 	target := h.issuer + "/oidc/device/verify"
-	if code != "" {
-		target += "?user_code=" + url.QueryEscape(code)
+	if formatted := device.FormatUserCode(code); formatted != "" {
+		target += "?user_code=" + url.QueryEscape(formatted)
 	}
 	w.Header().Set("Location", target)
 	w.WriteHeader(http.StatusSeeOther)

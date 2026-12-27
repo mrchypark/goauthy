@@ -66,8 +66,8 @@ func TestTableDeviceReviewRequiresOwnSessionAndResumesAfterLogin(t *testing.T) {
 	r.AddCookie(&http.Cookie{Name: deviceContinuationCookie + "members", Value: continuation})
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
-	if w.Code != http.StatusSeeOther || !strings.Contains(w.Header().Get("Location"), "/device/verify?user_code=") {
-		t.Fatalf("resume=%d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther || !strings.HasSuffix(w.Header().Get("Location"), "/device/verify?user_code="+url.QueryEscape(grant.UserCode)) {
+		t.Fatalf("resume=%d location=%q %s", w.Code, w.Header().Get("Location"), w.Body.String())
 	}
 	r = httptest.NewRequest("GET", target, nil)
 	r.AddCookie(&http.Cookie{Name: h.sessionCookieName("members"), Value: login.Token})
@@ -106,8 +106,25 @@ func TestTableDeviceReviewRequiresOwnSessionAndResumesAfterLogin(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	mux.ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Device approved") {
-		t.Fatalf("approve=%d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/auth/user-tables/members/device/verify?done=1" {
+		t.Fatalf("approve=%d location=%q %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	doneReq := httptest.NewRequest("GET", "https://id.example.test"+w.Header().Get("Location"), nil)
+	doneReq.AddCookie(&http.Cookie{Name: h.sessionCookieName("members"), Value: login.Token})
+	for _, cookie := range w.Result().Cookies() {
+		if cookie.MaxAge >= 0 {
+			doneReq.AddCookie(cookie)
+		}
+	}
+	doneResp := httptest.NewRecorder()
+	mux.ServeHTTP(doneResp, doneReq)
+	if doneResp.Code != http.StatusOK || !strings.Contains(doneResp.Body.String(), "Device approved") {
+		t.Fatalf("approve done=%d %s", doneResp.Code, doneResp.Body.String())
+	}
+	unauthDone := httptest.NewRecorder()
+	mux.ServeHTTP(unauthDone, httptest.NewRequest("GET", "https://id.example.test/auth/user-tables/members/device/verify?done=1", nil))
+	if unauthDone.Code != http.StatusSeeOther || !strings.HasSuffix(unauthDone.Header().Get("Location"), "/auth/user-tables/members/login") {
+		t.Fatalf("unauth table done=%d location=%q", unauthDone.Code, unauthDone.Header().Get("Location"))
 	}
 	polled, err := ds.Poll(ctx, grant.DeviceCode, "table-device", time.Now().UTC())
 	if err != nil || polled.Status != device.StatusClaimed || polled.UserTableID != "members" || polled.SourceSessionDigest == "" {

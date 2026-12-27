@@ -49,7 +49,7 @@ func TestDeviceLoginAcceptsPolicyMaxMultibyteExistingPassword(t *testing.T) {
 	post.AddCookie(page.Result().Cookies()[0])
 	result := httptest.NewRecorder()
 	h.DeviceLoginHandler(false).ServeHTTP(result, post)
-	if result.Code != http.StatusSeeOther || result.Header().Get("Location") != "http://localhost/oidc/device/verify?user_code=AB12CD34" {
+	if result.Code != http.StatusSeeOther || result.Header().Get("Location") != "http://localhost/oidc/device/verify?user_code=AB12-CD34" {
 		t.Fatalf("POST status=%d location=%q body=%s", result.Code, result.Header().Get("Location"), result.Body.String())
 	}
 }

@@ -29,7 +29,7 @@ func TestDeviceVerificationUsesServerMFAEvidence(t *testing.T) {
 			r.AddCookie(cookie)
 			w := httptest.NewRecorder()
 			h.ServeHTTP(w, r)
-			if mfa && w.Code != http.StatusOK || !mfa && w.Code != http.StatusBadRequest {
+			if mfa && w.Code != http.StatusSeeOther || !mfa && w.Code != http.StatusBadRequest {
 				t.Fatalf("approval=%d %s", w.Code, w.Body.String())
 			}
 			row, found, err := store.load(ctx, digest(grant.DeviceCode), "mfa-client")

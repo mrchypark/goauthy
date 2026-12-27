@@ -86,7 +86,7 @@ func TestDevicePendingGrantSurvivesPodReplacement(t *testing.T) {
 	approve := url.Values{"user_code": {grant.UserCode}, "csrf_token": {verifyCSRF[1]}, "action": {"approve"}}
 	response = chaosRequest(t, verify, http.MethodPost, tertiary+"/oidc/device/verify", strings.NewReader(approve.Encode()), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Origin": primary, "Sec-Fetch-Site": "same-origin"})
 	response.Body.Close()
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("device approval status=%d", response.StatusCode)
 	}
 

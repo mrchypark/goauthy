@@ -94,7 +94,7 @@ func loginAndApproveDeviceUI(t *testing.T, grant deviceLoginGrant, primary, user
 	}
 	select {
 	case status := <-approvalStatus:
-		if status != 200 {
+		if status != http.StatusSeeOther {
 			t.Fatalf("device approval HTTP status=%d", status)
 		}
 	case <-ctx.Done():
@@ -104,7 +104,7 @@ func loginAndApproveDeviceUI(t *testing.T, grant deviceLoginGrant, primary, user
 	if err := chromedp.Run(ctx,
 		chromedp.WaitVisible(`#device-account-link`),
 		chromedp.AttributeValue(`html`, "lang", &language, nil),
-		chromedp.Text(`p[role="alert"]`, &message),
+		chromedp.Text(`#device-status`, &message),
 	); err != nil {
 		t.Fatal("approve device verification failed")
 	}

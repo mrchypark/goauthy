@@ -182,8 +182,12 @@ func TestDeviceVerificationCSRFSubjectApproveAndDeny(t *testing.T) {
 	r.AddCookie(cookie)
 	r.Header.Set("Origin", "https://id.example.test")
 	h.ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Device approved") {
-		t.Fatalf("approve=%d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != verificationPath+"?done=1" {
+		t.Fatalf("approve=%d location=%q %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	done := followDeviceResult(t, h, w, "")
+	if !strings.Contains(done.Body.String(), "Device approved") {
+		t.Fatalf("approve done=%d %s", done.Code, done.Body.String())
 	}
 	poll, err := store.Poll(ctx, grant.DeviceCode, "client-1", deviceHTTPTestNow)
 	if err != nil || poll.Status != StatusClaimed || poll.Subject != "user-1" {
@@ -199,8 +203,12 @@ func TestDeviceVerificationCSRFSubjectApproveAndDeny(t *testing.T) {
 	r = formRequest(http.MethodPost, verificationPath, url.Values{"user_code": {deniedGrant.UserCode}, "csrf_token": {csrf}, "action": {"deny"}})
 	r.AddCookie(cookie)
 	h.ServeHTTP(w, r)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Device denied") {
-		t.Fatalf("deny=%d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != verificationPath+"?done=1" {
+		t.Fatalf("deny=%d location=%q %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	done = followDeviceResult(t, h, w, "")
+	if !strings.Contains(done.Body.String(), "Device denied") {
+		t.Fatalf("deny done=%d %s", done.Code, done.Body.String())
 	}
 	poll, err = store.Poll(ctx, deniedGrant.DeviceCode, "client-1", deviceHTTPTestNow)
 	if err != nil || poll.Status != StatusDenied {
@@ -283,7 +291,7 @@ func TestDeviceHTTPDistributedRateLimitsUseDirectRemoteIP(t *testing.T) {
 	verify.AddCookie(cookie)
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, verify)
-	if w.Code != 200 {
+	if w.Code != http.StatusSeeOther {
 		t.Fatalf("first verification=%d", w.Code)
 	}
 	secondGrant, err := store.Create(ctx, "client-1", []string{"openid"}, deviceHTTPTestNow)
@@ -376,4 +384,27 @@ func verificationCSRF(t *testing.T, h *Handler, code string, peer ...string) (*h
 		t.Fatalf("csrf missing: %s", w.Body.String())
 	}
 	return c[0], m[1]
+}
+
+func followDeviceResult(t *testing.T, h *Handler, post *httptest.ResponseRecorder, subject string) *httptest.ResponseRecorder {
+	t.Helper()
+	location := post.Header().Get("Location")
+	if location == "" {
+		t.Fatal("missing redirect location")
+	}
+	r := httptest.NewRequest(http.MethodGet, location, nil)
+	if subject != "" {
+		r.Header.Set("X-Test-Subject", subject)
+	}
+	for _, c := range post.Result().Cookies() {
+		if c.MaxAge >= 0 {
+			r.AddCookie(c)
+		}
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("GET %s=%d %s", location, w.Code, w.Body.String())
+	}
+	return w
 }

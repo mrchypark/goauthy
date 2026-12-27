@@ -25,11 +25,14 @@ func TestElyDevicePagePreservesNativeDecision(t *testing.T) {
 				t.Errorf("missing %s", want)
 			}
 		}
-		if strings.Contains(body, "<script") || strings.Contains(body, "hx-") {
-			t.Fatal("script or enhanced submission added")
+		if strings.Contains(body, "<script>") || strings.Contains(body, "hx-") {
+			t.Fatal("inline script or enhanced submission added")
+		}
+		if review == nil && strings.Contains(body, "<script") {
+			t.Fatal("unexpected script on code entry page")
 		}
 		if review != nil {
-			for _, want := range []string{`method="post"`, `name="csrf_token" value="csrf"`, `name="action" value="approve"`, `name="action" value="deny"`, `value="CODE" required readonly`, `client&lt;script&gt;`} {
+			for _, want := range []string{`<script defer src="/tenant/auth/v1/ui/device-verify.js"></script>`, `method="post"`, `name="csrf_token" value="csrf"`, `name="action" value="approve"`, `name="action" value="deny"`, `value="CODE" required readonly`, `client&lt;script&gt;`} {
 				if !strings.Contains(body, want) {
 					t.Errorf("missing %s", want)
 				}

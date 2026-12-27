@@ -49,7 +49,7 @@ func (h *Handler) renderDeviceMFAPage(w http.ResponseWriter, r *http.Request, d 
 	selected.ProviderIDs = append([]string(nil), d.TrustedMFAProviderIDs...)
 	providers := h.providerLinks(r.Context(), selected, nil, "")
 	for i := range providers {
-		providers[i].URL = base + "provider/" + url.PathEscape(providers[i].ID) + "/start?user_code=" + url.QueryEscape(code)
+		providers[i].URL = base + "provider/" + url.PathEscape(providers[i].ID) + "/start?user_code=" + url.QueryEscape(device.FormatUserCode(code))
 	}
 	var credentials []WebAuthnCredential
 	if slices.Contains(d.AuthMethods, "passkey") && h.store.WebAuthnEnabled() {
@@ -78,7 +78,7 @@ func (h *Handler) renderDeviceMFAPage(w http.ResponseWriter, r *http.Request, d 
 		Language, Base, Account, Nonce, Start, Finish, TOTPAction, TOTPSetupURL, Return, CSRF, Error, Notice string
 		Passkey, TOTPEnrolled                                                                                bool
 		Providers                                                                                            []ProviderLink
-	}{language, h.issuerPath, h.basePath(d.ID) + "/account?device_return=cancel", nonce, base + "mfa/start?user_code=" + url.QueryEscape(code), base + "mfa/finish?user_code=" + url.QueryEscape(code), base + "mfa/totp?user_code=" + url.QueryEscape(code), totpSetupURL, base + "verify?user_code=" + url.QueryEscape(code), h.issueCSRF(w, d.ID), message, notice, slices.Contains(d.AuthMethods, "passkey") && h.store.WebAuthnEnabled() && len(credentials) > 0, totpEnrolled, providers}
+	}{language, h.issuerPath, h.basePath(d.ID) + "/account?device_return=cancel", nonce, base + "mfa/start?user_code=" + url.QueryEscape(device.FormatUserCode(code)), base + "mfa/finish?user_code=" + url.QueryEscape(device.FormatUserCode(code)), base + "mfa/totp?user_code=" + url.QueryEscape(device.FormatUserCode(code)), totpSetupURL, base + "verify?user_code=" + url.QueryEscape(device.FormatUserCode(code)), h.issueCSRF(w, d.ID), message, notice, slices.Contains(d.AuthMethods, "passkey") && h.store.WebAuthnEnabled() && len(credentials) > 0, totpEnrolled, providers}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Language", language)
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'nonce-"+nonce+"'; connect-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
@@ -165,7 +165,7 @@ func (h *Handler) DeviceMFAHandler(store *device.Store) http.HandlerFunc {
 				h.writeStoreError(w, err)
 				return
 			}
-			http.Redirect(w, r, h.basePath(tableID)+"/device/verify?user_code="+url.QueryEscape(code), http.StatusSeeOther)
+			http.Redirect(w, r, h.basePath(tableID)+"/device/verify?user_code="+url.QueryEscape(device.FormatUserCode(code)), http.StatusSeeOther)
 		default:
 			http.NotFound(w, r)
 		}

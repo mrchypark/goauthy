@@ -57,8 +57,12 @@ func TestDeviceDecisionContractSecondSubjectBecomesGrantSubject(t *testing.T) {
 	cookie, csrf := verificationCSRF(t, h, grant.UserCode)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, decisionForm(grant, cookie, csrf, "approve", "user-2", "192.0.2.80:4000"))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Device approved") {
-		t.Fatalf("cross-subject approve=%d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != verificationPath+"?done=1" {
+		t.Fatalf("cross-subject approve=%d location=%q %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	done := followDeviceResult(t, h, w, "user-2")
+	if !strings.Contains(done.Body.String(), "Device approved") {
+		t.Fatalf("cross-subject done=%d %s", done.Code, done.Body.String())
 	}
 	poll, err := store.Poll(ctx, grant.DeviceCode, "client-1", deviceHTTPTestNow)
 	if err != nil || poll.Status != StatusClaimed || poll.Subject != "user-2" {
@@ -92,7 +96,7 @@ func TestDeviceDecisionContractRateLimitChargedToApproverSubject(t *testing.T) {
 	firstCookie, firstCSRF := verificationCSRF(t, h, first.UserCode, peer)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, decisionForm(first, firstCookie, firstCSRF, "approve", "user-1", peer))
-	if w.Code != http.StatusOK {
+	if w.Code != http.StatusSeeOther {
 		t.Fatalf("first approve=%d", w.Code)
 	}
 	// The review lookup shares the same quota value but its own key, so read the
@@ -110,7 +114,7 @@ func TestDeviceDecisionContractRateLimitChargedToApproverSubject(t *testing.T) {
 	// Same peer and the same reviewed cookie, different authenticated subject.
 	w = httptest.NewRecorder()
 	h.ServeHTTP(w, decisionForm(second, secondCookie, secondCSRF, "approve", "user-2", peer))
-	if w.Code != http.StatusOK {
+	if w.Code != http.StatusSeeOther {
 		t.Fatalf("second subject approve=%d", w.Code)
 	}
 	poll, err := store.Poll(ctx, second.DeviceCode, "client-1", deviceHTTPTestNow)
@@ -130,8 +134,12 @@ func TestDeviceDecisionContractDenyRecordsNoSubject(t *testing.T) {
 	cookie, csrf := verificationCSRF(t, h, grant.UserCode)
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, decisionForm(grant, cookie, csrf, "deny", "user-2", "192.0.2.90:4000"))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Device denied") {
-		t.Fatalf("deny=%d %s", w.Code, w.Body.String())
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != verificationPath+"?done=1" {
+		t.Fatalf("deny=%d location=%q %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	done := followDeviceResult(t, h, w, "user-2")
+	if !strings.Contains(done.Body.String(), "Device denied") {
+		t.Fatalf("deny done=%d %s", done.Code, done.Body.String())
 	}
 	poll, err := store.Poll(ctx, grant.DeviceCode, "client-1", deviceHTTPTestNow)
 	if err != nil || poll.Status != StatusDenied || poll.Subject != "" {

@@ -576,7 +576,7 @@ func approveDevice(t *testing.T, client *http.Client, getBaseURL, postBaseURL, u
 		"Content-Type": "application/x-www-form-urlencoded", "Origin": primaryOrigin(t, postBaseURL), "Sec-Fetch-Site": "same-origin",
 	})
 	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
+	if response.StatusCode != http.StatusSeeOther {
 		t.Fatalf("device %s status=%d body=%q", action, response.StatusCode, readLimitedBody(t, response))
 	}
 }

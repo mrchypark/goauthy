@@ -96,7 +96,7 @@ func addProtocolOperations(doc *openapi3.T, features Features) error {
 	operation("GET", "/oidc/device/verify", "deviceVerifyPage", "Render device approval or redirect to sign-in", nil, 200, 303, 400)
 	operation("GET", "/oidc/device/login", "deviceLoginPage", "Sign in before reviewing a device code", nil, 200, 303, 400, 403, 503)
 	operation("POST", "/oidc/device/login", "deviceLogin", "Authenticate and return to explicit device verification", formBody(ref("DeviceLoginRequest", form(map[string]*openapi3.Schema{"interaction": stringSchema, "csrf_token": stringSchema, "username": stringSchema, "password": stringSchema}, "interaction", "csrf_token", "username", "password")), true), 303, 400, 401, 403, 429, 503)
-	operation("POST", "/oidc/device/verify", "deviceVerify", "Approve or deny a device grant", formBody(ref("DeviceVerificationRequest", form(map[string]*openapi3.Schema{"user_code": stringSchema, "action": stringSchema, "csrf_token": stringSchema}, "user_code", "action", "csrf_token")), true), 200, 400, 403)
+	operation("POST", "/oidc/device/verify", "deviceVerify", "Approve or deny a device grant", formBody(ref("DeviceVerificationRequest", form(map[string]*openapi3.Schema{"user_code": stringSchema, "action": stringSchema, "csrf_token": stringSchema}, "user_code", "action", "csrf_token")), true), 303, 400, 403)
 	if features.DCR {
 		reg := ref("ClientRegistration", form(map[string]*openapi3.Schema{"client_id": stringSchema, "client_name": stringSchema, "redirect_uris": openapi3.NewArraySchema().WithItems(stringSchema), "grant_types": openapi3.NewArraySchema().WithItems(stringSchema), "response_types": openapi3.NewArraySchema().WithItems(stringSchema), "token_endpoint_auth_method": stringSchema, "scope": stringSchema, "client_uri": stringSchema, "logo_uri": stringSchema, "tos_uri": stringSchema, "policy_uri": stringSchema, "contacts": openapi3.NewArraySchema().WithItems(stringSchema), "software_statement": stringSchema}, "redirect_uris"))
 		operation("POST", "/oidc/register", "registerClient", "Register an OAuth client (RFC 7591)", jsonBody(reg, true), 201, 400, 401, 429)
@@ -184,10 +184,11 @@ func addProtocolOperations(doc *openapi3.T, features Features) error {
 	deviceResponse := form(map[string]*openapi3.Schema{"device_code": stringSchema, "user_code": stringSchema, "verification_uri": stringSchema, "verification_uri_complete": stringSchema, "expires_in": openapi3.NewInt64Schema(), "interval": openapi3.NewInt64Schema()}, "device_code", "user_code", "verification_uri", "expires_in", "interval")
 	doc.Paths.Value("/oidc/device").Post.Responses.Status(200).Value.WithJSONSchema(deviceResponse)
 	doc.Paths.Value("/oidc/device/verify").Get.AddParameter(openapi3.NewQueryParameter("user_code").WithSchema(stringSchema))
+	doc.Paths.Value("/oidc/device/verify").Get.AddParameter(openapi3.NewQueryParameter("done").WithDescription("Render the post-decision completion page (mutually exclusive with user_code)").WithSchema(openapi3.NewStringSchema().WithEnum("1")))
 	doc.Paths.Value("/oidc/device/login").Get.AddParameter(openapi3.NewQueryParameter("user_code").WithSchema(stringSchema))
 	doc.Paths.Value("/oidc/device/login").Post.Description = "Requires the init-session cookie, matching csrf_token and one-use device-login interaction from GET. The code is retained server-side. Successful login does not approve a device. Password-only login is rejected when forced MFA is configured."
 	doc.Paths.Value("/oidc/device/verify").Post.Security = &openapi3.SecurityRequirements{{"browserSession": {}}}
-	doc.Paths.Value("/oidc/device/verify").Post.Description = "The csrf_token form field must match the device verification cookie issued by GET; a current browser subject is also required."
+	doc.Paths.Value("/oidc/device/verify").Post.Description = "The csrf_token form field must match the device verification cookie issued by GET; a current browser subject is also required. On success, responds with 303 See Other to /oidc/device/verify?done=1 with a short-lived signed completion cookie."
 	for _, op := range doc.Paths.Value("/oidc/logout").Operations() {
 		op.Responses.Delete("302")
 		op.AddResponse(303, openapi3.NewResponse().WithDescription("Registered logout redirect or issuer root"))
