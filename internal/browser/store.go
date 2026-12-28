@@ -192,6 +192,19 @@ func (s *Store) CreateUpstreamSession(ctx context.Context, subject string, bindi
 	return s.createSession(ctx, subject, authMethod, expiresAt, peerIP, &binding)
 }
 
+// CompleteUpstreamLogin atomically replaces a peer-bound init session,
+// persists the verified upstream binding and records the login.
+func (s *Store) CompleteUpstreamLogin(ctx context.Context, subject string, binding UpstreamSessionBinding, authMethod string, expiresAt time.Time, peerIP, oldInitToken string) (IssuedSession, error) {
+	if strings.TrimSpace(subject) == "" || len(subject) > maxSubjectLength || !validUpstreamSessionBinding(binding) || (authMethod != "external" && authMethod != "mfa") {
+		return IssuedSession{}, errors.New("invalid upstream login")
+	}
+	oldDigest, err := tokenDigest(oldInitToken)
+	if err != nil {
+		return IssuedSession{}, ErrNotFound
+	}
+	return s.createSessionWithParentAndProof(ctx, subject, authMethod, expiresAt, peerIP, &binding, nil, nil, oldDigest)
+}
+
 // CreateInitSession creates short-lived pre-login state. It must be exchanged
 // for a new authenticated session after credentials are verified.
 func (s *Store) CreateInitSession(ctx context.Context, expiresAt time.Time, peerIP string) (IssuedSession, error) {
@@ -306,10 +319,10 @@ type passwordAuthenticationProof struct {
 }
 
 func (s *Store) createSessionWithParent(ctx context.Context, subject, authMethod string, expiresAt time.Time, peerIP string, binding *UpstreamSessionBinding, parent *Session) (IssuedSession, error) {
-	return s.createSessionWithParentAndProof(ctx, subject, authMethod, expiresAt, peerIP, binding, parent, nil)
+	return s.createSessionWithParentAndProof(ctx, subject, authMethod, expiresAt, peerIP, binding, parent, nil, "")
 }
 
-func (s *Store) createSessionWithParentAndProof(ctx context.Context, subject, authMethod string, expiresAt time.Time, peerIP string, binding *UpstreamSessionBinding, parent *Session, proof *passwordAuthenticationProof) (IssuedSession, error) {
+func (s *Store) createSessionWithParentAndProof(ctx context.Context, subject, authMethod string, expiresAt time.Time, peerIP string, binding *UpstreamSessionBinding, parent *Session, proof *passwordAuthenticationProof, oldDigest string) (IssuedSession, error) {
 	now := s.timeNow()
 	expiresAt = expiresAt.UTC()
 	if !expiresAt.After(now) {
@@ -341,7 +354,7 @@ func (s *Store) createSessionWithParentAndProof(ctx context.Context, subject, au
 		insert.Args = append(insert.Args, args...)
 		one := int64(1)
 		insert.ExpectedRowsAffected = &one
-	} else if proof != nil {
+	} else if proof != nil || oldDigest != "" {
 		one := int64(1)
 		insert.ExpectedRowsAffected = &one
 	}
@@ -350,6 +363,11 @@ func (s *Store) createSessionWithParentAndProof(ctx context.Context, subject, au
 		statements = append(statements, rhiza.SQLStatement{SQL: `INSERT INTO browser_upstream_session_bindings (session_digest, issuer, client_id, upstream_subject, upstream_sid, created_at_unix_ms)
 			SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM browser_sessions WHERE token_digest=? AND subject=? AND auth_method=? AND created_at_unix_ms=?)`,
 			Args: []any{digest, binding.Issuer, binding.ClientID, binding.Subject, nullableUpstreamSessionID(binding.SessionID), now.UnixMilli(), digest, subject, authMethod, now.UnixMilli()}})
+	}
+	if oldDigest != "" {
+		one := int64(1)
+		statements[len(statements)-1].ExpectedRowsAffected = &one
+		statements = appendLoginCompletion(statements, subject, digest, oldDigest, peerIP, now)
 	}
 	if parent != nil {
 		if binding == nil {
@@ -389,9 +407,7 @@ const LoginRecordSQL = `UPDATE identity_users SET last_failed_login_at_unix_ms=N
 
 // CreatePasswordSession creates the authenticated password session, records the
 // durable login bookkeeping, and retires the old init session in one guarded
-// Rhiza transaction. It is the password-only fast path; every other
-// authentication method keeps the separate CreateSession/RecordLoginForSession/
-// RevokeSession sequence. The old-token guard requires a canonical, current,
+// Rhiza transaction. The old-token guard requires a canonical, current,
 // unrevoked, unexpired init session bound to this peer; any guard failure rolls
 // the whole transaction back so no usable replacement or bookkeeping survives.
 func (s *Store) CreatePasswordSession(ctx context.Context, subject, authMethod string, passwordGeneration, authenticationGeneration int64, expiresAt time.Time, peerIP, oldInitToken string) (IssuedSession, error) {
@@ -472,11 +488,7 @@ func (s *Store) createPasswordAuthenticationSession(ctx context.Context, subject
    AND EXISTS (SELECT 1 FROM browser_sessions WHERE token_digest=? AND last_seen_at_unix_ms>?)`,
 			Args: []any{attempt, now.UnixMilli(), interaction.Digest, oldDigest, now.UnixMilli(), interaction.RequestID, base64.RawURLEncoding.EncodeToString(interaction.Payload), oldDigest, now.Add(-s.idleTimeout).UnixMilli()}, ExpectedRowsAffected: &one})
 	}
-	statements = append(statements,
-		insert,
-		rhiza.SQLStatement{SQL: `UPDATE browser_sessions SET revoked_at_unix_ms = COALESCE(revoked_at_unix_ms, ?) WHERE token_digest = ? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms > ? AND subject = '' AND auth_method = '' AND peer_ip = ?`, Args: []any{now.UnixMilli(), oldDigest, now.UnixMilli(), peerIP}, ExpectedRowsAffected: &one},
-		rhiza.SQLStatement{SQL: LoginRecordSQL, Args: []any{subject, digest, now.UnixMilli(), now.UnixMilli()}, ExpectedRowsAffected: &one},
-	)
+	statements = appendLoginCompletion(append(statements, insert), subject, digest, oldDigest, peerIP, now)
 	if interaction != nil && interaction.SuccessMeanMs > 0 {
 		mean := interaction.SuccessMeanMs
 		if mean > 30000 {
@@ -503,6 +515,14 @@ func (s *Store) createPasswordAuthenticationSession(ctx context.Context, subject
 		return IssuedSession{}, err
 	}
 	return IssuedSession{Session: session, Token: token}, nil
+}
+
+func appendLoginCompletion(statements []rhiza.SQLStatement, subject, digest, oldDigest, peerIP string, now time.Time) []rhiza.SQLStatement {
+	one := int64(1)
+	return append(statements,
+		rhiza.SQLStatement{SQL: `UPDATE browser_sessions SET revoked_at_unix_ms = COALESCE(revoked_at_unix_ms, ?) WHERE token_digest = ? AND revoked_at_unix_ms IS NULL AND expires_at_unix_ms > ? AND subject = '' AND auth_method = '' AND peer_ip = ?`, Args: []any{now.UnixMilli(), oldDigest, now.UnixMilli(), peerIP}, ExpectedRowsAffected: &one},
+		rhiza.SQLStatement{SQL: LoginRecordSQL, Args: []any{subject, digest, now.UnixMilli(), now.UnixMilli()}, ExpectedRowsAffected: &one},
+	)
 }
 
 // LoadSession uses a linearizable read because a revoked or expired session is
@@ -606,11 +626,13 @@ func (s *Store) LoadSessionReadOnlyForPeer(ctx context.Context, token string, pe
 	return session, CheckPeerIP(session, peerIP)
 }
 
+const sessionFields = `SELECT browser_sessions.subject, browser_sessions.auth_method, browser_sessions.created_at_unix_ms,
+			MIN(browser_sessions.expires_at_unix_ms,COALESCE((SELECT u.user_expires_at_unix_ms FROM identity_users u WHERE u.subject=browser_sessions.subject),browser_sessions.expires_at_unix_ms)),
+			last_seen_at_unix_ms, revoked_at_unix_ms, peer_ip`
+
 func (s *Store) loadSession(ctx context.Context, digest string, now time.Time) (Session, time.Time, error) {
 	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL: `SELECT subject, auth_method, created_at_unix_ms,
-			MIN(expires_at_unix_ms,COALESCE((SELECT u.user_expires_at_unix_ms FROM identity_users u WHERE u.subject=browser_sessions.subject),expires_at_unix_ms)),
-			last_seen_at_unix_ms, revoked_at_unix_ms, peer_ip FROM browser_sessions WHERE token_digest = ? AND ` + activeSessionSubjectSQL,
+		SQL:  sessionFields + ` FROM browser_sessions WHERE token_digest = ? AND ` + activeSessionSubjectSQL,
 		Args: []any{digest, now.UnixMilli()}, Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
@@ -619,24 +641,28 @@ func (s *Store) loadSession(ctx context.Context, digest string, now time.Time) (
 	if len(result.Rows) != 1 || len(result.Rows[0]) != 7 {
 		return Session{}, time.Time{}, ErrNotFound
 	}
-	subject, subjectOK := result.Rows[0][0].(string)
-	authMethod, authMethodOK := result.Rows[0][1].(string)
-	createdAt, createdOK := result.Rows[0][2].(int64)
-	expiresAt, expiresOK := result.Rows[0][3].(int64)
-	lastSeen, lastSeenOK := result.Rows[0][4].(int64)
+	return s.decodeSession(digest, now, result.Rows[0])
+}
+
+func (s *Store) decodeSession(digest string, now time.Time, row []any) (Session, time.Time, error) {
+	subject, subjectOK := row[0].(string)
+	authMethod, authMethodOK := row[1].(string)
+	createdAt, createdOK := row[2].(int64)
+	expiresAt, expiresOK := row[3].(int64)
+	lastSeen, lastSeenOK := row[4].(int64)
 	if !subjectOK || !authMethodOK || !validSessionAuthentication(subject, authMethod) || !createdOK || !expiresOK || !lastSeenOK {
 		return Session{}, time.Time{}, errors.New("invalid browser session row")
 	}
 	if expiresAt <= now.UnixMilli() || lastSeen <= now.Add(-s.idleTimeout).UnixMilli() {
 		return Session{}, time.Time{}, ErrExpired
 	}
-	if result.Rows[0][5] != nil {
-		if _, ok := result.Rows[0][5].(int64); !ok {
+	if row[5] != nil {
+		if _, ok := row[5].(int64); !ok {
 			return Session{}, time.Time{}, errors.New("invalid browser session revocation time")
 		}
 		return Session{}, time.Time{}, ErrRevoked
 	}
-	peerIP, _ := result.Rows[0][6].(string)
+	peerIP, _ := row[6].(string)
 	lastSeenTime := time.UnixMilli(lastSeen).UTC()
 	session := Session{ID: digest, Subject: subject, AuthenticationMethod: authMethod, CreatedAt: time.UnixMilli(createdAt).UTC(), ExpiresAt: time.UnixMilli(expiresAt).UTC(), PeerIP: peerIP, lastSeenAt: lastSeenTime}
 	return session, lastSeenTime, nil
@@ -889,7 +915,23 @@ func (s *Store) loadAuthorizationInteractionReadOnly(ctx context.Context, sessio
 }
 
 func (s *Store) loadAuthorizationInteractionReadOnlyAuth(ctx context.Context, sessionDigest, digest string, requireInitSession bool, requireAuthenticated bool) (AuthorizationInteraction, error) {
-	session, _, err := s.loadSession(ctx, sessionDigest, s.timeNow())
+	// Read both records at the same linearization point. Keep the session
+	// even when the interaction is absent so revocation and expiry take precedence.
+	at := s.timeNow()
+	result, err := s.db.Query(ctx, rhiza.QueryRequest{
+		SQL: sessionFields + `, i.request_id, i.payload, i.expires_at_unix_ms, i.consumed_attempt
+ FROM browser_sessions LEFT JOIN browser_authorization_interactions i
+ ON i.session_digest=browser_sessions.token_digest AND i.token_digest=?
+ WHERE browser_sessions.token_digest=? AND ` + activeSessionSubjectSQL,
+		Args: []any{digest, sessionDigest, at.UnixMilli()}, Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return AuthorizationInteraction{}, err
+	}
+	if len(result.Rows) != 1 || len(result.Rows[0]) != 11 {
+		return AuthorizationInteraction{}, ErrNotFound
+	}
+	session, _, err := s.decodeSession(sessionDigest, at, result.Rows[0][:7])
 	if err != nil {
 		return AuthorizationInteraction{}, err
 	}
@@ -900,28 +942,20 @@ func (s *Store) loadAuthorizationInteractionReadOnlyAuth(ctx context.Context, se
 		return AuthorizationInteraction{}, ErrNotFound
 	}
 	now := s.timeNow().UnixMilli()
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL: `SELECT request_id, payload, expires_at_unix_ms, consumed_attempt
-			FROM browser_authorization_interactions
-			WHERE token_digest = ? AND session_digest = ?`,
-		Args: []any{digest, sessionDigest}, Consistency: rhiza.ConsistencyLinearizable,
-	})
-	if err != nil {
-		return AuthorizationInteraction{}, err
-	}
-	if len(result.Rows) != 1 || len(result.Rows[0]) != 4 {
+	row := result.Rows[0][7:]
+	if row[0] == nil {
 		return AuthorizationInteraction{}, ErrNotFound
 	}
-	requestID, requestIDOK := result.Rows[0][0].(string)
-	encodedPayload, payloadOK := result.Rows[0][1].(string)
-	expiresAt, expiresOK := result.Rows[0][2].(int64)
+	requestID, requestIDOK := row[0].(string)
+	encodedPayload, payloadOK := row[1].(string)
+	expiresAt, expiresOK := row[2].(int64)
 	if !requestIDOK || !payloadOK || !expiresOK {
 		return AuthorizationInteraction{}, errors.New("invalid browser authorization interaction row")
 	}
 	if expiresAt <= now {
 		return AuthorizationInteraction{}, ErrExpired
 	}
-	if result.Rows[0][3] != nil {
+	if row[3] != nil {
 		return AuthorizationInteraction{}, ErrConsumed
 	}
 	payload, err := base64.RawURLEncoding.DecodeString(encodedPayload)

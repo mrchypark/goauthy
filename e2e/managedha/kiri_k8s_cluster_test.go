@@ -125,12 +125,18 @@ func verifyKiriK8sPreflight(t *testing.T, root, kiriCLI, dockerContext, kiriCont
 	runCmdOut(t, 20*time.Second, root, filepath.Join(root, "scripts", "e2e-preflight.sh"), "host-capacity")
 
 	if kiriCLI != "" {
-		statusOut := runCmdOut(t, 15*time.Second, root, kiriCLI, "k8s", "status", "--json")
+		// Kiri writes kubeconfig notices to stderr alongside JSON on stdout.
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		statusOut, err := exec.CommandContext(ctx, kiriCLI, "k8s", "status", "--json").Output()
+		if err != nil {
+			t.Fatalf("kiri k8s status: %v", err)
+		}
 		var status struct {
 			State   string `json:"state"`
 			Context string `json:"context"`
 		}
-		if err := json.Unmarshal([]byte(statusOut), &status); err != nil {
+		if err := json.Unmarshal(statusOut, &status); err != nil {
 			t.Fatalf("parse kiri k8s status --json output %q: %v", statusOut, err)
 		}
 		if status.State != "running" {
@@ -640,6 +646,9 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	chart := filepath.Join(moduleDir, "deploy", "helm", "rhiza-operator")
 	k.operatorInstalled = true
 	install := k.helmArgs("install", "rhiza", chart, "--wait", "--timeout", "2m")
+	if os.Getenv("GOAUTHY_E2E_USE_EXISTING_CRDS") == "1" {
+		install = append(install, "--skip-crds")
+	}
 	const pinnedRhizaOperatorImage = "ghcr.io/mrchypark/rhiza-operator@sha256:22d67207b08f823ea8af599318515c547615377d8687cbb5cdfdd555dfd5be1f"
 	opImg := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_OPERATOR_IMAGE"))
 	if k.guarded {

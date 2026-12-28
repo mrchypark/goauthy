@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
 
@@ -316,5 +317,35 @@ func TestCreateInitSessionWithAuthorizationInteractionSessionGuardsApply(t *test
 	}
 	if rows := countRows(t, s, `SELECT COUNT(*) FROM browser_sessions`); rows != 1 {
 		t.Fatalf("expiry sweep should not have removed the session yet, got %d", rows)
+	}
+}
+
+type interactionReadCounter struct {
+	storage.Database
+	reads int
+}
+
+func (c *interactionReadCounter) Query(ctx context.Context, q rhiza.QueryRequest) (rhiza.QueryResponse, error) {
+	c.reads++
+	return c.Database.Query(ctx, q)
+}
+func TestInteractionSingleSnapshot(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	session, interaction, err := s.CreateInitSessionWithAuthorizationInteraction(ctx, "", "paired-read", []byte("state"), s.timeNow().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	counter := &interactionReadCounter{Database: s.db}
+	s.db = counter
+	got, err := s.LoadAuthorizationInteractionReadOnly(ctx, session.Token, interaction.Token)
+	if err != nil || got.RequestID != "paired-read" || counter.reads != 1 {
+		t.Fatalf("reads=%d err=%v", counter.reads, err)
+	}
+	if err := s.RevokeSession(ctx, session.Token); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.LoadAuthorizationInteractionReadOnly(ctx, session.Token, interaction.Token); !errors.Is(err, ErrRevoked) {
+		t.Fatalf("revoked session: %v", err)
 	}
 }

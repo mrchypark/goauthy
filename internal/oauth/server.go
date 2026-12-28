@@ -450,7 +450,7 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 	}
 	hasher := newCachedClientSecretsHasher(&fosite.BCrypt{Config: config}, defaultClientSecretCacheTTL, defaultClientSecretCacheMaxEntries)
 	config.ClientSecretsHasher = hasher
-	hash, err := hasher.Hash(ctx, []byte(clientSecret))
+	hash, err := hasher.hashBootstrap(ctx, []byte(clientSecret))
 	if err != nil {
 		return nil, fmt.Errorf("hash bootstrap OAuth client secret: %w", err)
 	}
@@ -1367,19 +1367,13 @@ func (s *Server) parseAuthorizationRequest(r *http.Request) (fosite.AuthorizeReq
 		clientID := r.Form.Get("client_id")
 		managed := false
 		if s.store.managedClients != nil {
-			owned, err := s.store.managedClients.Owns(r.Context(), clientID)
+			client, err := s.store.managedClients.LookupOAuthClient(r.Context(), clientID)
 			if err != nil {
 				return fosite.NewAuthorizeRequest(), fosite.ErrInvalidRequest
 			}
-			if owned {
-				managed = true
-				client, err := s.store.managedClients.GetClient(r.Context(), clientID)
-				if err != nil {
-					return fosite.NewAuthorizeRequest(), fosite.ErrInvalidRequest
-				}
-				if c, ok := client.(*clients.Client); ok && len(c.DefaultScopes) != 0 {
-					r.Form.Set("scope", strings.Join(c.DefaultScopes, " "))
-				}
+			managed = client != nil
+			if managed && len(client.DefaultScopes) != 0 {
+				r.Form.Set("scope", strings.Join(client.DefaultScopes, " "))
 			}
 		}
 		if !managed {
@@ -2269,15 +2263,11 @@ func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error)
 		return s.client, nil
 	}
 	if s.managedClients != nil {
-		owned, err := s.managedClients.Owns(ctx, id)
+		client, err := s.managedClients.LookupOAuthClient(ctx, id)
 		if err != nil {
 			return nil, wrapOAuthBackendFailure(err)
 		}
-		if owned {
-			client, err := s.managedClients.GetClient(ctx, id)
-			if err != nil {
-				return nil, wrapOAuthBackendFailure(err)
-			}
+		if client != nil {
 			for _, grant := range client.GetGrantTypes() {
 				if grant != "password" && grant != "authorization_code" && grant != "refresh_token" && grant != "client_credentials" && grant != DeviceGrantType && grant != TokenExchangeGrantType {
 					return nil, errors.New("managed client uses unsupported grant type")
