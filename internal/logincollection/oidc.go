@@ -271,6 +271,9 @@ func (h *Handler) oidcOriginalRequest(r *http.Request, auth OIDCAuthorization) (
 	if err != nil {
 		return nil, oauth.AuthorizationRequest{}, err
 	}
+	if request.UserTableID != auth.TableID {
+		return nil, oauth.AuthorizationRequest{}, errors.New("authorization user table changed")
+	}
 	return original, request, nil
 }
 
@@ -284,7 +287,7 @@ func (h *Handler) oidcTableSession(r *http.Request, tableID string) (OIDCTableSe
 }
 
 func (h *Handler) oidcConsentNeeded(ctx context.Context, request oauth.AuthorizationRequest, tableID, userID string) (bool, error) {
-	if promptedOIDC(request.Prompt, "consent") {
+	if request.UntrustedClient || promptedOIDC(request.Prompt, "consent") {
 		return true, nil
 	}
 	if !h.oidcAuthorization.ConsentRequired(request.ClientID) {

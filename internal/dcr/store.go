@@ -114,6 +114,7 @@ type Registration struct {
 }
 
 type Config struct {
+	BrowserResources              []string
 	AllowRFC8252LoopbackRedirects bool
 	ScopePolicy                   ScopePolicy
 	// ReservedClientIDs cannot be chosen by dynamic registration. They are
@@ -167,12 +168,13 @@ func NewScopePolicy(allowed, defaults []string) (ScopePolicy, error) {
 }
 
 type Store struct {
-	db            storage.Database
-	allowLoopback bool
-	scopePolicy   ScopePolicy
-	reservedIDs   map[string]struct{}
-	keyring       EnvelopeKeyring
-	now           func() time.Time
+	browserResources []string
+	db               storage.Database
+	allowLoopback    bool
+	scopePolicy      ScopePolicy
+	reservedIDs      map[string]struct{}
+	keyring          EnvelopeKeyring
+	now              func() time.Time
 	// Test-only interposition point used to prove auth keeps one query snapshot.
 	afterRegistrationSnapshot func()
 }
@@ -199,7 +201,7 @@ func NewStore(db storage.Database, configs ...Config) *Store {
 	if now == nil {
 		now = func() time.Time { return time.Now().UTC() }
 	}
-	return &Store{db: db, allowLoopback: config.AllowRFC8252LoopbackRedirects, scopePolicy: policy, reservedIDs: reservedIDs, keyring: config.Keyring, now: now}
+	return &Store{browserResources: append([]string(nil), config.BrowserResources...), db: db, allowLoopback: config.AllowRFC8252LoopbackRedirects, scopePolicy: policy, reservedIDs: reservedIDs, keyring: config.Keyring, now: now}
 }
 
 func (s *Store) nowUTC() time.Time {
@@ -850,6 +852,11 @@ func (s *Store) GetClient(ctx context.Context, clientID string) (fosite.Client, 
 	secretHash, err := s.secretHash(ctx, clientID)
 	if err != nil {
 		return nil, err
+	}
+	// Minimal MCP registrations omit audiences. Never widen an explicit
+	// audience list or a client that can also issue non-browser grants.
+	if len(registration.Audiences) == 0 && browserGrantsOnly(registration.GrantTypes) {
+		registration.Audiences = append([]string(nil), s.browserResources...)
 	}
 	return &registeredClient{DefaultOpenIDConnectClient: &fosite.DefaultOpenIDConnectClient{DefaultClient: &fosite.DefaultClient{
 		ID: registration.ClientID, Secret: secretHash, RedirectURIs: registration.RedirectURIs,
@@ -1573,4 +1580,24 @@ func randomValue(bytesLength int) (string, error) {
 		return "", fmt.Errorf("read secure random bytes: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(bytes), nil
+}
+
+// IsRegisteredClient distinguishes DCR clients from managed and ephemeral clients.
+func IsRegisteredClient(c fosite.Client) bool {
+	_, ok := c.(*registeredClient)
+	return ok
+}
+
+func browserGrantsOnly(grants []string) bool {
+	code := false
+	for _, grant := range grants {
+		switch grant {
+		case "authorization_code":
+			code = true
+		case "refresh_token":
+		default:
+			return false
+		}
+	}
+	return code
 }

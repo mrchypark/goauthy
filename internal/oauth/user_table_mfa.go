@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/mrchypark/goauthy/internal/clients"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 	"github.com/ory/fosite"
@@ -23,7 +22,7 @@ func tableAuthenticationMethod(method string) string {
 	return map[string]string{"password": oidcAuthMethodPwd, "webauthn": oidcAuthMethodWebAuthn, "provider": oidcAuthMethodExternal, "email_otp": "otp", "api_key": "api_key"}[method]
 }
 
-func (s *Server) sourceTableAssurance(ctx context.Context, client *clients.Client, tableID, userID, source, purpose string) (tableSessionAssurance, int64, int64, error) {
+func (s *Server) sourceTableAssurance(ctx context.Context, client fosite.Client, tableID, userID, source, purpose string) (tableSessionAssurance, int64, int64, error) {
 	now := s.store.now().UTC().UnixMilli()
 	result, err := s.store.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT ls.created_at_unix_ms,ls.expires_at_unix_ms,ls.auth_method,d.revision,d.force_mfa FROM login_collection_sessions ls JOIN login_collection_users u ON u.collection_id=ls.collection_id AND u.id=ls.user_id JOIN login_collection_definitions d ON d.id=ls.collection_id WHERE ls.token_digest=? AND ls.collection_id=? AND ls.user_id=? AND ls.revoked_at_unix_ms IS NULL AND ls.expires_at_unix_ms>? AND u.disabled=0 AND d.enabled=1`, Args: []any{source, tableID, userID, now}, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
@@ -45,21 +44,21 @@ func (s *Server) sourceTableAssurance(ctx context.Context, client *clients.Clien
 	if !validOIDCAuthMethod(assurance.Method) {
 		return tableSessionAssurance{}, 0, 0, fosite.ErrInvalidGrant
 	}
-	required := client.ForceMFA || force == 1
+	required := s.store.forceMFA(client) || force == 1
 	if purpose == "password" {
 		if required {
 			return tableSessionAssurance{}, 0, 0, fosite.ErrInvalidGrant
 		}
 		return assurance, revision, force, nil
 	}
-	query, args := storage.UserTableMFAEvidenceQuery(tableID, userID, source, client.ID, purpose, revision, now)
+	query, args := storage.UserTableMFAEvidenceQuery(tableID, userID, source, client.GetID(), purpose, revision, now)
 	proof, err := s.store.db.Query(ctx, rhiza.QueryRequest{SQL: query + " ORDER BY e.verified_at_unix_ms DESC,e.proof_digest LIMIT 1", Args: args, Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return tableSessionAssurance{}, 0, 0, err
 	}
 	if len(proof.Rows) == 0 {
 		captured, capturedArgs := storage.UserTableOIDCMFAEvidenceGuard(now)
-		prior, err := s.store.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT os.sid FROM user_table_oidc_sessions os WHERE os.table_id=? AND os.user_id=? AND os.source_session_digest=? AND os.client_id=? AND os.mfa_purpose=? AND os.mfa_proof_digest IS NOT NULL AND os.revoked_at_unix_ms IS NULL AND os.expires_at_unix_ms>? AND ` + captured + ` ORDER BY os.authenticated_at_unix_ms DESC LIMIT 1`, Args: append([]any{tableID, userID, source, client.ID, purpose, now}, capturedArgs...), Consistency: rhiza.ConsistencyLinearizable})
+		prior, err := s.store.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT os.sid FROM user_table_oidc_sessions os WHERE os.table_id=? AND os.user_id=? AND os.source_session_digest=? AND os.client_id=? AND os.mfa_purpose=? AND os.mfa_proof_digest IS NOT NULL AND os.revoked_at_unix_ms IS NULL AND os.expires_at_unix_ms>? AND ` + captured + ` ORDER BY os.authenticated_at_unix_ms DESC LIMIT 1`, Args: append([]any{tableID, userID, source, client.GetID(), purpose, now}, capturedArgs...), Consistency: rhiza.ConsistencyLinearizable})
 		if err != nil {
 			return tableSessionAssurance{}, 0, 0, err
 		}
@@ -68,7 +67,7 @@ func (s *Server) sourceTableAssurance(ctx context.Context, client *clients.Clien
 			if !ok {
 				return tableSessionAssurance{}, 0, 0, fosite.ErrInvalidGrant
 			}
-			reused, err := s.userTableSessionAssurance(ctx, UserTableSubject(tableID, userID), priorSID, client.ID)
+			reused, err := s.userTableSessionAssurance(ctx, UserTableSubject(tableID, userID), priorSID, client.GetID())
 			if err != nil {
 				return tableSessionAssurance{}, 0, 0, err
 			}
