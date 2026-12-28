@@ -31,6 +31,23 @@ A successful response returns HTTP 201 and a client ID. Store the registration a
 
 For [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591#section-2) code clients, omitted grant and response types default to `authorization_code` and `code`. Without the optional `Idempotency-Key` header, each POST is independent. To retry a request, supply the same unique key and metadata from the first attempt.
 
+## MCP resources with global accounts
+
+Set `GOAUTHY_DCR_ALLOWED_RESOURCES` to a JSON array of unique HTTPS resource URLs. Each URL must also appear in `GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES`. Keep the existing entries in the server allowlist. Apply the same configuration to every replica.
+
+```sh
+GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES='["https://api.example.com/grant"]'
+GOAUTHY_DCR_ALLOWED_RESOURCES='["https://api.example.com/grant"]'
+```
+
+Leave `GOAUTHY_DCR_USER_TABLE_ID` and `GOAUTHY_DCR_RESOURCE_USER_TABLES` unset to use the global `_admin` namespace. The administrator role does not change the registered application callback. No new account table or administrator role is required.
+
+Use the exact resource identifier from the MCP server's protected resource metadata. Omit `audience` from anonymous registration. Send one `resource` on the authorization request with S256 PKCE. Code exchange and refresh may repeat that same resource. They cannot add or change it.
+
+The explicit list limits DCR resource requests and accepted registration audiences. Existing and new authorization code clients with no registered audiences inherit these defaults, including clients with refresh tokens. Explicit client audiences are never expanded. Clients with other grant types do not inherit defaults. Review resource permissions before enabling this for anonymous clients.
+
+An explicit `[]` disables DCR resource selection without disabling registration. If the variable is unset, the resource-to-table mappings below continue to provide browser audience defaults. When the list is set, a table mapping alone cannot add an audience.
+
 ## Browser login for dynamically registered clients
 
 Set the same routing policy on every authorization server replica. For example, use these environment variables to send default logins to the users table and Grant logins to the members table.
@@ -43,6 +60,4 @@ GOAUTHY_DCR_RESOURCE_USER_TABLES='{"https://api.example.com/grant":"members"}'
 
 Keep existing entries in the resource allowlist. Enable OIDC on each selected table and configure its login providers separately. The authorization request's validated resource URI must match a mapping exactly. A mapped resource takes precedence over the default. If only the map is configured, missing or unmapped resources fail closed. With both settings unset, the existing global login remains in effect. Explicit `_admin` targets, duplicate keys and resources outside the allowlist are invalid.
 
-The server applies the policy to new browser authorizations for existing and new DCR clients. Registration metadata cannot choose a table. The resource selects a login path and does not grant access. DCR clients require interactive consent. Changing the policy does not revoke existing grants or sessions. Revoke them separately when retiring a binding.
-
-For DCR clients with no registered audiences and only the authorization code grant (optionally with refresh tokens), the mapped resource URLs also serve as allowed audiences. This does not extend a nonempty audience list or enable client credentials. A token request may repeat the single mapped resource bound to the original grant. It cannot change that resource.
+The server applies the policy to new browser authorizations for existing and new DCR clients. Registration metadata cannot choose a table. The resource selects a login path and does not grant access. DCR clients still require interactive login. Changing the policy does not revoke existing grants or sessions. Revoke them separately when retiring a binding.

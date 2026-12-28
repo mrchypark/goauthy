@@ -68,11 +68,41 @@ func (s *Server) authorizationTable(r fosite.AuthorizeRequester) string {
 	return clientUserTable(r.GetClient())
 }
 
-func (p DCRTablePolicy) browserResources() []string {
+// ParseDCRAllowedResources distinguishes an unset policy (preserve the
+// resource mappings used by v0.8.18) from an explicit empty allowlist.
+func ParseDCRAllowedResources(raw string, allowed []string) ([]string, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	invalid := errors.New("GOAUTHY_DCR_ALLOWED_RESOURCES must be a JSON array of unique HTTPS URLs in GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES")
+	var resources []string
+	if err := json.Unmarshal([]byte(raw), &resources); err != nil || resources == nil {
+		return nil, invalid
+	}
+	for i, r := range resources {
+		if !validResourceURL(r) || !containsExact(allowed, r) || containsExact(resources[:i], r) {
+			return nil, invalid
+		}
+	}
+	return resources, nil
+}
+
+func (c *OIDCConfig) dcrBrowserResources() []string {
+	if c.DCRAllowedResources != nil {
+		return c.DCRAllowedResources
+	}
+
 	var out []string
-	for r := range p.resources {
+	for r := range c.DCRTables.resources {
 		out = append(out, r)
 	}
 	sort.Strings(out)
 	return out
+}
+
+func (c *OIDCConfig) dcrResourceAllowed(resource string) bool {
+	if c.DCRAllowedResources != nil {
+		return containsExact(c.DCRAllowedResources, resource)
+	}
+	return c.DCRTables.resources[resource] != ""
 }
