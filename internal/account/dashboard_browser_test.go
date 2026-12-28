@@ -32,6 +32,16 @@ func TestAccountBrowserLayoutAndKeyboard(t *testing.T) {
 		if err := chromedp.Run(ctx, chromedp.EmulateViewport(viewport.width, viewport.height), chromedp.Navigate(server.URL+"/account"), chromedp.WaitVisible(`#preferred-username`), chromedp.Evaluate(`document.documentElement.scrollWidth <= innerWidth && !!document.querySelector('#username-form button[data-slot=button]') && getComputedStyle(document.querySelector('#username-form button')).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(document.querySelector('[data-language-select]')).backgroundImage !== 'none'`, &valid)); err != nil || !valid {
 			t.Fatalf("viewport %dx%d: valid=%v err=%v", viewport.width, viewport.height, valid, err)
 		}
+		var offset float64
+		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+            const center = selector => {
+                const rect = document.querySelector(selector).getBoundingClientRect();
+                return rect.top + rect.height / 2;
+            };
+            return Math.abs(center('[data-theme-cycle]') - center('[data-language-select]'));
+        })()`, &offset)); err != nil || offset > 0.5 {
+			t.Fatalf("viewport %dx%d: topbar center offset=%vpx err=%v", viewport.width, viewport.height, offset, err)
+		}
 	}
 	var focused bool
 	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL+"/account"), input.DispatchKeyEvent(input.KeyDown).WithKey("Tab").WithCode("Tab"), input.DispatchKeyEvent(input.KeyUp).WithKey("Tab").WithCode("Tab"), chromedp.Evaluate(`document.activeElement.matches('.skip-link') && getComputedStyle(document.activeElement).top !== '-100px'`, &focused)); err != nil || !focused {
