@@ -343,6 +343,10 @@ func run() (err error) {
 		}
 	}
 	clientID := env("GOAUTHY_BOOTSTRAP_CLIENT_ID", "goauthy-dev")
+	dcrTables, err := oauth.ParseDCRTablePolicy(os.Getenv("GOAUTHY_DCR_USER_TABLE_ID"), os.Getenv("GOAUTHY_DCR_RESOURCE_USER_TABLES"), allowedResources)
+	if err != nil {
+		return err
+	}
 	var registrationHandler http.Handler
 	var dynamicClientStore *dcr.Store
 	if registrationToken != "" || dcrAnonymous {
@@ -772,7 +776,7 @@ func run() (err error) {
 				return oauth.ForwardAuthProfile{}, err
 			}
 			return oauth.ForwardAuthProfile{Email: profile.Email, EmailVerified: profile.EmailVerified, PreferredUsername: profile.PreferredUsername, GivenName: profile.GivenName, FamilyName: profile.FamilyName}, nil
-		}, ResolveForwardAuthPasskeyEnrollment: forwardAuthPasskeyEnrollment(passkeyService), ResolveCustomClaims: claimsStore.Resolve, BootstrapClientScopes: claimsStore.BootstrapClientScopes, ResolveClientCredentialsClaims: claimsStore.BootstrapClientCredentialsClaims, DynamicClientScopePolicy: dynamicClientScopePolicy, CustomScopeExists: claimsStore.ScopeExists, ClientGroupPolicy: func(ctx context.Context, requestedClientID string) (oauth.ClientGroupPolicy, error) {
+		}, ResolveForwardAuthPasskeyEnrollment: forwardAuthPasskeyEnrollment(passkeyService), ResolveCustomClaims: claimsStore.Resolve, BootstrapClientScopes: claimsStore.BootstrapClientScopes, ResolveClientCredentialsClaims: claimsStore.BootstrapClientCredentialsClaims, DCRTables: dcrTables, DynamicClientScopePolicy: dynamicClientScopePolicy, CustomScopeExists: claimsStore.ScopeExists, ClientGroupPolicy: func(ctx context.Context, requestedClientID string) (oauth.ClientGroupPolicy, error) {
 			if requestedClientID != clientID {
 				return oauth.ClientGroupPolicy{}, nil
 			}

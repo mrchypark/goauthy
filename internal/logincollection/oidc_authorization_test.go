@@ -90,7 +90,7 @@ func TestOIDCAuthorizationFormActionPreservesRequestForPost(t *testing.T) {
 		t.Fatal(err)
 	}
 	const token = "request-token"
-	server := &oidcAuthorizationServerStub{request: oauth.AuthorizationRequest{ClientID: "client", RequestedScopes: []string{"openid"}}}
+	server := &oidcAuthorizationServerStub{request: oauth.AuthorizationRequest{UserTableID: def.ID, ClientID: "client", RequestedScopes: []string{"openid"}}}
 	requests := &oidcAuthorizationStoreStub{authorization: OIDCAuthorization{TableID: def.ID, BrowserBinding: strings.Repeat("b", 43), OriginalURL: "/oidc/authorize?client_id=client", ExpiresAt: time.Now().Add(time.Minute)}, session: OIDCTableSession{UserID: "member", CreatedAt: time.Now(), ID: strings.Repeat("s", 43), Method: "password"}}
 	if err := h.ConfigureOIDCAuthorization(server, requests); err != nil {
 		t.Fatal(err)
@@ -197,6 +197,7 @@ func TestOIDCConsentDecisionRequiresFreshLoginButDenialDoesNot(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
+				authorizationRequest.UserTableID = def.ID
 				server := &oidcAuthorizationServerStub{request: authorizationRequest}
 				requests := &oidcAuthorizationStoreStub{
 					authorization: OIDCAuthorization{TableID: def.ID, BrowserBinding: strings.Repeat("b", 43), OriginalURL: "/oidc/authorize?client_id=client", ExpiresAt: time.Now().Add(oidcAuthorizationLifetime)},
@@ -283,5 +284,16 @@ func TestOIDCCompletionRechecksAuthenticationFreshness(t *testing.T) {
 				t.Fatal("completion accepted insufficiently fresh authentication")
 			}
 		})
+	}
+}
+
+func TestDCRTableRequiresConsentAndStableRoute(t *testing.T) {
+	request := oauth.AuthorizationRequest{UserTableID: "members", UntrustedClient: true}
+	h := &Handler{oidcAuthorization: &oidcAuthorizationServerStub{request: request}}
+	if needed, err := h.oidcConsentNeeded(t.Context(), request, "members", "user1"); err != nil || !needed {
+		t.Fatal("untrusted client must require consent")
+	}
+	if _, _, err := h.oidcOriginalRequest(httptest.NewRequest(http.MethodGet, "/authorize", nil), OIDCAuthorization{TableID: "other", OriginalURL: "/oidc/authorize?client_id=dcr"}); err == nil {
+		t.Fatal("changed route accepted")
 	}
 }

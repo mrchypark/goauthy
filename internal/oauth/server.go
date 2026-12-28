@@ -217,6 +217,7 @@ type cimdResolver interface {
 // callback is deliberately request-scoped so a rotated Rhiza-backed key is
 // loaded before every ID-token-bearing exchange.
 type OIDCConfig struct {
+	DCRTables DCRTablePolicy
 	// PasswordUsers registers password authentication; clients must separately enable the flow.
 	PasswordUsers   *identity.Store
 	PasswordExpired func(context.Context, string) error
@@ -488,6 +489,7 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 	dynamicConfig := dcr.Config{AllowRFC8252LoopbackRedirects: oidcConfig != nil && oidcConfig.RFC8252LoopbackRedirects, ReservedClientIDs: []string{clientID, branding.GlobalBrandID}}
 	if oidcConfig != nil {
 		dynamicConfig.ScopePolicy = oidcConfig.DynamicClientScopePolicy
+		dynamicConfig.BrowserResources = oidcConfig.DCRTables.browserResources()
 	}
 	store := &Store{db: db, client: client, dynamicClients: dcr.NewStore(db, dynamicConfig), cimd: cimds, now: time.Now, browserSessionIdleTimeout: idleTimeout, backChannelLogoutURI: backChannelURI, backChannelAllowPrivate: backChannelAllowPrivate, backChannelAllowHTTP: backChannelAllowHTTP}
 	if oidcConfig != nil {
@@ -1133,6 +1135,11 @@ func (s *Server) applyTokenResourceIndicator(request fosite.AccessRequester, for
 		}
 		return nil
 	}
+	// MCP clients can repeat the resource already bound to their code.
+	// Fosite restores the requested audience from the original grant.
+	if s.oidc != nil && dcr.IsRegisteredClient(request.GetClient()) && (request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token")) && len(resources) == 1 && s.oidc.DCRTables.resources[resources[0]] != "" && request.GetRequestedAudience().ExactOne(resources[0]) {
+		return nil
+	}
 	if !request.GetGrantTypes().ExactOne("client_credentials") && !request.GetGrantTypes().ExactOne(TokenExchangeGrantType) {
 		return errInvalidTarget.WithHint("resource narrowing at the token endpoint is not supported for this grant.")
 	}
@@ -1290,7 +1297,7 @@ func (s *Server) authorizationRequestView(ctx context.Context, authorizeRequest 
 	if err != nil {
 		return AuthorizationRequest{}, err
 	}
-	tableID := clientUserTable(authorizeRequest.GetClient())
+	tableID := s.authorizationTable(authorizeRequest)
 	if tableID == "" {
 		return AuthorizationRequest{}, ErrInvalidAuthorizationRequest
 	}
@@ -1537,11 +1544,11 @@ func (s *Server) completeAuthorization(w http.ResponseWriter, r *http.Request, s
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
 		return
 	}
-	if tableAuth != nil && clientUserTable(authorizeRequest.GetClient()) != tableAuth.tableID {
+	if tableAuth != nil && s.authorizationTable(authorizeRequest) != tableAuth.tableID {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
 		return
 	}
-	if tableAuth == nil && !isUserTableSubject(subject) && clientUserTable(authorizeRequest.GetClient()) != AdminUserTableID {
+	if tableAuth == nil && !isUserTableSubject(subject) && s.authorizationTable(authorizeRequest) != AdminUserTableID {
 		s.provider.WriteAuthorizeError(r.Context(), w, authorizeRequest, fosite.ErrAccessDenied)
 		return
 	}
