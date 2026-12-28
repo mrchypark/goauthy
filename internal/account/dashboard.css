@@ -34,7 +34,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .account-nav a { display: inline-flex; align-items: center; min-height: 32px; }
 .account-nav a:hover { text-decoration: underline; text-underline-offset: 6px; }
 .account-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.account-tools [data-slot=button] { margin-top: 0; }
+.account-topbar-controls [data-slot=button], .account-tools [data-slot=button] { margin-top: 0; }
 .account-topbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .account-topbar .brand-lockup { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .account-topbar-controls { display: flex; align-items: center; gap: 8px; flex: none; }
