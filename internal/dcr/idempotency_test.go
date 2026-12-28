@@ -26,7 +26,8 @@ func TestIdempotencyKeyIsExactlyOneBoundedHTTPToken(t *testing.T) {
 		want  bool
 	}{
 		{"valid", func(r *http.Request) { r.Header.Set("Idempotency-Key", "order_01.v1") }, true},
-		{"missing", func(*http.Request) {}, false},
+		{"missing", func(*http.Request) {}, true},
+		{"empty", func(r *http.Request) { r.Header.Set("Idempotency-Key", "") }, false},
 		{"duplicate", func(r *http.Request) { r.Header.Add("Idempotency-Key", "one"); r.Header.Add("Idempotency-Key", "two") }, false},
 		{"space", func(r *http.Request) { r.Header.Set("Idempotency-Key", "one two") }, false},
 		{"unicode", func(r *http.Request) { r.Header.Set("Idempotency-Key", "é") }, false},

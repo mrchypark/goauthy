@@ -52,7 +52,7 @@ func TestAnonymousDynamicClientRegistrationAcrossPods(t *testing.T) {
 		t.Fatalf("same canonical IP across pods status=%d body=%q, want 429", limited.StatusCode, limitedRaw)
 	}
 
-	different, differentRaw := anonymousDCRRequest(t, client, secondary+"/oidc/register", anonymousDCRBody(t, "anonymous-b"), dcrIdempotencyKey(t.Name()+"/different", "/oidc/register", body), "198.51.100.11")
+	different, differentRaw := anonymousDCRRequest(t, client, secondary+"/oidc/register", []byte(`{"redirect_uris":["https://anonymous-b.example.test/callback"],"token_endpoint_auth_method":"none"}`), "", "198.51.100.11")
 	if different.StatusCode != http.StatusCreated {
 		t.Fatalf("different canonical IP status=%d body=%q", different.StatusCode, differentRaw)
 	}
@@ -164,7 +164,9 @@ func anonymousDCRRequest(t *testing.T, client *http.Client, endpoint string, bod
 		t.Fatal(err)
 	}
 	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("Idempotency-Key", key)
+	if key != "" {
+		request.Header.Set("Idempotency-Key", key)
+	}
 	request.Header.Set("Forwarded", "for="+ip)
 	response, err := client.Do(request)
 	if err != nil {

@@ -100,7 +100,7 @@ func addProtocolOperations(doc *openapi3.T, features Features) error {
 	if features.DCR {
 		reg := ref("ClientRegistration", form(map[string]*openapi3.Schema{"client_id": stringSchema, "client_name": stringSchema, "redirect_uris": openapi3.NewArraySchema().WithItems(stringSchema), "grant_types": openapi3.NewArraySchema().WithItems(stringSchema), "response_types": openapi3.NewArraySchema().WithItems(stringSchema), "token_endpoint_auth_method": stringSchema, "scope": stringSchema, "client_uri": stringSchema, "logo_uri": stringSchema, "tos_uri": stringSchema, "policy_uri": stringSchema, "contacts": openapi3.NewArraySchema().WithItems(stringSchema), "software_statement": stringSchema}, "redirect_uris"))
 		operation("POST", "/oidc/register", "registerClient", "Register an OAuth client (RFC 7591)", jsonBody(reg, true), 201, 400, 401, 429)
-		doc.Paths.Value("/oidc/register").Post.Parameters = openapi3.Parameters{&openapi3.ParameterRef{Value: &openapi3.Parameter{Name: "Idempotency-Key", In: "header", Required: true, Schema: &openapi3.SchemaRef{Value: stringSchema}}}}
+		doc.Paths.Value("/oidc/register").Post.Parameters = openapi3.Parameters{&openapi3.ParameterRef{Value: &openapi3.Parameter{Name: "Idempotency-Key", In: "header", Description: "Optional. Use the same key to retry a registration.", Schema: &openapi3.SchemaRef{Value: stringSchema}}}}
 		operation("GET", "/oidc/register/{id}", "getClientRegistration", "Read registered client metadata", nil, 200, 401, 404)
 		operation("PUT", "/oidc/register/{id}", "updateClientRegistration", "Replace registered client metadata", jsonBody(reg, true), 200, 400, 401, 404)
 		operation("DELETE", "/oidc/register/{id}", "deleteClientRegistration", "Delete registered client metadata", nil, 204, 401, 404)
@@ -236,7 +236,7 @@ func addProtocolOperations(doc *openapi3.T, features Features) error {
 		if !features.DCRAnonymous {
 			doc.Paths.Value("/oidc/register").Post.Security = &openapi3.SecurityRequirements{{"registrationAdminBearer": {}}}
 		} else {
-			doc.Paths.Value("/oidc/register").Post.Description = "Anonymous registration is configured; any Authorization header is rejected. Idempotency-Key remains required."
+			doc.Paths.Value("/oidc/register").Post.Description = "Anonymous registration is configured; any Authorization header is rejected. Idempotency-Key is optional."
 		}
 		for method, op := range doc.Paths.Value("/oidc/register/{id}").Operations() {
 			op.Security = &openapi3.SecurityRequirements{{"registrationBearer": {}}}
