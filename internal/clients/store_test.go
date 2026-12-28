@@ -622,3 +622,32 @@ func TestBackchannelURIUpdatesAssociationsAtomically(t *testing.T) {
 	}
 	check("")
 }
+
+func TestLookupOAuthClientOwnership(t *testing.T) {
+	s, ctx := testStore(t)
+	in := newClient(false)
+	if c, err := s.LookupOAuthClient(ctx, in.ID); err != nil || c != nil {
+		t.Fatal("unknown client should allow registry fallback")
+	}
+	c, err := s.CreateWithGuard(ctx, in, auth())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.LookupOAuthClient(ctx, c.ID); err != nil || got == nil || got.Generation != c.Generation {
+		t.Fatal("enabled client missing")
+	}
+	c, err = s.UpdateWithGuard(ctx, c.ID, c.Revision, updateOf(c, false, false), auth())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, state := range []string{"disabled", "deleted"} {
+		if state == "deleted" {
+			if err := s.DeleteWithGuard(ctx, c.ID, c.Revision, auth()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got, err := s.LookupOAuthClient(ctx, c.ID); err == nil || got != nil {
+			t.Fatalf("%s client must block fallback", state)
+		}
+	}
+}

@@ -485,18 +485,44 @@ func (s *Store) load(ctx context.Context, id string, includeDeleted bool) (Clien
 	}
 	return decode(r.Rows[0])
 }
-func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error) {
-	c, e := s.GetWithGuard(ctx, id, func() (string, []any) { return "1", nil })
-	if errors.Is(e, ErrNotFound) {
+
+// LookupOAuthClient resolves ownership and the current client in a single
+// linearizable read. Only an absent row permits fallback to another registry.
+// Disabled and deleted clients continue to reserve their IDs.
+func (s *Store) LookupOAuthClient(ctx context.Context, id string) (*Client, error) {
+	r, err := s.db.Query(ctx, rhiza.QueryRequest{
+		SQL:  "SELECT id,generation,revision,enabled,metadata_json,secret_hash,secret_envelope,force_mfa,deleted FROM managed_oauth_clients WHERE id=?",
+		Args: []any{id}, Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(r.Rows) == 0 {
+		return nil, nil
+	}
+	if len(r.Rows) != 1 || len(r.Rows[0]) != 9 {
+		return nil, ErrInvalid
+	}
+	row := r.Rows[0]
+	if row[8] != int64(0) || row[3] != int64(1) {
 		return nil, fosite.ErrNotFound
 	}
-	if e != nil {
-		return nil, e
-	}
-	if !c.Enabled {
-		return nil, fosite.ErrNotFound
+	c, err := decode(row[:8])
+	if err != nil {
+		return nil, err
 	}
 	return &c, nil
+}
+
+func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error) {
+	c, err := s.LookupOAuthClient(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if c == nil {
+		return nil, fosite.ErrNotFound
+	}
+	return c, nil
 }
 
 func guardArgs(fn func() (string, []any)) (string, []any) {

@@ -293,7 +293,7 @@ func (s *Store) Commit(ctx context.Context) error {
 	tx.done = true
 	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: tx.requestID, Statements: tx.statements})
 	if err != nil {
-		if (tx.kind == "device" || tx.kind == "exchange") && strings.Contains(err.Error(), "error_code="+string(rhiza.MutationErrorCodePreconditionFailed)) {
+		if (tx.kind == "issue" || tx.kind == "device" || tx.kind == "exchange") && strings.Contains(err.Error(), "error_code="+string(rhiza.MutationErrorCodePreconditionFailed)) {
 			return fosite.ErrSerializationFailure
 		}
 		if errors.Is(err, rhiza.ErrRequestConflict) && (tx.kind == "code" || tx.kind == "refresh") {
@@ -312,18 +312,6 @@ func (s *Store) Commit(ctx context.Context) error {
 			return err
 		}
 		if len(result.Rows) != 1 || len(result.Rows[0]) != 2 || result.Rows[0][0] != int64(1) || result.Rows[0][1] != int64(1) {
-			return fosite.ErrSerializationFailure
-		}
-		return nil
-	}
-	if tx.kind == "issue" && (tx.oidcSID != "" || tx.principalSubject != "" || tx.clientPolicySet || tx.managedClientSet || len(tx.accounts) != 0) {
-		result, err := s.db.Query(ctx, rhiza.QueryRequest{
-			SQL: `SELECT 1 FROM oauth_authorize_codes WHERE signature = ?`, Args: []any{tx.key}, Consistency: rhiza.ConsistencyLinearizable,
-		})
-		if err != nil {
-			return err
-		}
-		if len(result.Rows) != 1 {
 			return fosite.ErrSerializationFailure
 		}
 		return nil
@@ -979,10 +967,11 @@ func (s *Store) CreateAuthorizeCodeSession(ctx context.Context, signature string
 	}
 	codeSQL += managedGuard
 	codeArgs = append(codeArgs, managedArgs...)
+	one := int64(1)
 	tx.statements = append(tx.statements,
 		rhiza.SQLStatement{SQL: `DELETE FROM oauth_pkce_requests WHERE expires_at_unix_ms <= ?`, Args: []any{now}},
 		rhiza.SQLStatement{SQL: `DELETE FROM oauth_authorize_codes WHERE expires_at_unix_ms <= ?`, Args: []any{now}},
-		rhiza.SQLStatement{SQL: codeSQL, Args: codeArgs},
+		rhiza.SQLStatement{SQL: codeSQL, Args: codeArgs, ExpectedRowsAffected: &one},
 	)
 	return nil
 }
@@ -1086,7 +1075,8 @@ func (s *Store) CreatePKCERequestSession(ctx context.Context, signature string, 
 	}
 	sql += managedGuard
 	args = append(args, managedArgs...)
-	tx.statements = append(tx.statements, rhiza.SQLStatement{SQL: sql, Args: args})
+	one := int64(1)
+	tx.statements = append(tx.statements, rhiza.SQLStatement{SQL: sql, Args: args, ExpectedRowsAffected: &one})
 	return nil
 }
 

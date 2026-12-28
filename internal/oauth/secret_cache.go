@@ -84,6 +84,21 @@ func (h *cachedClientSecretsHasher) Compare(ctx context.Context, hash, data []by
 		return err
 	}
 
+	h.remember(digest)
+	return nil
+}
+
+// hashBootstrap seeds the normal bounded cache only for a hash generated
+// locally from this exact bootstrap secret. Never seed from a stored hash.
+func (h *cachedClientSecretsHasher) hashBootstrap(ctx context.Context, data []byte) ([]byte, error) {
+	hash, err := h.Hash(ctx, data)
+	if err == nil && h.keyReady && h.ttl > 0 && h.maxEntries > 0 && len(hash) > 0 && len(data) > 0 {
+		h.remember(h.cacheKey(hash, data))
+	}
+	return hash, err
+}
+
+func (h *cachedClientSecretsHasher) remember(digest [32]byte) {
 	expiresAt := h.now().Add(h.ttl)
 	h.mu.Lock()
 	if elem, ok := h.entries[digest]; ok {
@@ -103,7 +118,6 @@ func (h *cachedClientSecretsHasher) Compare(ctx context.Context, hash, data []by
 		h.entries[digest] = elem
 	}
 	h.mu.Unlock()
-	return nil
 }
 
 func (h *cachedClientSecretsHasher) cacheKey(hash, data []byte) [32]byte {

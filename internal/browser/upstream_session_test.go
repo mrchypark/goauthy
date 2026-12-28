@@ -152,3 +152,45 @@ func assertUpstreamBindingAndSessionCount(t *testing.T, store *Store, wantBindin
 		}
 	}
 }
+
+func TestCompleteUpstreamLoginAtomic(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	now := s.timeNow()
+	const peer = "203.0.113.1"
+	init, err := s.CreateInitSession(ctx, now.Add(time.Minute), peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := UpstreamSessionBinding{Issuer: "https://issuer.example.test", ClientID: "client", Subject: "upstream-user", SessionID: "sid"}
+	rotate := func(ip string) (IssuedSession, error) {
+		return s.CompleteUpstreamLogin(ctx, "external-user", binding, "external", now.Add(time.Hour), ip, init.Token)
+	}
+	check := func(want int64) {
+		t.Helper()
+		rows, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT (SELECT count(*) FROM browser_sessions WHERE subject='external-user'),(SELECT count(*) FROM browser_upstream_session_bindings),(SELECT count(*) FROM identity_users WHERE subject='external-user' AND last_login_at_unix_ms IS NOT NULL)`, Consistency: rhiza.ConsistencyLinearizable})
+		if err != nil || len(rows.Rows) != 1 || len(rows.Rows[0]) != 3 {
+			t.Fatal("invalid login state")
+		}
+		for _, n := range rows.Rows[0] {
+			if n != want {
+				t.Fatalf("login state counts %v, want %d", rows.Rows[0], want)
+			}
+		}
+	}
+	if _, err := rotate("203.0.113.2"); err == nil {
+		t.Fatal("wrong peer accepted")
+	}
+	check(0)
+	session, err := rotate(peer)
+	if err != nil || !session.Authenticated() {
+		t.Fatalf("rotation failed: %v", err)
+	}
+	if _, err := s.LoadSessionForPeer(ctx, init.Token, peer); err == nil {
+		t.Fatal("init session still active")
+	}
+	if _, err := rotate(peer); err == nil {
+		t.Fatal("replay accepted")
+	}
+	check(1)
+}

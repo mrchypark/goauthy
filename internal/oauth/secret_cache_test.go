@@ -130,15 +130,15 @@ func TestIntrospectionCachesClientSecretVerification(t *testing.T) {
 			t.Fatalf("call %d: status=%d want 200", i, rec.Code)
 		}
 	}
-	if got := counter.compares.Load(); got != 1 {
-		t.Fatalf("expected 1 inner bcrypt compare across 5 introspect calls, got %d", got)
+	if got := counter.compares.Load(); got != 0 {
+		t.Fatalf("expected bootstrap hash to seed cache across 5 introspect calls, got %d", got)
 	}
 
 	rec := postOAuthForm(introspect, url.Values{"token": {"dummy-invalid-token"}}, testClientID, "wrong-secret")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong secret status=%d want 401", rec.Code)
 	}
-	if got := counter.compares.Load(); got != 2 {
-		t.Fatalf("expected failed compare not to be cached (want 2, got %d)", got)
+	if got := counter.compares.Load(); got != 1 {
+		t.Fatalf("expected failed compare not to be cached (want 1, got %d)", got)
 	}
 }
