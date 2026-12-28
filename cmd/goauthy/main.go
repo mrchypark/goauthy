@@ -347,11 +347,18 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	dcrResources, err := oauth.ParseDCRAllowedResources(os.Getenv("GOAUTHY_DCR_ALLOWED_RESOURCES"), allowedResources)
+	if err != nil {
+		return err
+	}
 	var registrationHandler http.Handler
 	var dynamicClientStore *dcr.Store
 	if registrationToken != "" || dcrAnonymous {
 		dynamicClientStore = dcr.NewStore(db, dcr.Config{AllowRFC8252LoopbackRedirects: loopbackRedirects, ScopePolicy: dynamicClientScopePolicy, ReservedClientIDs: []string{clientID, branding.GlobalBrandID}, Keyring: keyring})
 		dcrConfig := dcr.HandlerConfig{Anonymous: dcrAnonymous, AnonymousRateLimitWindow: dcrRateLimitWindow, SoftwareStatements: softwareStatementConfig, AllowedResources: allowedResources}
+		if dcrResources != nil {
+			dcrConfig.AllowedResources = dcrResources
+		}
 		if managedHA {
 			dcrConfig.Membership = backend.membership
 		}
@@ -776,7 +783,7 @@ func run() (err error) {
 				return oauth.ForwardAuthProfile{}, err
 			}
 			return oauth.ForwardAuthProfile{Email: profile.Email, EmailVerified: profile.EmailVerified, PreferredUsername: profile.PreferredUsername, GivenName: profile.GivenName, FamilyName: profile.FamilyName}, nil
-		}, ResolveForwardAuthPasskeyEnrollment: forwardAuthPasskeyEnrollment(passkeyService), ResolveCustomClaims: claimsStore.Resolve, BootstrapClientScopes: claimsStore.BootstrapClientScopes, ResolveClientCredentialsClaims: claimsStore.BootstrapClientCredentialsClaims, DCRTables: dcrTables, DynamicClientScopePolicy: dynamicClientScopePolicy, CustomScopeExists: claimsStore.ScopeExists, ClientGroupPolicy: func(ctx context.Context, requestedClientID string) (oauth.ClientGroupPolicy, error) {
+		}, ResolveForwardAuthPasskeyEnrollment: forwardAuthPasskeyEnrollment(passkeyService), ResolveCustomClaims: claimsStore.Resolve, BootstrapClientScopes: claimsStore.BootstrapClientScopes, ResolveClientCredentialsClaims: claimsStore.BootstrapClientCredentialsClaims, DCRTables: dcrTables, DCRAllowedResources: dcrResources, DynamicClientScopePolicy: dynamicClientScopePolicy, CustomScopeExists: claimsStore.ScopeExists, ClientGroupPolicy: func(ctx context.Context, requestedClientID string) (oauth.ClientGroupPolicy, error) {
 			if requestedClientID != clientID {
 				return oauth.ClientGroupPolicy{}, nil
 			}

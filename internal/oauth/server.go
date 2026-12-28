@@ -217,7 +217,8 @@ type cimdResolver interface {
 // callback is deliberately request-scoped so a rotated Rhiza-backed key is
 // loaded before every ID-token-bearing exchange.
 type OIDCConfig struct {
-	DCRTables DCRTablePolicy
+	DCRTables           DCRTablePolicy
+	DCRAllowedResources []string
 	// PasswordUsers registers password authentication; clients must separately enable the flow.
 	PasswordUsers   *identity.Store
 	PasswordExpired func(context.Context, string) error
@@ -489,7 +490,7 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 	dynamicConfig := dcr.Config{AllowRFC8252LoopbackRedirects: oidcConfig != nil && oidcConfig.RFC8252LoopbackRedirects, ReservedClientIDs: []string{clientID, branding.GlobalBrandID}}
 	if oidcConfig != nil {
 		dynamicConfig.ScopePolicy = oidcConfig.DynamicClientScopePolicy
-		dynamicConfig.BrowserResources = oidcConfig.DCRTables.browserResources()
+		dynamicConfig.BrowserResources = oidcConfig.dcrBrowserResources()
 	}
 	store := &Store{db: db, client: client, dynamicClients: dcr.NewStore(db, dynamicConfig), cimd: cimds, now: time.Now, browserSessionIdleTimeout: idleTimeout, backChannelLogoutURI: backChannelURI, backChannelAllowPrivate: backChannelAllowPrivate, backChannelAllowHTTP: backChannelAllowHTTP}
 	if oidcConfig != nil {
@@ -1137,8 +1138,13 @@ func (s *Server) applyTokenResourceIndicator(request fosite.AccessRequester, for
 	}
 	// MCP clients can repeat the resource already bound to their code.
 	// Fosite restores the requested audience from the original grant.
-	if s.oidc != nil && dcr.IsRegisteredClient(request.GetClient()) && (request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token")) && len(resources) == 1 && s.oidc.DCRTables.resources[resources[0]] != "" && request.GetRequestedAudience().ExactOne(resources[0]) {
-		return nil
+	browserGrant := request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token")
+	if browserGrant && s.oidc != nil && dcr.IsRegisteredClient(request.GetClient()) && len(resources) == 1 {
+		resource := resources[0]
+		if s.oidc.dcrResourceAllowed(resource) && request.GetRequestedAudience().ExactOne(resource) &&
+			containsExact(request.GetClient().GetAudience(), resource) {
+			return nil
+		}
 	}
 	if !request.GetGrantTypes().ExactOne("client_credentials") && !request.GetGrantTypes().ExactOne(TokenExchangeGrantType) {
 		return errInvalidTarget.WithHint("resource narrowing at the token endpoint is not supported for this grant.")
@@ -1172,6 +1178,9 @@ func (s *Server) applyResourceAudience(request fosite.Requester, resources []str
 	resource := resources[0]
 	if !validResourceURL(resource) {
 		return errInvalidTarget.WithHint("resource must be an absolute HTTPS URL without userinfo, query, or fragment.")
+	}
+	if s.oidc != nil && s.oidc.DCRAllowedResources != nil && dcr.IsRegisteredClient(request.GetClient()) && !s.oidc.dcrResourceAllowed(resource) {
+		return errInvalidTarget.WithHint("resource is not allowed for this dynamic client.")
 	}
 	if client, ok := request.GetClient().(*clients.Client); ok && !containsExact(client.GetAudience(), resource) {
 		return errInvalidTarget.WithHint("resource is not allowed for this OAuth client.")

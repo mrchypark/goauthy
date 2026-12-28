@@ -45,7 +45,7 @@ func TestDCRTableAuthorizationSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.oidc = &OIDCConfig{DCRTables: policy}
-	server.store.dynamicClients = dcr.NewStore(db, dcr.Config{BrowserResources: policy.browserResources()})
+	server.store.dynamicClients = dcr.NewStore(db, dcr.Config{BrowserResources: server.oidc.dcrBrowserResources()})
 	reg, err := server.store.dynamicClients.Create(ctx, dcr.CreateRequest{ClientID: "dcr-test", RedirectURIs: []string{"https://client.example/callback"}, GrantTypes: []string{"authorization_code"}, ResponseTypes: []string{"code"}, Scopes: []string{"goauthy.read"}, TokenEndpointAuthMethod: dcr.TokenEndpointAuthClientBasic, Name: "DCR test"})
 	if err != nil {
 		t.Fatal(err)
@@ -108,5 +108,90 @@ func TestDCRTableAuthorizationSession(t *testing.T) {
 	}
 	if _, err = server.createUserTableOIDCSession(ctx, request, sub, auth); err == nil {
 		t.Fatal("stale DCR client created session")
+	}
+}
+
+func TestDCRAllowedResources(t *testing.T) {
+	const resource = "https://api.example/mcp"
+	allowed := []string{resource, "https://other.example"}
+	for _, raw := range []string{"null", "{}", "bad", `[null]`, `["http://api.example/mcp"]`, `["https://api.example/mcp/"]`, `["https://api.example/mcp","https://api.example/mcp"]`} {
+		if _, err := ParseDCRAllowedResources(raw, allowed); err == nil {
+			t.Errorf("accepted %q", raw)
+		}
+	}
+	tables, err := ParseDCRTablePolicy("", `{"https://other.example":"members"}`, allowed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		raw  string
+		want string
+	}{
+		{"", "https://other.example"}, {`[]`, ""}, {`["https://api.example/mcp"]`, resource},
+	} {
+		resources, err := ParseDCRAllowedResources(tc.raw, allowed)
+		if err != nil {
+			t.Fatal(err)
+		}
+		config := OIDCConfig{DCRTables: tables, DCRAllowedResources: resources}
+		if strings.Join(config.dcrBrowserResources(), ",") != tc.want {
+			t.Errorf("wrong audience defaults for %q", tc.raw)
+		}
+		for _, r := range allowed {
+			if config.dcrResourceAllowed(r) != (r == tc.want) {
+				t.Errorf("wrong token resource policy for %q", tc.raw)
+			}
+		}
+		if tables.resolve([]string{resource}) != "" || tables.resolve([]string{allowed[1]}) != "members" {
+			t.Fatal("resource allowlist changed table selection")
+		}
+	}
+}
+
+func TestDCRGlobalBrowserResourceBinding(t *testing.T) {
+	const resource = "https://api.example/mcp"
+	const other = "https://other.example"
+	ctx := t.Context()
+	db := oauthTestDB(t)
+	server := oauthTestServer(t, db, randomSecret(t))
+	server.oidc = &OIDCConfig{DCRAllowedResources: []string{resource}}
+	server.allowedResources = map[string]struct{}{resource: {}, other: {}}
+	store := dcr.NewStore(db, dcr.Config{BrowserResources: server.oidc.dcrBrowserResources()})
+	server.store.dynamicClients = store
+	reg, err := store.Create(ctx, dcr.CreateRequest{ClientID: "mcp-client", RedirectURIs: []string{"https://client.example/cb"}, GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"}, Scopes: []string{"goauthy.read", "offline_access"}, TokenEndpointAuthMethod: dcr.TokenEndpointAuthNone, Name: "MCP"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := url.Values{"response_type": {"code"}, "client_id": {reg.ClientID}, "redirect_uri": {"https://client.example/cb"}, "scope": {"goauthy.read"}, "state": {strings.Repeat("s", 32)}, "code_challenge": {strings.Repeat("A", 43)}, "code_challenge_method": {"S256"}}
+	validate := func(r string) (AuthorizationRequest, error) {
+		q.Set("resource", r)
+		return server.ValidateAuthorizationRequest(httptest.NewRequest("GET", "/oidc/authorize?"+q.Encode(), nil))
+	}
+	if view, err := validate(resource); err != nil || view.UserTableID != AdminUserTableID || !view.UntrustedClient {
+		t.Fatalf("global DCR authorization: %v", err)
+	}
+	if _, err := validate(other); err == nil {
+		t.Fatal("accepted globally known but DCR-disallowed resource")
+	}
+	token := fosite.NewAccessRequest(nil)
+	token.Client, err = store.GetClient(ctx, reg.ClientID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, grant := range []string{"authorization_code", "refresh_token"} {
+		token.GrantTypes = fosite.Arguments{grant}
+		token.SetRequestedAudience(fosite.Arguments{resource})
+		if err := server.applyTokenResourceIndicator(token, url.Values{"resource": {resource}}); err != nil {
+			t.Fatal(err)
+		}
+		for _, values := range [][]string{{other}, {resource, resource}} {
+			if server.applyTokenResourceIndicator(token, url.Values{"resource": values}) == nil {
+				t.Fatal("invalid resource accepted")
+			}
+		}
+		token.SetRequestedAudience(nil)
+		if server.applyTokenResourceIndicator(token, url.Values{"resource": {resource}}) == nil {
+			t.Fatal("added resource at token exchange")
+		}
 	}
 }
