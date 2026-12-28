@@ -452,6 +452,31 @@ func TestRegistrationHTTPPublicClientDoesNotReceiveSecret(t *testing.T) {
 	}
 }
 
+func TestRegistrationWithoutIdempotencyKeyCreatesDistinctClients(t *testing.T) {
+	h := testHandler(t, testGlobalToken)
+	for _, field := range []string{`"grant_types":[]`, `"response_types":null`, `"client_name":""`} {
+		req := request(http.MethodPost, registrationPath, `{"redirect_uris":["https://rp.example.test/callback"],"token_endpoint_auth_method":"none",`+field+`}`, testGlobalToken)
+		req.Header.Del("Idempotency-Key")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("invalid %s: status=%d", field, w.Code)
+		}
+	}
+	var previous string
+	for range 2 {
+		req := request(http.MethodPost, registrationPath, `{"redirect_uris":["https://rp.example.test/callback"],"token_endpoint_auth_method":"none"}`, testGlobalToken)
+		req.Header.Del("Idempotency-Key")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		var reg registrationResponse
+		if w.Code != http.StatusCreated || json.Unmarshal(w.Body.Bytes(), &reg) != nil || reg.ClientID == "" || reg.ClientID == previous || !exactly(reg.GrantTypes, "authorization_code") || !exactly(reg.ResponseTypes, "code") || reg.ClientSecret != "" {
+			t.Fatalf("expected a distinct client, status=%d", w.Code)
+		}
+		previous = reg.ClientID
+	}
+}
+
 func TestRegistrationHTTPAnonymousCreate(t *testing.T) {
 	t.Parallel()
 	h := testAnonymousHandler(t, time.Minute)
@@ -483,6 +508,7 @@ func TestRegistrationHTTPAnonymousCreate(t *testing.T) {
 
 	created := httptest.NewRecorder()
 	first := request(http.MethodPost, registrationPath, body, "").WithContext(browser.ContextWithPeerIP(context.Background(), "198.51.100.9"))
+	first.Header.Del("Idempotency-Key")
 	h.ServeHTTP(created, first)
 	if created.Code != http.StatusCreated {
 		t.Fatalf("create status=%d body=%s", created.Code, created.Body.String())

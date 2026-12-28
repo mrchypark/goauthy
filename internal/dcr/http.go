@@ -3,6 +3,7 @@ package dcr
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -172,6 +173,9 @@ type registrationRequest struct {
 	BackchannelLogoutURI         *string   `json:"backchannel_logout_uri"`
 	Audiences                    *[]string `json:"audience"`
 	clientIDPresent              bool
+	grantTypesPresent            bool
+	responseTypesPresent         bool
+	clientNamePresent            bool
 	clientURIPresent             bool
 	logoURIPresent               bool
 	tosURIPresent                bool
@@ -243,6 +247,17 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			writeRegistrationError(w, softwareStatementErrorCode(err))
 			return
 		}
+	}
+	// Apply creation defaults after signed metadata has been merged. Do not
+	// turn explicit empty or null values into a valid registration.
+	if !request.grantTypesPresent && request.GrantTypes == nil {
+		request.GrantTypes = []string{"authorization_code"}
+	}
+	if !request.responseTypesPresent && request.ResponseTypes == nil && contains(request.GrantTypes, "authorization_code") {
+		request.ResponseTypes = []string{"code"}
+	}
+	if !request.clientNamePresent && request.ClientName == "" {
+		request.ClientName = "OAuth client"
 	}
 	if anonymous && request.audiencePresent {
 		writeError(w, http.StatusBadRequest)
@@ -473,6 +488,9 @@ func decodeRegistrationRequest(w http.ResponseWriter, r *http.Request) (registra
 	if err := json.Unmarshal(body, &fields); err != nil {
 		return registrationRequest{}, err
 	}
+	_, request.grantTypesPresent = fields["grant_types"]
+	_, request.responseTypesPresent = fields["response_types"]
+	_, request.clientNamePresent = fields["client_name"]
 	_, request.clientIDPresent = fields["client_id"]
 	_, request.clientURIPresent = fields["client_uri"]
 	_, request.logoURIPresent = fields["logo_uri"]
@@ -636,6 +654,11 @@ func sameBearer(r *http.Request, expected string) bool {
 // values are intentionally not accepted so proxies cannot reinterpret it.
 func idempotencyKey(r *http.Request) (string, bool) {
 	values := r.Header.Values("Idempotency-Key")
+	// RFC 7591 clients can omit this extension. Give each such request a
+	// fresh key so identical metadata never replays another client's secrets.
+	if len(values) == 0 {
+		return rand.Text(), true
+	}
 	if len(values) != 1 || len(values[0]) == 0 || len(values[0]) > 128 {
 		return "", false
 	}
