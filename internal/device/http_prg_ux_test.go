@@ -104,7 +104,11 @@ func TestDeviceVerificationPRGAndCompletionUX(t *testing.T) {
 					t.Fatalf("unexpected completion CSP=%q", csp)
 				}
 				body := doneResp.Body.String()
-				for _, want := range []string{`<p id="device-status" role="status">` + tc.wantText + `</p>`, `id="device-close-btn"`, `id="device-account-link"`, `data-auto-close="3"`, `/auth/v1/ui/device-verify.js`} {
+				wantStatusClass := `class="auth-sample-status"`
+				if tc.action == "approve" {
+					wantStatusClass = `class="auth-sample-status auth-sample-approved"`
+				}
+				for _, want := range []string{`class="auth-complete"`, `class="auth-actions"`, `<p id="device-status" ` + wantStatusClass + ` role="status">` + tc.wantText + `</p>`, `id="device-close-btn"`, `id="device-account-link"`, `data-auto-close="3"`, `/auth/v1/ui/device-verify.js`} {
 					if !strings.Contains(body, want) {
 						t.Fatalf("attempt %d completion missing %q in %s", attempt, want, body)
 					}

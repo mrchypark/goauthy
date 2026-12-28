@@ -13,7 +13,16 @@
     const closeBtn = document.getElementById('device-close-btn');
     const hint = document.getElementById('device-close-hint');
     const blockedMsg = completePanel.dataset.closeBlockedMessage || '';
+    const canScriptClose = Boolean(window.opener && !window.opener.closed);
     let timer = null;
+    const showBlockedFallback = () => {
+      if (closeBtn) {
+        closeBtn.hidden = true;
+      }
+      if (hint && blockedMsg) {
+        hint.textContent = blockedMsg;
+      }
+    };
     const attemptClose = () => {
       if (timer !== null) {
         window.clearInterval(timer);
@@ -25,32 +34,36 @@
         // Ignore browser restrictions on script-initiated close.
       }
       window.setTimeout(() => {
-        if (!window.closed && hint && blockedMsg) {
-          hint.textContent = blockedMsg;
+        if (!window.closed) {
+          showBlockedFallback();
         }
       }, 200);
     };
-    if (closeBtn) {
-      closeBtn.addEventListener('click', attemptClose);
-    }
-    const autoSeconds = Number.parseInt(completePanel.dataset.autoClose || '0', 10);
-    if (autoSeconds > 0) {
-      let remaining = autoSeconds;
-      const countdownTemplate = completePanel.dataset.autoCloseTemplate || '';
-      const renderCountdown = () => {
-        if (hint && countdownTemplate) {
-          hint.textContent = countdownTemplate.replace('{seconds}', String(remaining));
-        }
-      };
-      renderCountdown();
-      timer = window.setInterval(() => {
-        remaining -= 1;
-        if (remaining <= 0) {
-          attemptClose();
-          return;
-        }
+    if (!canScriptClose) {
+      showBlockedFallback();
+    } else {
+      if (closeBtn) {
+        closeBtn.addEventListener('click', attemptClose);
+      }
+      const autoSeconds = Number.parseInt(completePanel.dataset.autoClose || '0', 10);
+      if (autoSeconds > 0) {
+        let remaining = autoSeconds;
+        const countdownTemplate = completePanel.dataset.autoCloseTemplate || '';
+        const renderCountdown = () => {
+          if (hint && countdownTemplate) {
+            hint.textContent = countdownTemplate.replace('{seconds}', String(remaining));
+          }
+        };
         renderCountdown();
-      }, 1000);
+        timer = window.setInterval(() => {
+          remaining -= 1;
+          if (remaining <= 0) {
+            attemptClose();
+            return;
+          }
+          renderCountdown();
+        }, 1000);
+      }
     }
   }
 
