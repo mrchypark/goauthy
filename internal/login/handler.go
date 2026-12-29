@@ -43,7 +43,7 @@ const nonceLen = 16
 
 const (
 	authorizePath       = "/oidc/authorize"
-	interactionLifetime = 5 * time.Minute
+	interactionLifetime = 15 * time.Minute
 	sessionLifetime     = 4 * time.Hour
 	formLimit           = 8 << 10
 	passkeyStartLimit   = 8 << 10
@@ -474,6 +474,9 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
 		}
+		if interaction.ExpiresAt.After(session.ExpiresAt) {
+			session.ExpiresAt = interaction.ExpiresAt
+		}
 	}
 	cookie, err := browser.SessionCookie(h.issuer, session.Token, session.ExpiresAt)
 	if err != nil {
@@ -834,6 +837,9 @@ func (h *Handler) fedCMGet(w http.ResponseWriter, r *http.Request) {
 	if initialOK && !initial.Authenticated() && initial.PeerIP != "" {
 		session = browser.IssuedSession{Session: initial, Token: initialToken}
 		interaction, err = h.browser.CreateAuthorizationInteraction(r.Context(), session.Token, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
+		if err == nil && interaction.ExpiresAt.After(session.ExpiresAt) {
+			session.ExpiresAt = interaction.ExpiresAt
+		}
 	} else {
 		session, interaction, err = h.browser.CreateInitSessionWithAuthorizationInteraction(r.Context(), peerIP, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
 	}
