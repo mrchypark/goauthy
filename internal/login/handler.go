@@ -2410,7 +2410,7 @@ func parseLoginForm(w http.ResponseWriter, r *http.Request) (loginForm, error) {
 }
 
 func reauthenticate(request oauth.AuthorizationRequest, session browser.Session, now time.Time) bool {
-	if prompted(request.Prompt, "login") || prompted(request.Prompt, "consent") {
+	if request.RequestsAccountSelection() || prompted(request.Prompt, "consent") {
 		return true
 	}
 	return request.MaxAgeSeconds != nil && !session.CreatedAt.Add(time.Duration(*request.MaxAgeSeconds)*time.Second).After(now)

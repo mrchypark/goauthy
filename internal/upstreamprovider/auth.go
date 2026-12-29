@@ -39,7 +39,9 @@ type AuthorizationParams struct {
 	UserTableLinkSessionDigest string
 	// UserTableReauth requests a fresh OIDC authentication for an existing
 	// linked user-table identity.
-	UserTableReauth bool
+	UserTableReauth     bool
+	ForceAuthentication bool
+	SelectAccount       bool
 
 	// UserTableOIDCRequest is the pending browser OIDC authorization token for
 	// a table login started from an OIDC client.
@@ -169,9 +171,13 @@ func GenerateAuthorizationURL(
 	if nonce != "" {
 		q.Set("nonce", nonce)
 	}
-	if params.UserTableReauth {
+	if params.UserTableReauth || params.ForceAuthentication {
 		q.Set("prompt", "login")
 		q.Set("max_age", "0")
+	}
+	// Google uses select_account for the chooser. Keep any independent max_age requirement.
+	if params.SelectAccount && !params.UserTableReauth && strings.TrimSuffix(cfg.Issuer, "/") == "https://accounts.google.com" {
+		q.Set("prompt", "select_account")
 	}
 	if cfg.EffectiveProtocol().UsePKCE {
 		q.Set("code_challenge", challenge)

@@ -131,7 +131,7 @@ func TestApprovalUpstreamRoundTrip(t *testing.T) {
 					t.Fatal(err)
 				}
 				upstream, err := upstreamprovider.NewLocalLoginHandler(configs, store, exchanger, verifier, nil, map[string]bool{callback: true}, upstreamprovider.LocalLoginHooks{
-					Prepare: h.PrepareExternalAuthentication, RequireFreshAuthentication: h.RequireFreshExternalAuthentication, Current: h.CurrentExternalInitSession,
+					Prepare: h.PrepareExternalAuthentication, AuthenticationPrompt: h.ExternalAuthenticationPrompt, Current: h.CurrentExternalInitSession,
 					Resolve: func(ctx context.Context, s upstreamprovider.SubjectResult) (string, error) {
 						subject, found, err := h.identity.FindExternalLink(ctx, s)
 						if err != nil || !found {

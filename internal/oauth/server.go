@@ -1478,6 +1478,16 @@ func authorizationNonce(form url.Values, openid bool) error {
 	return nil
 }
 
+// RequestsAccountSelection reports whether login must offer a choice of account.
+func (r AuthorizationRequest) RequestsAccountSelection() bool {
+	for _, value := range r.Prompt {
+		if value == "login" || value == "select_account" {
+			return true
+		}
+	}
+	return false
+}
+
 func authorizationPromptAndMaxAge(form url.Values) ([]string, *int64, error) {
 	promptValues, hasPrompt := form["prompt"]
 	var prompt []string
@@ -1487,7 +1497,7 @@ func authorizationPromptAndMaxAge(form url.Values) ([]string, *int64, error) {
 		}
 		seen := make(map[string]struct{})
 		for _, value := range strings.Fields(promptValues[0]) {
-			if value != "none" && value != "login" && value != "consent" {
+			if value != "none" && value != "login" && value != "consent" && value != "select_account" {
 				return nil, nil, fosite.ErrInvalidRequest.WithHint("prompt contains an unsupported value.")
 			}
 			if _, duplicate := seen[value]; duplicate {

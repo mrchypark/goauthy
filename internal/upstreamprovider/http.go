@@ -42,10 +42,10 @@ type Handler struct {
 // LocalLoginHooks connects an upstream callback to an existing local OAuth
 // login without exposing the local login implementation to this package.
 type LocalLoginHooks struct {
-	Prepare                    func(r *http.Request, rawInteraction string) (rawSessionToken, sessionDigest, interactionDigest string, err error)
-	RequireFreshAuthentication func(r *http.Request, rawInteraction string) (bool, error)
-	Current                    func(r *http.Request) (rawSessionToken, sessionDigest string, err error)
-	Resolve                    func(ctx context.Context, upstream SubjectResult) (localSubject string, err error)
+	Prepare              func(r *http.Request, rawInteraction string) (rawSessionToken, sessionDigest, interactionDigest string, err error)
+	AuthenticationPrompt func(r *http.Request, rawInteraction string) (string, error)
+	Current              func(r *http.Request) (rawSessionToken, sessionDigest string, err error)
+	Resolve              func(ctx context.Context, upstream SubjectResult) (localSubject string, err error)
 	// ResolveVerified, when non-nil, is preferred over Resolve at LocalCallback.
 	// It receives the full VerifiedIdentity with deep-cloned config, verified
 	// claims, and raw payload — enabling federated onboarding/profile policy.
@@ -413,9 +413,9 @@ func (h *Handler) LocalStartHandler() http.Handler {
 			http.Error(w, "Failed to start upstream flow", http.StatusBadRequest)
 			return
 		}
-		fresh := false
-		if h.localLogin.RequireFreshAuthentication != nil {
-			fresh, err = h.localLogin.RequireFreshAuthentication(r, interactions[0])
+		prompt := ""
+		if h.localLogin.AuthenticationPrompt != nil {
+			prompt, err = h.localLogin.AuthenticationPrompt(r, interactions[0])
 			if err != nil {
 				http.Error(w, "Invalid login request", http.StatusBadRequest)
 				return
@@ -424,6 +424,7 @@ func (h *Handler) LocalStartHandler() http.Handler {
 		result, err := GenerateAuthorizationURL(r.Context(), h.provider, cfg, h.store, AuthorizationParams{
 			CallbackURI: callbackURI, Scopes: cfg.Scopes,
 			SessionDigest: sessionDigest, InteractionDigest: interactionDigest,
+			ForceAuthentication: prompt == "login", SelectAccount: prompt == "select_account",
 			ProviderSource: cfg.ProviderSource, RuntimeVersion: cfg.RuntimeVersion,
 		}, sessionDigest, providerID, h.now())
 		if err != nil {
@@ -434,13 +435,6 @@ func (h *Handler) LocalStartHandler() http.Handler {
 		if err != nil || authURL.Query().Get("state") == "" {
 			http.Error(w, "Failed to start upstream flow", http.StatusInternalServerError)
 			return
-		}
-		if fresh {
-			query := authURL.Query()
-			query.Set("prompt", "login")
-			query.Set("max_age", "0")
-			authURL.RawQuery = query.Encode()
-			result.URL = authURL.String()
 		}
 		setCookie(w, stateCookieName, authURL.Query().Get("state"), 600)
 		w.Header().Set("Location", result.URL)
