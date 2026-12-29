@@ -43,7 +43,7 @@ const nonceLen = 16
 
 const (
 	authorizePath       = "/oidc/authorize"
-	interactionLifetime = 5 * time.Minute
+	interactionLifetime = 15 * time.Minute
 	sessionLifetime     = 4 * time.Hour
 	formLimit           = 8 << 10
 	passkeyStartLimit   = 8 << 10
@@ -413,9 +413,8 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 	var session browser.IssuedSession
 	var interaction browser.IssuedAuthorizationInteraction
 	reusedSession := false
-	reusedFromInitialSnapshot := initialSessionOK && !initialSession.Authenticated()
 	reusedSessionPeerIP := ""
-	if reusedFromInitialSnapshot {
+	if initialSessionOK && !initialSession.Authenticated() {
 		session = browser.IssuedSession{Session: initialSession, Token: initialSessionToken}
 		reusedSession = true
 	} else if !initialSessionOK && h.hasSessionCookie(r) {
@@ -427,7 +426,7 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 			reusedSession = true
 		}
 	}
-	if reusedFromInitialSnapshot {
+	if reusedSession {
 		var peerOK bool
 		reusedSessionPeerIP, peerOK = h.resolvePeerIP(r)
 		if !peerOK {
@@ -439,7 +438,6 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		if refreshErr != nil {
 			// A failed peer-aware refresh followed the old second-load behavior:
 			// abandon the stale init cookie and create a fresh init pair.
-			reusedFromInitialSnapshot = false
 			reusedSession = false
 		} else {
 			session.Session = current
@@ -463,16 +461,15 @@ func (h *Handler) Authorize(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if reusedSession {
-		if reusedFromInitialSnapshot {
-			interaction, err = h.browser.CreateAuthorizationInteractionForInitSession(r.Context(), session.Token, reusedSessionPeerIP, request.RequestID, []byte(r.URL.RequestURI()), h.now().Add(interactionLifetime))
-		} else {
-			interaction, err = h.browser.CreateAuthorizationInteraction(r.Context(), session.Token, request.RequestID, []byte(r.URL.RequestURI()), h.now().Add(interactionLifetime))
-		}
+		interaction, err = h.browser.CreateAuthorizationInteractionForInitSession(r.Context(), session.Token, reusedSessionPeerIP, request.RequestID, []byte(r.URL.RequestURI()), h.now().Add(interactionLifetime))
 		h.recordAuthStage(r.Context(), metrics.AuthStageAuthorizeSession, sessionStart)
 		if err != nil {
 			slog.Error("authorize request failed", "operation", "authorization_interaction", "error_class", authorizeStoreErrorClass(err), "error_type", fmt.Sprintf("%T", err))
 			http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 			return
+		}
+		if interaction.ExpiresAt.After(session.ExpiresAt) {
+			session.ExpiresAt = interaction.ExpiresAt
 		}
 	}
 	cookie, err := browser.SessionCookie(h.issuer, session.Token, session.ExpiresAt)
@@ -833,7 +830,10 @@ func (h *Handler) fedCMGet(w http.ResponseWriter, r *http.Request) {
 	)
 	if initialOK && !initial.Authenticated() && initial.PeerIP != "" {
 		session = browser.IssuedSession{Session: initial, Token: initialToken}
-		interaction, err = h.browser.CreateAuthorizationInteraction(r.Context(), session.Token, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
+		interaction, err = h.browser.CreateAuthorizationInteractionForInitSession(r.Context(), session.Token, peerIP, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
+		if err == nil && interaction.ExpiresAt.After(session.ExpiresAt) {
+			session.ExpiresAt = interaction.ExpiresAt
+		}
 	} else {
 		session, interaction, err = h.browser.CreateInitSessionWithAuthorizationInteraction(r.Context(), peerIP, requestID, []byte(fedCMLandingPayload), h.now().Add(interactionLifetime))
 	}

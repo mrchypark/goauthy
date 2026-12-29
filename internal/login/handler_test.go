@@ -2309,3 +2309,36 @@ func TestAuthorizeReusesUnauthenticatedSessionCookieAcrossRequests(t *testing.T)
 		t.Fatalf("consuming the first interaction must not disturb the second: %v", err)
 	}
 }
+
+func TestFedCMLandingExtendsReusedInitSession(t *testing.T) {
+	h := testHandler(t)
+	h.issuer = "https://issuer.example.test"
+	if err := h.EnableFedCM(true); err != nil {
+		t.Fatal(err)
+	}
+	const peer = "198.51.100.42"
+	now := time.Now().UTC().Truncate(time.Second)
+	h.now = func() time.Time { return now }
+	init, err := h.browser.CreateInitSession(t.Context(), now.Add(time.Minute), peer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie, err := browser.SessionCookie(h.issuer, init.Token, init.ExpiresAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/auth/login", nil)
+	req.RemoteAddr = peer + ":1234"
+	req.AddCookie(cookie)
+	page := httptest.NewRecorder()
+	h.FedCMLanding(page, req)
+	cookies := page.Result().Cookies()
+	want := now.Add(15 * time.Minute)
+	if page.Code != 200 || len(cookies) != 1 || cookies[0].Value != init.Token || !cookies[0].Expires.Equal(want) {
+		t.Fatalf("init cookie was not renewed, status=%d", page.Code)
+	}
+	stored, err := h.browser.LoadSessionReadOnlyForPeer(t.Context(), init.Token, peer)
+	if err != nil || !stored.ExpiresAt.Equal(want) {
+		t.Fatalf("stored expiry=%v want %v err=%v", stored.ExpiresAt, want, err)
+	}
+}

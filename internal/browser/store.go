@@ -845,12 +845,24 @@ func (s *Store) createAuthorizationInteraction(ctx context.Context, sessionDiges
 	if initPeer != nil {
 		insert = s.initAuthorizationInteractionInsert(digest, requestID, sessionDigest, payload, *initPeer, now, expiresAt)
 	}
+	statements := []rhiza.SQLStatement{
+		expiredInteractionCleanup(now),
+		insert,
+	}
+	if initPeer != nil {
+		statements = append(statements, rhiza.SQLStatement{
+			SQL: `UPDATE browser_sessions
+				SET expires_at_unix_ms = MAX(expires_at_unix_ms, ?),
+					last_seen_at_unix_ms = MAX(last_seen_at_unix_ms, ?)
+				WHERE token_digest = ?
+					AND subject = '' AND auth_method = ''
+					AND revoked_at_unix_ms IS NULL`,
+			Args: []any{expiresAt.UnixMilli(), now.UnixMilli(), sessionDigest},
+		})
+	}
 	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
-		RequestID: mutationID("authorization-create", digest),
-		Statements: []rhiza.SQLStatement{
-			expiredInteractionCleanup(now),
-			insert,
-		},
+		RequestID:  mutationID("authorization-create", digest),
+		Statements: statements,
 	})
 	if err != nil {
 		// Recovery can return a populated receipt without confirming the exact
