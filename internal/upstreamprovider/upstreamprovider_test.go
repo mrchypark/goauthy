@@ -1742,3 +1742,35 @@ func TestValidateCallbackUnknownState(t *testing.T) {
 		t.Error("transaction should not be consumed for unknown state")
 	}
 }
+
+func TestGenerateAuthorizationURLAccountPrompt(t *testing.T) {
+	const google = "https://accounts.google.com"
+	for _, tc := range []struct {
+		name, issuer  string
+		choose, force bool
+		prompt, age   string
+	}{
+		{"ordinary", google, false, false, "", ""},
+		{"switch", google, true, false, "select_account", ""},
+		{"step up", google, false, true, "login", "0"},
+		{"table login", google, true, true, "select_account", "0"},
+		{"other issuer", "https://issuer.example.com", true, false, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := Config{Issuer: tc.issuer, AuthorizationEndpoint: tc.issuer + "/auth", TokenEndpoint: tc.issuer + "/token", ClientID: "client", Scopes: []string{"openid"}, Audience: "aud"}
+			params := AuthorizationParams{CallbackURI: "https://app.example.com/callback", Scopes: cfg.Scopes, SelectAccount: tc.choose, ForceAuthentication: tc.force}
+			result, err := GenerateAuthorizationURL(context.Background(), newTestProvider(make([]byte, 256)), cfg, newTestStore(), params, DigestSHA256("session"), "custom-id", time.Now())
+			if err != nil {
+				t.Fatal(err)
+			}
+			u, err := url.Parse(result.URL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q := u.Query()
+			if q.Get("prompt") != tc.prompt || q.Get("max_age") != tc.age {
+				t.Fatalf("prompt=%q max_age=%q", q.Get("prompt"), q.Get("max_age"))
+			}
+		})
+	}
+}

@@ -157,20 +157,25 @@ func (h *Handler) redirectApproval(w http.ResponseWriter, saved *approvalLoginIn
 	}
 }
 
-// RequireFreshExternalAuthentication derives the upstream prompt requirement
-// only from the current server-persisted, session-bound approval continuation.
-func (h *Handler) RequireFreshExternalAuthentication(r *http.Request, token string) (bool, error) {
+// ExternalAuthenticationPrompt derives the prompt from the session-bound interaction.
+func (h *Handler) ExternalAuthenticationPrompt(r *http.Request, token string) (string, error) {
 	session, _, err := h.CurrentExternalInitSession(r)
 	if err != nil {
-		return false, ErrExternalAuthentication
+		return "", ErrExternalAuthentication
 	}
 	interaction, err := h.browser.LoadAuthorizationInteractionReadOnly(r.Context(), session, token)
 	if err != nil {
-		return false, ErrExternalAuthentication
+		return "", ErrExternalAuthentication
 	}
 	target, err := h.resolveAuthenticationRequest(r, interaction.Payload)
 	if err != nil {
-		return false, ErrExternalAuthentication
+		return "", ErrExternalAuthentication
 	}
-	return target.approval != nil && target.approval.ParentSessionDigest != "", nil
+	if target.approval != nil && target.approval.ParentSessionDigest != "" {
+		return "login", nil
+	}
+	if target.policy.RequestsAccountSelection() {
+		return "select_account", nil
+	}
+	return "", nil
 }

@@ -370,7 +370,7 @@ func TestGOIDFederationBrowser(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hooks := upstreamprovider.LocalLoginHooks{Prepare: orbit.login.PrepareExternalAuthentication, RequireFreshAuthentication: orbit.login.RequireFreshExternalAuthentication, Current: orbit.login.CurrentExternalInitSession, ResolveVerified: (&FederatedIdentityResolver{IdentityStore: orbit.identities}).resolveVerified, Complete: func(w http.ResponseWriter, r *http.Request, token, interaction, subject string, upstream *upstreamprovider.OIDCSession) {
+	hooks := upstreamprovider.LocalLoginHooks{Prepare: orbit.login.PrepareExternalAuthentication, AuthenticationPrompt: orbit.login.ExternalAuthenticationPrompt, Current: orbit.login.CurrentExternalInitSession, ResolveVerified: (&FederatedIdentityResolver{IdentityStore: orbit.identities}).resolveVerified, Complete: func(w http.ResponseWriter, r *http.Request, token, interaction, subject string, upstream *upstreamprovider.OIDCSession) {
 		binding := &browser.UpstreamSessionBinding{Issuer: upstream.Issuer, ClientID: upstream.ClientID, Subject: upstream.Subject, SessionID: upstream.SessionID, AuthenticationTime: upstream.AuthenticationTime}
 		orbit.login.CompleteUpstreamAuthentication(w, r, token, interaction, subject, binding)
 	}}

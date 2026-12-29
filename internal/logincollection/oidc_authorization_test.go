@@ -164,12 +164,15 @@ func TestOIDCReauthenticateAcceptsFreshForcedLogin(t *testing.T) {
 	authorization := OIDCAuthorization{ExpiresAt: now.Add(oidcAuthorizationLifetime), AuthenticatedSessionDigest: strings.Repeat("s", 43)}
 	session := OIDCTableSession{CreatedAt: now.Add(time.Second), ID: strings.Repeat("s", 43)}
 	zero := int64(0)
-	for _, request := range []oauth.AuthorizationRequest{{Prompt: []string{"login"}}, {MaxAgeSeconds: &zero}} {
+	for _, request := range []oauth.AuthorizationRequest{{Prompt: []string{"login"}}, {Prompt: []string{"select_account"}}, {MaxAgeSeconds: &zero}} {
 		if oidcReauthenticate(request, authorization, session, now.Add(time.Second)) {
 			t.Fatalf("fresh session still requires login: %#v", request)
 		}
 	}
 	stale := OIDCTableSession{CreatedAt: now.Add(time.Second), ID: strings.Repeat("x", 43)}
+	if !oidcReauthenticate(oauth.AuthorizationRequest{Prompt: []string{"select_account"}}, authorization, stale, now) {
+		t.Fatal("pre-authorization session bypassed prompt=select_account")
+	}
 	if !oidcReauthenticate(oauth.AuthorizationRequest{Prompt: []string{"login"}}, authorization, stale, now) {
 		t.Fatal("pre-authorization session bypassed prompt=login")
 	}

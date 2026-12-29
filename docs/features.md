@@ -622,7 +622,7 @@ Primary protocol boundaries are [RFC 7591/7592 DCR](https://www.rfc-editor.org/r
 | [x] | JWKS: active Ed25519 public key, ETag and cache headers | `go-jose/v4`, `crypto/ed25519` | [x] `internal/oidc/{keys,http}_test.go` | [x] `GET /oidc/jwks.json` | [x] `TestAutomaticRotation`: public key set, ETag conditional request and `Cache-Control` across prepublication/activation/retiring overlap | [README][readme] |
 | [x] | JWKS automatic rotation / retiring-key lifetime | `go-jose/v4`, Rhiza, `time.Ticker` | [x] two-phase prepublication, bounded token lifetime, concurrent-worker retries/convergence: `internal/oidc/{rotation,rotation_worker,token}_test.go` | [x] mandatory bounded-duration worker on every node | [x] `TestAutomaticRotation` in fresh three-pod Kubernetes: pending prepublication, active transition, retiring overlap, ETag and cache semantics | [README][readme] |
 | [x] | Authorization endpoint and authenticated browser login | `ory/fosite`, `net/http`, `html/template` | [x] authorization boundary and login handler: `internal/{oauth/authorization_boundary,login/handler}_test.go` | [x] `GET /oidc/authorize`, `POST /auth/login` | [x] `TestAuthorizationCodeLoginAcrossPods`: anonymous `prompt=none`, login form, cookie/interaction binding, session rotation/old-Init rejection, cross-pod login and callback code | [README][readme] |
-| [x] | Browser reauthentication directives (`prompt=login`, `prompt=consent`, `max_age`) | Fosite request parser + direct IdP policy | [x] strict prompt/max-age validation and reauthentication policy: `internal/{oauth/authorization_boundary,login/handler}_test.go` | [x] `GET /oidc/authorize` | [x] `TestAuthorizationBoundaryMatrix`: `prompt=login`, `prompt=consent`, `max_age=0`, authenticated and anonymous `prompt=none` across public pods | [Rauthy authorize][authorize] |
+| [x] | Browser login directives (`prompt=select_account`, `prompt=login`, `prompt=consent`, `max_age`) | Fosite request parser + direct IdP policy | [x] strict prompt/max-age validation and reauthentication policy: `internal/{oauth/authorization_boundary,login/handler}_test.go` | [x] `GET /oidc/authorize` | [x] `TestAuthorizationBoundaryMatrix`: `prompt=login`, `prompt=consent`, `max_age=0`, authenticated and anonymous `prompt=none` across public pods | [Rauthy authorize][authorize] |
 | [x] | Authorization code grant: code single use | `ory/fosite`, Rhiza transaction | [x] `TestAuthorizationCode*` | [x] `GET /oidc/authorize`, `POST /oidc/token` | [x] `TestAuthorizationBoundaryMatrix`: wrong verifier does not consume the code; correct exchange on pod 1; replay rejected on pod 0 | [README][readme] |
 | [x] | PKCE S256 required; plain rejected | `ory/fosite` | [x] `TestAuthorizationRequiresS256PKCE` | [x] `GET /oidc/authorize`, `POST /oidc/token` | [x] `TestAuthorizationBoundaryMatrix`: missing and `plain` challenges fail without redirect leakage; S256 wrong/correct verifier cases run across pods | [README][readme] |
 | [x] | Refresh-token grant and rotation/reuse detection | `ory/fosite`, Rhiza transaction | [x] `TestAuthorizationCodePKCEAndRefreshRotation` | [x] `POST /oidc/token` | [x] `TestAuthorizationCodeLoginAcrossPods`: rotation on pod 1 and old-token reuse rejection on pod 0 | [README][readme] |
@@ -711,6 +711,12 @@ Rauthy v0.36.2 has no separate durable, per-scope consent grant. GoAuthy
 therefore does not invent a consent table or UI: `prompt=consent` forces a
 fresh login just as Rauthy's authorize policy does. The one-time browser
 interaction is CSRF/login-continuation state, not a consent record.
+
+For a “Sign in with another account” action, send `prompt=select_account` to
+`/oidc/authorize`. Omit the parameter for ordinary sign-in to allow session reuse.
+Both `select_account` and `login` bypass the existing GoAuthy sign-in and request
+Google’s account chooser. Choosing an account does not prove fresh authentication.
+User-table freshness checks and approval step-up requirements still apply.
 
 The following require product code even after package reuse: Rhiza persistence
 adapter/atomic replay state, IdP login/authorize/claims policy around Fosite,

@@ -393,7 +393,7 @@ func oidcReauthenticate(request oauth.AuthorizationRequest, authorization OIDCAu
 }
 
 func oidcForceReauthentication(request oauth.AuthorizationRequest) bool {
-	return promptedOIDC(request.Prompt, "login") || request.MaxAgeSeconds != nil && *request.MaxAgeSeconds == 0
+	return request.RequestsAccountSelection() || request.MaxAgeSeconds != nil && *request.MaxAgeSeconds == 0
 }
 
 func oidcProviderFreshnessRequired(request oauth.AuthorizationRequest) bool {
@@ -563,6 +563,7 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	oidcRequest := r.URL.Query().Get("request")
+	selectAccount := false
 	forceProviderAuthentication := mode == "reauth" || r.URL.Query().Get("mfa") == "1"
 	if oidcRequest != "" {
 		if mode != "" {
@@ -584,6 +585,7 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 			s.fail(w, r, http.StatusBadRequest, "Invalid provider sign-in request", &d)
 			return
 		}
+		selectAccount = !forceProviderAuthentication && request.RequestsAccountSelection()
 		forceProviderAuthentication = forceProviderAuthentication || oidcProviderFreshnessRequired(request)
 		if forceProviderAuthentication && provider.Config.NormalizedKind() != upstreamprovider.ProviderKindOIDC {
 			s.fail(w, r, http.StatusBadRequest, "Provider cannot prove fresh authentication", &d)
@@ -599,7 +601,7 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 	result, err := upstreamprovider.GenerateAuthorizationURL(r.Context(), upstreamprovider.DefaultCryptoProvider(), provider.Config, s.transactions, upstreamprovider.AuthorizationParams{
 		CallbackURI: callbackURI, Scopes: provider.Config.Scopes, ProviderSource: provider.Config.ProviderSource, RuntimeVersion: provider.Config.RuntimeVersion,
 		UserTableID: collectionID, UserTableLinkUserID: linkUserID, UserTableLinkSessionDigest: linkSessionDigest, UserTableReauth: mode == "reauth",
-		UserTableOIDCRequest: oidcRequest,
+		UserTableOIDCRequest: oidcRequest, ForceAuthentication: forceProviderAuthentication, SelectAccount: selectAccount,
 	}, upstreamprovider.DigestSHA256(binding), providerID, s.now().UTC())
 	if err != nil {
 		s.fail(w, r, http.StatusServiceUnavailable, "Provider sign-in is unavailable", &d)
@@ -609,13 +611,6 @@ func (s *OIDCService) Start(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		s.fail(w, r, http.StatusServiceUnavailable, "Provider sign-in is unavailable", &d)
 		return
-	}
-	if forceProviderAuthentication {
-		query := authURL.Query()
-		query.Set("prompt", "login")
-		query.Set("max_age", "0")
-		authURL.RawQuery = query.Encode()
-		result.URL = authURL.String()
 	}
 	state := authURL.Query().Get("state")
 	if state == "" {

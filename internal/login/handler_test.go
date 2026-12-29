@@ -965,6 +965,7 @@ func TestAuthorizeAuthenticatedSessionPromptAndMaxAgePolicy(t *testing.T) {
 	}{
 		{name: "reuses authenticated session"},
 		{name: "prompt login", prompt: "login", wantLogin: true},
+		{name: "select account", prompt: "select_account", wantLogin: true},
 		{name: "prompt consent", prompt: "consent", wantLogin: true},
 		{name: "max age zero", maxAge: "0", wantLogin: true},
 		{name: "prompt none authenticated", prompt: "none"},
@@ -985,6 +986,18 @@ func TestAuthorizeAuthenticatedSessionPromptAndMaxAgePolicy(t *testing.T) {
 			if tc.wantLogin {
 				if response.Code != http.StatusOK || response.Header().Get("Content-Type") != "text/html; charset=utf-8" || interactionPattern.FindStringSubmatch(response.Body.String()) == nil {
 					t.Fatalf("forced login status=%d headers=%#v body=%q", response.Code, response.Header(), response.Body.String())
+				}
+				start := httptest.NewRequest(http.MethodGet, "/upstream/start?prompt=login", nil)
+				for _, c := range response.Result().Cookies() {
+					start.AddCookie(c)
+				}
+				prompt, err := h.ExternalAuthenticationPrompt(start, interactionToken(t, response.Body.String()))
+				want := ""
+				if tc.prompt == "login" || tc.prompt == "select_account" {
+					want = "select_account"
+				}
+				if err != nil || prompt != want {
+					t.Fatalf("provider prompt=%q want=%q err=%v", prompt, want, err)
 				}
 				return
 			}

@@ -110,9 +110,9 @@ func upstreamHandlerFromEnv(getenv func(string) string, db storage.Database, key
 		return nil, fmt.Errorf("configure upstream JWKS verifier: %w", err)
 	}
 	localHooks := upstreamprovider.LocalLoginHooks{
-		Prepare:                    loginHandler.PrepareExternalAuthentication,
-		RequireFreshAuthentication: loginHandler.RequireFreshExternalAuthentication,
-		Current:                    loginHandler.CurrentExternalInitSession,
+		Prepare:              loginHandler.PrepareExternalAuthentication,
+		AuthenticationPrompt: loginHandler.ExternalAuthenticationPrompt,
+		Current:              loginHandler.CurrentExternalInitSession,
 		Resolve: func(ctx context.Context, external upstreamprovider.SubjectResult) (string, error) {
 			subject, found, err := identityStore.FindExternalLink(ctx, external)
 			if err != nil || !found {

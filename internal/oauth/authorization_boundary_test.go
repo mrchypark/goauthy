@@ -47,7 +47,7 @@ func TestValidateAuthorizationRequestPromptAndMaxAge(t *testing.T) {
 	}
 	for name, values := range map[string]url.Values{
 		"empty prompt":      withValue(valid, "prompt", "   "),
-		"unknown prompt":    withValue(valid, "prompt", "select_account"),
+		"unknown prompt":    withValue(valid, "prompt", "unknown"),
 		"duplicate prompt":  withValue(valid, "prompt", "login login"),
 		"combined none":     withValue(valid, "prompt", "none consent"),
 		"repeated prompt":   func() url.Values { v := cloneValues(valid); v["prompt"] = []string{"login", "consent"}; return v }(),
