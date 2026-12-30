@@ -194,3 +194,45 @@ func TestCompleteUpstreamLoginAtomic(t *testing.T) {
 	}
 	check(1)
 }
+
+func TestCompleteUpstreamLoginWithInteractionAtomic(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	now := s.timeNow()
+	const peer = "203.0.113.1"
+	payload := []byte(`{"request_id":"req-1"}`)
+	init, interaction, err := s.CreateInitSessionWithAuthorizationInteraction(ctx, peer, "req-1", payload, now.Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest, err := tokenDigest(interaction.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding := UpstreamSessionBinding{Issuer: "https://issuer.example.test", ClientID: "client", Subject: "upstream-user", SessionID: "sid"}
+
+	// Wrong payload fails closed with ErrNotFound and leaves interaction unconsumed.
+	if _, err := s.CompleteUpstreamLoginWithInteraction(ctx, "external-user", binding, "external", now.Add(time.Hour), peer, init.Token, PasswordInteraction{Digest: digest, RequestID: "req-1", Payload: []byte(`{"request_id":"other"}`)}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("mismatched payload err=%v want ErrNotFound", err)
+	}
+	// Wrong peer fails closed with ErrNotFound and leaves interaction unconsumed.
+	if _, err := s.CompleteUpstreamLoginWithInteraction(ctx, "external-user", binding, "external", now.Add(time.Hour), "203.0.113.2", init.Token, PasswordInteraction{Digest: digest, RequestID: "req-1", Payload: payload}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("wrong peer err=%v want ErrNotFound", err)
+	}
+
+	// Happy path atomically consumes interaction, creates session + binding, retires init session.
+	session, err := s.CompleteUpstreamLoginWithInteraction(ctx, "external-user", binding, "external", now.Add(time.Hour), peer, init.Token, PasswordInteraction{Digest: digest, RequestID: "req-1", Payload: payload})
+	if err != nil || !session.Authenticated() {
+		t.Fatalf("CompleteUpstreamLoginWithInteraction err=%v session=%+v", err, session)
+	}
+	if _, err := s.LoadSessionForPeer(ctx, init.Token, peer); err == nil {
+		t.Fatal("init session still active")
+	}
+	if _, err := s.ConsumeAuthorizationInteraction(ctx, init.Token, interaction.Token); !errors.Is(err, ErrConsumed) {
+		t.Fatalf("consumed interaction accepted again: err=%v", err)
+	}
+	// Replay fails closed with ErrNotFound.
+	if _, err := s.CompleteUpstreamLoginWithInteraction(ctx, "external-user", binding, "external", now.Add(time.Hour), peer, init.Token, PasswordInteraction{Digest: digest, RequestID: "req-1", Payload: payload}); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("replay err=%v want ErrNotFound", err)
+	}
+}

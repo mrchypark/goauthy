@@ -106,7 +106,8 @@ func (s *RhizaStore) Save(ctx context.Context, tx Transaction) error {
 		return fmt.Errorf("authenticate transaction envelope: %w", err)
 	}
 	requestID := transactionSaveRequestID(tx.StateDigest, tx.BrowserBindingDigest, tx.ProviderID, envelopeText)
-	_, err = storage.ExecuteEnvelope(ctx, s.db, writerKeyID, rhiza.ExecuteRequest{RequestID: requestID, Statements: append(transactionExpiredCleanup(tx.CreatedAt), rhiza.SQLStatement{SQL: `INSERT INTO upstream_provider_transactions
+	// Upstream OAuth state/PKCE transactions are short-lived, retryable pre-auth state.
+	_, err = storage.ExecuteEnvelope(storage.WithAsyncWrite(ctx), s.db, writerKeyID, rhiza.ExecuteRequest{RequestID: requestID, Statements: append(transactionExpiredCleanup(tx.CreatedAt), rhiza.SQLStatement{SQL: `INSERT INTO upstream_provider_transactions
 		(state_digest,browser_binding_digest,provider_id,secret_envelope,issuer,audience,client_id,scopes_json,callback_uri,purpose,link_subject,link_session_digest,session_digest,interaction_digest,expires_at_unix_ms,created_at_unix_ms,consumed_attempt,consumed_at_unix_ms)
 		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,NULL,NULL)`, Args: []any{
 		tx.StateDigest, tx.BrowserBindingDigest, tx.ProviderID, envelopeText, tx.Issuer, tx.Audience, tx.ClientID, string(scopes), tx.CallbackURI, tx.Purpose, nullableTransactionText(tx.LinkSubject), nullableTransactionDigest(tx.LinkSessionDigest), nullableTransactionDigest(tx.SessionDigest), nullableTransactionDigest(tx.InteractionDigest), tx.ExpiresAt.UnixMilli(), tx.CreatedAt.UnixMilli(),
@@ -150,9 +151,23 @@ func (s *RhizaStore) Consume(ctx context.Context, stateDigest, browserBindingDig
 		return Transaction{}, err
 	}
 	requestID := transactionRequestID("consume", stateDigest, browserBindingDigest, providerID, attempt)
-	_, executeErr := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: requestID, SQL: `UPDATE upstream_provider_transactions
+	// Quorum-committed async archive: on successful login, the immediately
+	// following CompleteUpstreamLoginWithInteraction before-ack commit flushes
+	// this Raft WAL prefix to S3 before any session cookie or auth code is issued.
+	one := int64(1)
+	resp, executeErr := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
+		RequestID: requestID,
+		Statements: []rhiza.SQLStatement{{
+			SQL: `UPDATE upstream_provider_transactions
 		SET consumed_attempt=?, consumed_at_unix_ms=?
-		WHERE state_digest=? AND browser_binding_digest=? AND provider_id=? AND consumed_attempt IS NULL AND expires_at_unix_ms>?`, Args: []any{attempt, now.UnixMilli(), stateDigest, browserBindingDigest, providerID, now.UnixMilli()}})
+		WHERE state_digest=? AND browser_binding_digest=? AND provider_id=? AND consumed_attempt IS NULL AND expires_at_unix_ms>?`,
+			Args:                 []any{attempt, now.UnixMilli(), stateDigest, browserBindingDigest, providerID, now.UnixMilli()},
+			ExpectedRowsAffected: &one,
+		}},
+	})
+	if executeErr == nil && resp.RowsAffected == 1 {
+		return stored.tx, nil
+	}
 	reconciled, found, readErr := s.load(ctx, stateDigest, providerID)
 	if readErr != nil {
 		if executeErr != nil {
@@ -163,7 +178,7 @@ func (s *RhizaStore) Consume(ctx context.Context, stateDigest, browserBindingDig
 	if found && reconciled.consumedAttempt == attempt && now.Before(reconciled.tx.ExpiresAt) {
 		return reconciled.tx, nil
 	}
-	if executeErr != nil {
+	if executeErr != nil && !(resp.Status == rhiza.MutationRejected && resp.ErrorCode == rhiza.MutationErrorCodePreconditionFailed) {
 		return Transaction{}, executeErr
 	}
 	return Transaction{}, transactionConsumeFailure(found, reconciled, now)

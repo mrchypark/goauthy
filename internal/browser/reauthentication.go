@@ -67,5 +67,5 @@ func (s *Store) CreateReauthenticatedPasswordMFASession(ctx context.Context, sub
 		return IssuedSession{}, err
 	}
 	proof := &passwordAuthenticationProof{passwordGeneration: passwordGeneration, authenticationGeneration: authenticationGeneration}
-	return s.createSessionWithParentAndProof(ctx, subject, "mfa", expiresAt, peerIP, nil, &parent, proof, "")
+	return s.createSessionWithParentAndProof(ctx, subject, "mfa", expiresAt, peerIP, nil, &parent, proof, "", nil)
 }
