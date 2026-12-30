@@ -1858,3 +1858,28 @@ func TestLocalCallbackMFATrueClaimSetsMFAPassed(t *testing.T) {
 		t.Fatal("MFAPassed=false, want true for matching amr claim")
 	}
 }
+
+func TestLocalStartStaleAccountInteraction(t *testing.T) {
+	const loginURL = "https://issuer.example.com/base/account/login"
+	for _, tc := range []struct {
+		hint  string
+		cause error
+		want  int
+	}{
+		{"&restart=account", browser.ErrNotFound, 303},
+		{"&restart=account", errors.Join(errors.New("login"), browser.ErrExpired), 303},
+		{"&restart=account", browser.ErrRevoked, 400},
+		{"", browser.ErrNotFound, 400},
+		{"&restart=https://other.example", browser.ErrNotFound, 400},
+		{"&restart=account", errors.New("storage unavailable"), 400},
+	} {
+		hooks := (&localHookRecorder{prepareErr: tc.cause}).hooks()
+		hooks.AccountLoginURL = loginURL
+		h, _ := testLocalHandler(t, hooks)
+		w := httptest.NewRecorder()
+		h.LocalStartHandler().ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/upstream/google/start?redirect_uri=https://app.example.com/callback&interaction="+testCanonicalTestToken+tc.hint, nil))
+		if w.Code != tc.want || len(w.Result().Cookies()) != 0 || (tc.want == 303 && w.Header().Get("Location") != loginURL) {
+			t.Fatalf("hint=%q status=%d location=%q", tc.hint, w.Code, w.Header().Get("Location"))
+		}
+	}
+}

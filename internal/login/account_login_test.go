@@ -349,3 +349,51 @@ func TestAccountLoginPasswordMutationCount(t *testing.T) {
 		}
 	}
 }
+
+func TestApprovalLoginRenewsReusedInitSession(t *testing.T) {
+	h := testHandler(t)
+	h.issuer = "https://issuer.example.test"
+	now := time.Now().UTC().Truncate(time.Second)
+	h.now = func() time.Time { return now }
+	const peer = "203.0.113.8"
+	for _, tc := range []struct {
+		path    string
+		handler http.Handler
+	}{
+		{"/account/login", h.AccountLoginHandler(false)},
+		{"/oidc/device/login?user_code=ABCD1234", h.DeviceLoginHandler(false)},
+		{"/account/connection-login?handoff_id=AAAAAAAAAAAAAAAAAAAAAAAA", h.ConnectionHandoffLoginHandler(false)},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			init, err := h.browser.CreateInitSession(t.Context(), now.Add(5*time.Minute+46*time.Second), peer)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cookie, err := browser.SessionCookie(h.issuer, init.Token, init.ExpiresAt)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			r.RemoteAddr = peer + ":1234"
+			r.AddCookie(cookie)
+			w := httptest.NewRecorder()
+			tc.handler.ServeHTTP(w, r)
+			cookies := w.Result().Cookies()
+			if w.Code != 200 || len(cookies) != 1 || cookies[0].Value != init.Token {
+				t.Fatalf("session not reused, status=%d", w.Code)
+			}
+			want := now.Add(15 * time.Minute)
+			if !cookies[0].Expires.Equal(want) {
+				t.Errorf("cookie expiry=%v want %v", cookies[0].Expires, want)
+			}
+			session, err := h.browser.LoadSessionReadOnlyForPeer(t.Context(), init.Token, peer)
+			if err != nil || !session.ExpiresAt.Equal(want) {
+				t.Errorf("session expiry=%v want %v err=%v", session.ExpiresAt, want, err)
+			}
+			interaction, err := h.browser.LoadAuthorizationInteractionReadOnly(t.Context(), init.Token, interactionToken(t, w.Body.String()))
+			if err != nil || !interaction.ExpiresAt.Equal(want) {
+				t.Fatalf("interaction expiry=%v want %v err=%v", interaction.ExpiresAt, want, err)
+			}
+		})
+	}
+}

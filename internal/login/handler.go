@@ -1383,6 +1383,9 @@ func (h *Handler) CurrentExternalInitSession(r *http.Request) (string, string, e
 		return "", "", ErrExternalAuthentication
 	}
 	cookie, err := r.Cookie(name)
+	if errors.Is(err, http.ErrNoCookie) {
+		return "", "", errors.Join(ErrExternalAuthentication, browser.ErrNotFound)
+	}
 	if err != nil || cookie.Value == "" {
 		return "", "", ErrExternalAuthentication
 	}
@@ -1391,6 +1394,9 @@ func (h *Handler) CurrentExternalInitSession(r *http.Request) (string, string, e
 		return "", "", ErrExternalAuthentication
 	}
 	session, err := h.browser.LoadSessionReadOnlyForPeer(r.Context(), cookie.Value, peerIP)
+	if errors.Is(err, browser.ErrNotFound) || errors.Is(err, browser.ErrExpired) {
+		return "", "", errors.Join(ErrExternalAuthentication, err)
+	}
 	if err != nil || session.Authenticated() {
 		return "", "", ErrExternalAuthentication
 	}
@@ -1402,9 +1408,12 @@ func (h *Handler) CurrentExternalInitSession(r *http.Request) (string, string, e
 func (h *Handler) PrepareExternalAuthentication(r *http.Request, rawInteractionToken string) (string, string, string, error) {
 	sessionToken, sessionDigest, err := h.CurrentExternalInitSession(r)
 	if err != nil {
-		return "", "", "", ErrExternalAuthentication
+		return "", "", "", err
 	}
 	interaction, err := h.browser.LoadAuthorizationInteractionReadOnly(r.Context(), sessionToken, rawInteractionToken)
+	if errors.Is(err, browser.ErrNotFound) || errors.Is(err, browser.ErrExpired) {
+		return "", "", "", errors.Join(ErrExternalAuthentication, err)
+	}
 	if err != nil {
 		return "", "", "", ErrExternalAuthentication
 	}

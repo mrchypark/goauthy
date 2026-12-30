@@ -184,7 +184,10 @@ func (h *Handler) createLoginInteraction(r *http.Request, peerIP string, payload
 	var interaction browser.IssuedAuthorizationInteraction
 	if current, token, ok := h.session(r); ok && !current.Authenticated() && current.PeerIP != "" {
 		session = browser.IssuedSession{Session: current, Token: token}
-		interaction, err = h.browser.CreateAuthorizationInteraction(r.Context(), session.Token, interactionToken, payload, h.now().Add(interactionLifetime))
+		interaction, err = h.browser.CreateAuthorizationInteractionForInitSession(r.Context(), session.Token, peerIP, interactionToken, payload, h.now().Add(interactionLifetime))
+		if err == nil && interaction.ExpiresAt.After(session.ExpiresAt) {
+			session.ExpiresAt = interaction.ExpiresAt
+		}
 	} else {
 		session, interaction, err = h.browser.CreateInitSessionWithAuthorizationInteraction(r.Context(), peerIP, interactionToken, payload, h.now().Add(interactionLifetime))
 	}
