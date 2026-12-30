@@ -7,24 +7,17 @@ import (
 	"github.com/getkin/kin-openapi/openapi3"
 )
 
-func TestUserCreateContractIsRecoveryGated(t *testing.T) {
+func TestUserCreateContractAvailableWithoutRecovery(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		features Features
-		present  bool
-	}{{"disabled", Features{}, false}, {"enabled", Features{Recovery: true}, true}} {
+	}{{"recovery disabled", Features{}}, {"recovery enabled", Features{Recovery: true}}} {
 		t.Run(tc.name, func(t *testing.T) {
 			doc := &openapi3.T{Paths: openapi3.NewPaths(), Components: &openapi3.Components{Schemas: openapi3.Schemas{}}}
 			if err := addAdminOperations(doc, tc.features); err != nil {
 				t.Fatal(err)
 			}
 			path := doc.Paths.Find("/auth/v1/users")
-			if !tc.present {
-				if path != nil && path.Post != nil {
-					t.Fatal("unexpected create route")
-				}
-				return
-			}
 			if path == nil || path.Post == nil {
 				t.Fatal("missing create route")
 			}

@@ -479,7 +479,7 @@ func addAdminOperations(doc *openapi3.T, features Features) error {
 		add("PUT", "/auth/v1/blacklist/{ip}", "Update IP blacklist entry", ip, ip, write)
 		add("DELETE", "/auth/v1/blacklist/{ip}", "Delete IP blacklist entry", nil, nil, write)
 	}
-	if features.Recovery {
+	{
 		// Independent schemas: a generator may share refs for the same Go type.
 		// Tightening timezone must not accidentally tighten email or array items.
 		membership := func(pattern string) *openapi3.Schema {
@@ -496,9 +496,12 @@ func addAdminOperations(doc *openapi3.T, features Features) error {
 			"family_name":        openapi3.NewStringSchema().WithNullable().WithMinLength(1).WithMaxLength(32),
 			"user_expires":       openapi3.NewInt64Schema().WithNullable().WithMin(1719784800).WithMax(float64(math.MaxInt64 / 1000)),
 			"tz":                 openapi3.NewStringSchema().WithNullable().WithMinLength(1).WithMaxLength(48),
+			"mode":               openapi3.NewStringSchema().WithNullable().WithEnum("passkey"),
+			"password":           openapi3.NewStringSchema().WithNullable().WithMinLength(1).WithMaxLength(256),
+			"email_verified":     openapi3.NewBoolSchema().WithNullable(),
 		}, "email", "language", "roles")
 		createOp := add("POST", "/auth/v1/users", "Create user", create, detail, write)
-		createOp.Description = "Requires Users/create or a browser administrator. Delegated creators must assign no roles and only managed groups, including at least one existing group. Unknown entity names are filtered. Email is canonicalized; preferred usernames must match the deployment regex and be unique. Administrator creation exempts required/blacklist policy. Names and IANA timezones receive additional server validation."
+		createOp.Description = "Requires Users/create or a browser administrator. Delegated creators must assign no roles and only managed groups, including at least one existing group. Unknown entity names are filtered. Email is canonicalized; preferred usernames must match the deployment regex and be unique. Administrator creation exempts required/blacklist policy. When password is supplied or SMTP/password recovery is disabled, creates the account directly without sending a password_new email; optional email_verified marks the email verified immediately."
 		createOp.AddResponse(406, openapi3.NewResponse().WithDescription(http.StatusText(406)))
 	}
 	adminRegisterOp := add("POST", "/auth/v1/users/{subject}/webauthn/admin_register", "Admin passkey registration", nil, nil, browserWrite)

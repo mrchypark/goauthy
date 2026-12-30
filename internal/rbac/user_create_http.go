@@ -23,7 +23,9 @@ import (
 )
 
 // UserCreateRequest follows the administrator endpoint, not public signup:
-// no PoW, redirect, supplied password, enabled flag or client-chosen subject.
+// no PoW, redirect, enabled flag or client-chosen subject. An administrator
+// may optionally supply an initial password and email_verified flag (allowing
+// provisioning even when SMTP / password recovery is disabled).
 type UserCreateRequest struct {
 	Email             string   `json:"email"`
 	Language          string   `json:"language"`
@@ -35,6 +37,8 @@ type UserCreateRequest struct {
 	UserExpires       *int64   `json:"user_expires,omitempty"`
 	Timezone          *string  `json:"tz,omitempty"`
 	Mode              *string  `json:"mode,omitempty"`
+	Password          *string  `json:"password,omitempty"`
+	EmailVerified     *bool    `json:"email_verified,omitempty"`
 }
 
 // BindUserCreation is startup-only. It does not enable public registration.
@@ -64,10 +68,6 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	input, err := decodeUserCreate(w, r, h.userValuesPolicy.PreferredUsername)
 	if err != nil {
 		h.badRequest(w)
-		return
-	}
-	if h.userCreation == nil {
-		h.error(w, http.StatusServiceUnavailable, "Service Unavailable")
 		return
 	}
 	var guard string
@@ -101,10 +101,10 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if isPasskeyOnly {
-		subject, err := h.userCreation.CreatePasskeyOnlyUser(r.Context(), identity.UserCreation{OpenRegistration: identity.OpenRegistration{
+		subject, err := h.identity.CreatePasskeyOnlyUser(r.Context(), identity.UserCreation{OpenRegistration: identity.OpenRegistration{
 			Email: input.Email, Language: input.Language, SourceIP: browser.PeerIPFromContext(r.Context()),
 			PreferredUsernamePolicy: h.userValuesPolicy.PreferredUsername,
-		}, Roles: input.Roles, Groups: input.Groups}, guard, args)
+		}, Roles: input.Roles, Groups: input.Groups, EmailVerified: input.EmailVerified != nil && *input.EmailVerified}, guard, args)
 		if err != nil {
 			switch {
 			case errors.Is(err, identity.ErrCreateUnauthorized):
@@ -128,7 +128,7 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 	creation := identity.UserCreation{OpenRegistration: identity.OpenRegistration{
 		Email: input.Email, Language: input.Language, TTL: h.passwordNewTTL, SourceIP: browser.PeerIPFromContext(r.Context()),
 		PreferredUsernamePolicy: h.userValuesPolicy.PreferredUsername,
-	}, Roles: input.Roles, Groups: input.Groups}
+	}, Roles: input.Roles, Groups: input.Groups, EmailVerified: input.EmailVerified != nil && *input.EmailVerified}
 	if creation.SourceIP == "" {
 		creation.SourceIP, _ = loginpolicy.PeerIP(r.RemoteAddr)
 	}
@@ -149,9 +149,22 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		values, _ := json.Marshal(map[string]string{"tz": *input.Timezone})
 		creation.UserValuesJSON = string(values)
 	}
-	result, err := h.userCreation.CreateUser(r.Context(), creation, guard, args)
+	var subject string
+	if input.Password != nil || h.userCreation == nil {
+		var passwordBytes []byte
+		if input.Password != nil {
+			passwordBytes = []byte(*input.Password)
+		}
+		subject, err = h.identity.CreateDirectUserWithGuard(r.Context(), creation, passwordBytes, guard, args)
+	} else {
+		var result identity.OpenRegistrationResult
+		result, err = h.userCreation.CreateUser(r.Context(), creation, guard, args)
+		subject = result.Subject
+	}
 	if err != nil {
 		switch {
+		case errors.Is(err, identity.ErrPasswordRejected):
+			h.badRequest(w)
 		case errors.Is(err, identity.ErrCreateUnauthorized):
 			h.error(w, http.StatusForbidden, "Forbidden")
 		case errors.Is(err, identity.ErrCreateConflict):
@@ -162,7 +175,7 @@ func (h *Handler) CreateUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Users/create includes its own result, even for a key without Users/read.
-	user, _, status, err := h.store.detailUser(r.Context(), actor, result.Subject, guard, args, key != nil)
+	user, _, status, err := h.store.detailUser(r.Context(), actor, subject, guard, args, key != nil)
 	if err != nil {
 		h.writeStoreError(w, err)
 		return
@@ -215,7 +228,7 @@ func decodeUserCreate(w http.ResponseWriter, r *http.Request, policy *identity.P
 	}
 	for key := range fields {
 		switch key {
-		case "email", "language", "roles", "groups", "preferred_username", "given_name", "family_name", "user_expires", "tz", "mode":
+		case "email", "language", "roles", "groups", "preferred_username", "given_name", "family_name", "user_expires", "tz", "mode", "password", "email_verified":
 		default:
 			return input, ErrInvalid
 		}
@@ -254,6 +267,14 @@ func decodeUserCreate(w http.ResponseWriter, r *http.Request, policy *identity.P
 			return input, ErrInvalid
 		}
 		if _, err := time.LoadLocation(zone); err != nil {
+			return input, ErrInvalid
+		}
+	}
+	if input.Mode != nil && *input.Mode != "" && *input.Mode != "passkey" {
+		return input, ErrInvalid
+	}
+	if input.Password != nil {
+		if *input.Password == "" || (input.Mode != nil && *input.Mode == "passkey") {
 			return input, ErrInvalid
 		}
 	}
