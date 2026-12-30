@@ -202,7 +202,24 @@ func (s *Store) CompleteUpstreamLogin(ctx context.Context, subject string, bindi
 	if err != nil {
 		return IssuedSession{}, ErrNotFound
 	}
-	return s.createSessionWithParentAndProof(ctx, subject, authMethod, expiresAt, peerIP, &binding, nil, nil, oldDigest)
+	return s.createSessionWithParentAndProof(ctx, subject, authMethod, expiresAt, peerIP, &binding, nil, nil, oldDigest, nil)
+}
+
+// CompleteUpstreamLoginWithInteraction atomically consumes the one-time
+// authorization interaction, replaces the peer-bound init session, persists
+// the verified upstream binding, and records the login in one durable batch.
+func (s *Store) CompleteUpstreamLoginWithInteraction(ctx context.Context, subject string, binding UpstreamSessionBinding, authMethod string, expiresAt time.Time, peerIP, oldInitToken string, interaction PasswordInteraction) (IssuedSession, error) {
+	if strings.TrimSpace(subject) == "" || len(subject) > maxSubjectLength || !validUpstreamSessionBinding(binding) || (authMethod != "external" && authMethod != "mfa") {
+		return IssuedSession{}, errors.New("invalid upstream login")
+	}
+	if !validSessionID(interaction.Digest) || validateInteraction(interaction.RequestID, interaction.Payload) != nil {
+		return IssuedSession{}, ErrNotFound
+	}
+	oldDigest, err := tokenDigest(oldInitToken)
+	if err != nil {
+		return IssuedSession{}, ErrNotFound
+	}
+	return s.createSessionWithParentAndProof(ctx, subject, authMethod, expiresAt, peerIP, &binding, nil, nil, oldDigest, &interaction)
 }
 
 // CreateInitSession creates short-lived pre-login state. It must be exchanged
@@ -279,7 +296,7 @@ func (s *Store) CreateInitSessionWithAuthorizationInteraction(ctx context.Contex
 		expiredInteractionCleanup(now),
 		s.authorizationInteractionInsert(interactionDigest, requestID, sessionDigest, payload, now, expiresAt),
 	)
-	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID:  mutationID("init-authorization-pair-create", sessionDigest, interactionDigest),
 		Statements: statements,
 	})
@@ -300,11 +317,11 @@ func (s *Store) CreateInitSessionWithAuthorizationInteraction(ctx context.Contex
 		}
 		return IssuedSession{}, IssuedAuthorizationInteraction{}, err
 	}
-	// Read back the stored session and require that the guarded insert happened.
-	session, _, err := s.loadSession(ctx, sessionDigest, now)
-	if err != nil {
-		return IssuedSession{}, IssuedAuthorizationInteraction{}, err
-	}
+	// Init sessions have no subject and therefore no account-expiry cap;
+	// ExpectedRowsAffected on both inserts already proved the row committed.
+	nowTrunc := time.UnixMilli(now.UnixMilli()).UTC()
+	expTrunc := time.UnixMilli(expiresAt.UnixMilli()).UTC()
+	session := Session{ID: sessionDigest, CreatedAt: nowTrunc, ExpiresAt: expTrunc, PeerIP: peerIP, lastSeenAt: nowTrunc}
 	return IssuedSession{Session: session, Token: sessionToken},
 		IssuedAuthorizationInteraction{AuthorizationInteraction: AuthorizationInteraction{RequestID: requestID, Payload: append([]byte(nil), payload...), ExpiresAt: expiresAt}, Token: interactionToken}, nil
 }
@@ -319,10 +336,10 @@ type passwordAuthenticationProof struct {
 }
 
 func (s *Store) createSessionWithParent(ctx context.Context, subject, authMethod string, expiresAt time.Time, peerIP string, binding *UpstreamSessionBinding, parent *Session) (IssuedSession, error) {
-	return s.createSessionWithParentAndProof(ctx, subject, authMethod, expiresAt, peerIP, binding, parent, nil, "")
+	return s.createSessionWithParentAndProof(ctx, subject, authMethod, expiresAt, peerIP, binding, parent, nil, "", nil)
 }
 
-func (s *Store) createSessionWithParentAndProof(ctx context.Context, subject, authMethod string, expiresAt time.Time, peerIP string, binding *UpstreamSessionBinding, parent *Session, proof *passwordAuthenticationProof, oldDigest string) (IssuedSession, error) {
+func (s *Store) createSessionWithParentAndProof(ctx context.Context, subject, authMethod string, expiresAt time.Time, peerIP string, binding *UpstreamSessionBinding, parent *Session, proof *passwordAuthenticationProof, oldDigest string, interaction *PasswordInteraction) (IssuedSession, error) {
 	now := s.timeNow()
 	expiresAt = expiresAt.UTC()
 	if !expiresAt.After(now) {
@@ -358,7 +375,21 @@ func (s *Store) createSessionWithParentAndProof(ctx context.Context, subject, au
 		one := int64(1)
 		insert.ExpectedRowsAffected = &one
 	}
-	statements := append(expiredSessionCleanupStatements(now), insert)
+	statements := expiredSessionCleanupStatements(now)
+	if interaction != nil {
+		attempt, err := randomID(16)
+		if err != nil {
+			return IssuedSession{}, err
+		}
+		one := int64(1)
+		statements = append(statements, rhiza.SQLStatement{SQL: `UPDATE browser_authorization_interactions
+   SET consumed_attempt=?, consumed_at_unix_ms=?
+   WHERE token_digest=? AND session_digest=? AND consumed_attempt IS NULL AND expires_at_unix_ms>?
+   AND request_id=? AND payload=?
+   AND EXISTS (SELECT 1 FROM browser_sessions WHERE token_digest=? AND last_seen_at_unix_ms>?)`,
+			Args: []any{attempt, now.UnixMilli(), interaction.Digest, oldDigest, now.UnixMilli(), interaction.RequestID, base64.RawURLEncoding.EncodeToString(interaction.Payload), oldDigest, now.Add(-s.idleTimeout).UnixMilli()}, ExpectedRowsAffected: &one})
+	}
+	statements = append(statements, insert)
 	if binding != nil {
 		statements = append(statements, rhiza.SQLStatement{SQL: `INSERT INTO browser_upstream_session_bindings (session_digest, issuer, client_id, upstream_subject, upstream_sid, created_at_unix_ms)
 			SELECT ?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM browser_sessions WHERE token_digest=? AND subject=? AND auth_method=? AND created_at_unix_ms=?)`,
@@ -379,11 +410,22 @@ func (s *Store) createSessionWithParentAndProof(ctx context.Context, subject, au
 		one := int64(1)
 		statements = append(statements, rhiza.SQLStatement{SQL: `UPDATE browser_sessions SET revoked_at_unix_ms=? WHERE token_digest=? AND revoked_at_unix_ms IS NULL`, Args: []any{now.UnixMilli(), parent.ID}, ExpectedRowsAffected: &one})
 	}
-	_, err = storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	execCtx := ctx
+	if subject == "" {
+		// Unauthenticated init sessions are short-lived, retryable pre-login state.
+		execCtx = storage.WithAsyncWrite(ctx)
+	}
+	response, err := storage.Execute(execCtx, s.db, rhiza.ExecuteRequest{
 		RequestID:  mutationID("session-create", digest),
 		Statements: statements,
 	})
 	if err != nil {
+		if errors.Is(err, rhiza.ErrCommitUnknown) || errors.Is(err, rhiza.ErrRequestConflict) {
+			return IssuedSession{}, err
+		}
+		if interaction != nil && response.Status == rhiza.MutationRejected && response.ErrorCode == rhiza.MutationErrorCodePreconditionFailed {
+			return IssuedSession{}, ErrNotFound
+		}
 		return IssuedSession{}, err
 	}
 	// Read the stored cap and require that the guarded insert actually happened.
@@ -505,6 +547,9 @@ func (s *Store) createPasswordAuthenticationSession(ctx context.Context, subject
 		Statements: statements,
 	})
 	if err != nil {
+		if errors.Is(err, rhiza.ErrCommitUnknown) || errors.Is(err, rhiza.ErrRequestConflict) {
+			return IssuedSession{}, err
+		}
 		if interaction != nil && response.Status == rhiza.MutationRejected && response.ErrorCode == rhiza.MutationErrorCodePreconditionFailed {
 			return IssuedSession{}, ErrNotFound
 		}
@@ -860,7 +905,7 @@ func (s *Store) createAuthorizationInteraction(ctx context.Context, sessionDiges
 			Args: []any{expiresAt.UnixMilli(), now.UnixMilli(), sessionDigest},
 		})
 	}
-	response, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{
+	response, err := storage.Execute(storage.WithAsyncWrite(ctx), s.db, rhiza.ExecuteRequest{
 		RequestID:  mutationID("authorization-create", digest),
 		Statements: statements,
 	})

@@ -1358,6 +1358,11 @@ func (h *Handler) completeExternalAuthentication(w http.ResponseWriter, r *http.
 		http.Error(w, "Invalid login request", http.StatusUnauthorized)
 		return
 	}
+	if binding != nil && target.acceptsSubject(subject) && (target.approval == nil || target.approval.ParentSessionDigest == "") {
+		pending := &browser.PasswordInteraction{Digest: interactionDigest, RequestID: interaction.RequestID, Payload: interaction.Payload}
+		h.completeLoginSession(w, r, sessionToken, subject, authMethod, 0, 0, target, peerIP, nil, binding, pending, target.approval == nil)
+		return
+	}
 	consumed, err := h.consumeAuthenticationRequest(r, target, sessionToken, interactionDigest, subject, peerIP, func(ctx context.Context) (browser.AuthorizationInteraction, error) {
 		return h.browser.ConsumeAuthorizationInteractionByDigest(ctx, sessionToken, interactionDigest)
 	})
@@ -1560,14 +1565,16 @@ func (h *Handler) completeBrowserAuthentication(w http.ResponseWriter, r *http.R
 		http.Error(w, http.StatusText(http.StatusServiceUnavailable), http.StatusServiceUnavailable)
 		return browser.IssuedSession{}, false
 	}
-	if pending != nil && h.policy != nil {
-		if pending.SuccessMeanMs > 0 {
-			h.lastPolicySuccessMs.Store(h.now().UTC().UnixMilli())
-		}
-		// Keep interaction-consume and policy-success stage series complete on
-		// the atomic CompletePasswordLogin fast path.
+	if pending != nil {
 		h.recordAuthStage(r.Context(), metrics.AuthStageInteractionConsume, time.Now())
-		h.recordAuthStage(r.Context(), metrics.AuthStagePolicySuccess, time.Now())
+		if binding == nil && h.policy != nil {
+			if pending.SuccessMeanMs > 0 {
+				h.lastPolicySuccessMs.Store(h.now().UTC().UnixMilli())
+			}
+			// Keep policy-success stage series complete on the atomic
+			// CompletePasswordLogin fast path.
+			h.recordAuthStage(r.Context(), metrics.AuthStagePolicySuccess, time.Now())
+		}
 	}
 	if h.metrics != nil {
 		h.metrics.AuthSuccess()
@@ -1686,7 +1693,11 @@ func (h *Handler) rotateBrowserSessionWithParent(w http.ResponseWriter, r *http.
 		if authMethod != "external" && authMethod != "mfa" {
 			return browser.IssuedSession{}, errors.New("upstream binding requires external or mfa authentication")
 		}
-		newSession, err = h.browser.CompleteUpstreamLogin(r.Context(), subject, *binding, authMethod, h.now().Add(sessionLifetime), peerIP, sessionToken)
+		if pending != nil {
+			newSession, err = h.browser.CompleteUpstreamLoginWithInteraction(r.Context(), subject, *binding, authMethod, h.now().Add(sessionLifetime), peerIP, sessionToken, *pending)
+		} else {
+			newSession, err = h.browser.CompleteUpstreamLogin(r.Context(), subject, *binding, authMethod, h.now().Add(sessionLifetime), peerIP, sessionToken)
+		}
 		combined = true
 	} else if pending != nil {
 		newSession, err = h.browser.CompletePasswordLogin(r.Context(), subject, passwordGeneration, authenticationGeneration, h.now().Add(sessionLifetime), peerIP, sessionToken, *pending)

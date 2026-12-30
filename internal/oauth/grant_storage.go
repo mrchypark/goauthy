@@ -291,12 +291,22 @@ func (s *Store) Commit(ctx context.Context) error {
 		tx.statements = append(tx.statements, stmt)
 	}
 	tx.done = true
-	_, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: tx.requestID, Statements: tx.statements})
+	execCtx := ctx
+	if tx.kind == "issue" {
+		// Authorization codes and PKCE requests are short-lived (60s), retryable
+		// pre-token state; quorum commit without synchronous S3 archive suffices.
+		execCtx = storage.WithAsyncWrite(ctx)
+	}
+	response, err := storage.Execute(execCtx, s.db, rhiza.ExecuteRequest{RequestID: tx.requestID, Statements: tx.statements})
 	if err != nil {
-		if (tx.kind == "issue" || tx.kind == "device" || tx.kind == "exchange") && strings.Contains(err.Error(), "error_code="+string(rhiza.MutationErrorCodePreconditionFailed)) {
-			return fosite.ErrSerializationFailure
+		if errors.Is(err, rhiza.ErrCommitUnknown) {
+			return err
 		}
 		if errors.Is(err, rhiza.ErrRequestConflict) && (tx.kind == "code" || tx.kind == "refresh") {
+			return fosite.ErrSerializationFailure
+		}
+		if (tx.kind == "issue" || tx.kind == "device" || tx.kind == "exchange" || tx.kind == "code" || tx.kind == "refresh") &&
+			((response.Status == rhiza.MutationRejected && response.ErrorCode == rhiza.MutationErrorCodePreconditionFailed) || strings.Contains(err.Error(), "error_code="+string(rhiza.MutationErrorCodePreconditionFailed))) {
 			return fosite.ErrSerializationFailure
 		}
 		return err
@@ -328,23 +338,6 @@ func (s *Store) Commit(ctx context.Context) error {
 			return fosite.ErrSerializationFailure
 		}
 		return nil
-	}
-	if tx.kind != "code" && tx.kind != "refresh" {
-		return nil
-	}
-	column, table := "used_attempt", "oauth_authorize_codes"
-	if tx.kind == "refresh" {
-		column, table = "rotated_attempt", "oauth_refresh_tokens"
-	}
-	result, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:  `SELECT 1 FROM ` + table + ` WHERE signature = ? AND ` + column + ` = ?`,
-		Args: []any{tx.key, tx.attempt}, Consistency: rhiza.ConsistencyLinearizable,
-	})
-	if err != nil {
-		return err
-	}
-	if len(result.Rows) != 1 {
-		return fosite.ErrSerializationFailure
 	}
 	return nil
 }
@@ -1026,8 +1019,9 @@ func (s *Store) InvalidateAuthorizeCodeSession(ctx context.Context, signature st
 	guard += managedGuard
 	guardArgs = append(guardArgs, managedArgs...)
 	args := append([]any{tx.attempt, signature}, guardArgs...)
+	one := int64(1)
 	tx.statements = append(tx.statements,
-		rhiza.SQLStatement{SQL: `UPDATE oauth_authorize_codes SET invalidated = 1, used_attempt = ? WHERE signature = ? AND invalidated = 0` + guard, Args: args},
+		rhiza.SQLStatement{SQL: `UPDATE oauth_authorize_codes SET invalidated = 1, used_attempt = ? WHERE signature = ? AND invalidated = 0` + guard, Args: args, ExpectedRowsAffected: &one},
 		rhiza.SQLStatement{SQL: `DELETE FROM oauth_pkce_requests WHERE signature = ? AND EXISTS (
 			SELECT 1 FROM oauth_authorize_codes WHERE signature = ? AND used_attempt = ?)` + guard, Args: append([]any{signature, signature, tx.attempt}, guardArgs...)},
 	)
@@ -1368,7 +1362,7 @@ func (s *Store) CreateAccessTokenSession(ctx context.Context, signature string, 
 	// rejected issuance INSERT. The exact success of each intended insert is
 	// therefore a statement precondition rather than an aggregate row count.
 	var exactIssue *int64
-	if clientCredentialsGuarded || (tx != nil && (tx.kind == "device" || tx.kind == "exchange")) {
+	if clientCredentialsGuarded || (tx != nil && (tx.kind == "device" || tx.kind == "exchange" || tx.kind == "code" || tx.kind == "refresh")) {
 		one := int64(1)
 		exactIssue = &one
 	}
@@ -1690,7 +1684,7 @@ func (s *Store) CreateRefreshTokenSession(ctx context.Context, signature, access
 		cleanupArgs = append(cleanupArgs, guardArgs...)
 	}
 	var exactIssue *int64
-	if tx != nil && tx.kind == "device" {
+	if tx != nil && (tx.kind == "device" || tx.kind == "code" || tx.kind == "refresh") {
 		one := int64(1)
 		exactIssue = &one
 	}
@@ -1758,9 +1752,10 @@ func (s *Store) RotateRefreshToken(ctx context.Context, requestID, signature str
 	principalArgs = append(principalArgs, managedArgs...)
 	rotateArgs := append([]any{tx.attempt, signature, requestID}, principalArgs...)
 	guardArgs := append([]any{requestID, signature, tx.attempt}, principalArgs...)
+	one := int64(1)
 	tx.statements = append(tx.statements,
 		rhiza.SQLStatement{SQL: `UPDATE oauth_refresh_tokens SET active = 0, rotated_attempt = ?
-			WHERE signature = ? AND request_id = ? AND active = 1` + principalGuard, Args: rotateArgs},
+			WHERE signature = ? AND request_id = ? AND active = 1` + principalGuard, Args: rotateArgs, ExpectedRowsAffected: &one},
 		rhiza.SQLStatement{SQL: `UPDATE oauth_refresh_tokens SET active = 0 WHERE request_id = ? AND ` + guard + principalGuard, Args: guardArgs},
 		rhiza.SQLStatement{SQL: `DELETE FROM oauth_access_tokens WHERE request_id = ? AND ` + guard + principalGuard, Args: guardArgs},
 		rhiza.SQLStatement{SQL: `DELETE FROM oauth_token_requests WHERE NOT EXISTS (
