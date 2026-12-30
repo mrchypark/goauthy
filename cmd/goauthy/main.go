@@ -1051,6 +1051,11 @@ func run() (err error) {
 	if err := rbacHandler.BindSaaSCredentials(saasCredentials); err != nil {
 		return fmt.Errorf("configure SaaS credential HTTP: %w", err)
 	}
+	workers.Add(1)
+	go func() {
+		defer workers.Done()
+		saas.RunProactiveRefreshWorker(workerCtx, saasCredentials, providerStore, 0)
+	}()
 	if err := oauthServer.PinBootstrapConnections(ctx, connectionsResource); err != nil {
 		return fmt.Errorf("pin bootstrap connections policy: %w", err)
 	}

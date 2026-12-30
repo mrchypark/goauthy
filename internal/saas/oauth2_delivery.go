@@ -45,7 +45,7 @@ func (s *CredentialStore) deliverOAuth2WithGrant(ctx context.Context, g UseGrant
 	if err != nil {
 		return OAuth2Delivery{}, err
 	}
-	policy, pa := s.usePolicy(g, 0)
+	policy, pa := s.useDeliveryPolicy(g, 0)
 	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT x.token_version,d.auth_method,COALESCE(p.revision,0) FROM saas_connection_credentials x JOIN auth_collection_definitions d ON d.id=x.collection_id LEFT JOIN saas_providers p ON p.id=x.provider_id WHERE x.connection_id=? AND ` + policy + ` AND (` + auth + `)`, Args: append(append([]any{g.ConnectionID}, pa...), aa...), Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return OAuth2Delivery{}, err
@@ -60,7 +60,7 @@ func (s *CredentialStore) deliverOAuth2WithGrant(ctx context.Context, g UseGrant
 		return OAuth2Delivery{}, ErrUseGrantNotFound
 	}
 	binding := credentialBinding{Owner: g.Owner, CollectionID: g.CollectionID, ConnectionID: g.ConnectionID, ProviderID: g.ProviderID, Generation: g.Generation, TokenVersion: version}
-	value, err := s.Load(ctx, binding, guard)
+	value, err := s.loadForDelivery(ctx, binding, guard)
 	if err != nil {
 		return OAuth2Delivery{}, err
 	}

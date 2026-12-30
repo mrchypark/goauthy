@@ -2,6 +2,7 @@ package saas
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/mrchypark/rhiza"
@@ -17,8 +18,8 @@ func (s *CredentialStore) RefreshOAuth2(ctx context.Context, providers *Provider
 	if err != nil {
 		return OAuth2Status{}, err
 	}
-	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT c.generation,x.provider_id FROM auth_collection_connections c JOIN auth_collection_definitions d ON d.id=c.collection_id JOIN saas_connection_credentials x ON x.connection_id=c.id WHERE c.owner_subject=? AND c.collection_id=? AND c.id=? AND c.generation=x.generation AND x.token_version=? AND x.state='ready' AND d.auth_method='oauth2' AND (` + base + `)`, Args: append([]any{owner, collection, connection, expectedVersion}, ba...), Consistency: rhiza.ConsistencyLinearizable})
-	if err != nil || len(q.Rows) != 1 || len(q.Rows[0]) != 2 {
+	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT c.generation,x.provider_id,x.state,x.refresh_claimed_at_unix_ms FROM auth_collection_connections c JOIN auth_collection_definitions d ON d.id=c.collection_id JOIN saas_connection_credentials x ON x.connection_id=c.id WHERE c.owner_subject=? AND c.collection_id=? AND c.id=? AND c.generation=x.generation AND x.token_version=? AND x.state IN ('ready','refreshing') AND d.auth_method='oauth2' AND (` + base + `)`, Args: append([]any{owner, collection, connection, expectedVersion}, ba...), Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(q.Rows) != 1 || len(q.Rows[0]) != 4 {
 		if err != nil {
 			return OAuth2Status{}, err
 		}
@@ -26,7 +27,8 @@ func (s *CredentialStore) RefreshOAuth2(ctx context.Context, providers *Provider
 	}
 	generation, generationOK := q.Rows[0][0].(string)
 	providerID, providerOK := q.Rows[0][1].(string)
-	if !generationOK || !providerOK || generation == "" || providerID == "" {
+	state, stateOK := q.Rows[0][2].(string)
+	if !generationOK || !providerOK || !stateOK || generation == "" || providerID == "" {
 		return OAuth2Status{}, ErrCredentialNotFound
 	}
 	provider, err := providers.Get(ctx, providerID, authority)
@@ -35,6 +37,13 @@ func (s *CredentialStore) RefreshOAuth2(ctx context.Context, providers *Provider
 	}
 	if !provider.OAuth2.manualAllowed() {
 		return OAuth2Status{}, ErrCredentialNotFound
+	}
+	reusable := provider.OAuth2.reusableRefreshToken()
+	if state == "refreshing" {
+		claimedAt, hasClaimedAt := q.Rows[0][3].(int64)
+		if !reusable || (hasClaimedAt && claimedAt+refreshClaimLeaseMS > s.now()) {
+			return OAuth2Status{}, ErrCredentialConflict
+		}
 	}
 	_, providerGuard, err := oauth2Provider(ctx, providers, provider.ID, provider.CallbackURI, authority)
 	if err != nil {
@@ -45,18 +54,28 @@ func (s *CredentialStore) RefreshOAuth2(ctx context.Context, providers *Provider
 		return OAuth2Status{}, err
 	}
 	binding := credentialBinding{Owner: owner, CollectionID: collection, ConnectionID: connection, ProviderID: providerID, Generation: generation, TokenVersion: expectedVersion}
-	return s.refreshOAuth2(ctx, oauthClient, binding, providerGuard)
+	return s.refreshOAuth2WithOptions(ctx, oauthClient, binding, providerGuard, reusable)
 }
 
 // The private adapter parameter substitutes only the external HTTP boundary in
 // tests. The public entry point always uses the registered restricted client.
 func (s *CredentialStore) refreshOAuth2(ctx context.Context, oauthClient *OAuth2, binding credentialBinding, providerGuard func() (string, []any)) (OAuth2Status, error) {
+	return s.refreshOAuth2WithOptions(ctx, oauthClient, binding, providerGuard, false)
+}
+
+func (s *CredentialStore) refreshOAuth2WithOptions(ctx context.Context, oauthClient *OAuth2, binding credentialBinding, providerGuard func() (string, []any), reusable bool) (OAuth2Status, error) {
 	if ctx == nil || s == nil || oauthClient == nil {
 		return OAuth2Status{}, ErrCredentialNotFound
 	}
-	_, err := s.refreshCredential(ctx, binding, providerGuard, func(ctx context.Context, old credential) (credential, error) {
+	_, err := s.refreshCredentialWithOptions(ctx, binding, providerGuard, reusable, func(ctx context.Context, old credential) (credential, error) {
 		token, err := oauthClient.Refresh(ctx, old.RefreshToken)
-		if err != nil || token == nil || strings.TrimSpace(token.AccessToken) == "" {
+		if err != nil {
+			if errors.Is(err, ErrOAuth2Permanent) {
+				return credential{}, ErrOAuth2Permanent
+			}
+			return credential{}, ErrOAuth2Exchange
+		}
+		if token == nil || strings.TrimSpace(token.AccessToken) == "" {
 			return credential{}, ErrOAuth2Exchange
 		}
 		expires := int64(0)
@@ -68,15 +87,18 @@ func (s *CredentialStore) refreshOAuth2(ctx context.Context, oauthClient *OAuth2
 		}
 		deadline, err := refreshDeadline(token, s.now(), old.RefreshExpiresAtUnixMS)
 		if err != nil {
-			return credential{}, err
+			return credential{}, errRefreshUncertain
 		}
 		scopes, err := oauthClient.grantedScopes(token, old.Scopes)
 		if err != nil {
-			return credential{}, err
+			return credential{}, errRefreshUncertain
 		}
 		account, err := oauthClient.Identity(ctx, token.AccessToken)
-		if err != nil || account != old.AccountID {
-			return credential{}, ErrOAuth2Identity
+		if err != nil {
+			return credential{}, ErrOAuth2Exchange
+		}
+		if account != old.AccountID {
+			return credential{}, errRefreshUncertain
 		}
 		if expires != 0 && expires <= s.now() {
 			return credential{}, ErrOAuth2Exchange
