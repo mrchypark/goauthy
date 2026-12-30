@@ -26,7 +26,7 @@ func writeSaaSConfig(t *testing.T, secret, config string) string {
 func TestLoadSaaSProvidersBuildsNonSecretAdapters(t *testing.T) {
 	t.Parallel()
 	path := writeSaaSConfig(t, "saas-secret-123456", `{"providers":[
-		{"id":"acme","kind":"oauth2","client_id":"client","client_secret_file":"SECRET_FILE","callback_uri":"https://app.example.test/callback","auth_endpoint":"https://provider.example.test/authorize","token_endpoint":"https://provider.example.test/token","scopes":["read","write"],"auth_style":"params"},
+		{"id":"acme","kind":"oauth2","client_id":"client","client_secret_file":"SECRET_FILE","callback_uri":"https://app.example.test/callback","auth_endpoint":"https://provider.example.test/authorize","token_endpoint":"https://provider.example.test/token","scopes":["read","write"],"auth_style":"params","oauth2":{"authorization_params":{"access_type":"offline","prompt":"consent"}}},
 		{"id":"github","kind":"github","client_id":"github-client","client_secret_file":"SECRET_FILE","callback_uri":"https://app.example.test/github/callback"}
 	]}`)
 	providers, err := loadSaaSProviders(path)
@@ -50,8 +50,13 @@ func TestLoadSaaSProvidersBuildsNonSecretAdapters(t *testing.T) {
 			t.Fatalf("%s callback: %v", id, err)
 		}
 	}
-	if _, err := providers["acme"].OAuth2.AuthorizationURL("state", strings.Repeat("v", 43)); err != nil {
+	raw, err := providers["acme"].OAuth2.AuthorizationURL("state", strings.Repeat("v", 43))
+	if err != nil {
 		t.Fatalf("oauth2 adapter: %v", err)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Query().Get("access_type") != "offline" || u.Query().Get("prompt") != "consent" || u.Query().Get("code_challenge_method") != "S256" {
+		t.Fatal("provider options missing")
 	}
 	if _, err := providers["github"].GitHub.AuthorizationURL("state", strings.Repeat("v", 43)); err != nil {
 		t.Fatalf("github adapter: %v", err)

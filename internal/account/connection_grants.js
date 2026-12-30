@@ -24,15 +24,31 @@
     const isCurrent = () => typeof current === 'function' && current();
     const setBusy = (value) => { localBusy = value; manage.disabled = value; close.disabled = value; list.querySelectorAll('button').forEach((button) => { button.disabled = value; }); updateControls(); };
     const updateControls = () => { if (!createForm) return; createForm.querySelectorAll('input,textarea,button').forEach((control) => { control.disabled = localBusy || (control.dataset.grantReview !== undefined && (!loaded || (canCreateApiKey ? !connectorDigest : !oauth))) || (control.dataset.grantCreate !== undefined && (!loaded || (canCreateApiKey ? !connectorDigest : !oauth) || !reviewChecked())); }); };
-    let reviewChecked = () => false;
+    let reviewChecked = () => false, editGrant = () => {}, cancelEdit = () => {};
     const message = (value, error) => { status.textContent = value; status.className = `hint${error ? ' error' : ''}`; };
     const path = `/auth/v1/account/connections/${encodeURIComponent(collection)}/${encodeURIComponent(connection.id)}`;
-    const clearCreate = () => { connectorDigest = ''; oauth = null; if (createForm) { createForm.querySelectorAll('input,textarea').forEach((input) => { if (input.dataset.grantConsumer !== undefined || input.dataset.grantPurpose !== undefined || input.dataset.grantExpiry !== undefined) input.value = ''; }); createForm.querySelectorAll('[data-grant-review]').forEach((input) => { input.checked = false; }); createForm.querySelectorAll('[data-grant-refresh]').forEach((input) => { input.checked = false; }); updateControls(); } };
+    const clearCreate = () => { cancelEdit(); connectorDigest = ''; oauth = null; if (createForm) { createForm.querySelectorAll('input,textarea').forEach((input) => { if (input.dataset.grantConsumer !== undefined || input.dataset.grantPurpose !== undefined || input.dataset.grantExpiry !== undefined) input.value = ''; }); createForm.querySelectorAll('[data-grant-review]').forEach((input) => { input.checked = false; }); createForm.querySelectorAll('[data-grant-refresh]').forEach((input) => { input.checked = false; }); updateControls(); } };
     const renderGrant = (grant) => {
       const row = document.createElement('article'); row.className = 'connection-row';
       const details = document.createElement('p'); details.textContent = t('Grant {id} · Consumer: {consumer} · Mode: {mode} · Purpose: {purpose} · Resource: {resource} · Expires: {expires} · {status}', { id: text(grant.id), consumer: text(grant.consumer_client_id), mode: text(grant.mode), purpose: text(grant.purpose), resource: text(grant.resource), expires: expiryText(grant.expires_at_unix_ms), status: grant.revoked ? t('Revoked') : t('Stored consent') });
       const note = document.createElement('p'); note.className = 'hint'; note.textContent = t('Stored consent; current policy is checked on each use.'); row.append(details, note);
       if (!grant.revoked) {
+        if (canCreateOAuth && grant.mode === 'credential_delivery') {
+          const expiration = Number(grant.expires_at_unix_ms);
+          const remaining = expiration - Date.now();
+          const refreshInfo = document.createElement('p');
+          refreshInfo.textContent = grant.allow_refresh ? t('Refresh allowed') : t('Refresh not allowed');
+          if (grant.allow_workload) refreshInfo.textContent += ' · ' + t('Unattended use allowed');
+          if (remaining <= 7 * 86400000) refreshInfo.textContent += ' · ' + (remaining <= 0 ? t('Consent expired') : t('Consent expires within 7 days'));
+          row.append(refreshInfo);
+          if (oauth && remaining > 0) {
+            const edit = document.createElement('button');
+            edit.type = 'button'; edit.dataset.slot = 'button'; edit.dataset.grantEdit = grant.id;
+            edit.textContent = t('Edit consent');
+            edit.addEventListener('click', () => editGrant(grant));
+            row.append(edit);
+          }
+        }
         const revoke = document.createElement('button'); revoke.type = 'button'; revoke.className = 'secondary'; revoke.dataset.grantControl = ''; revoke.dataset.grantRevoke = text(grant.id); revoke.textContent = t('Revoke access'); revoke.addEventListener('click', () => revokeGrant(grant)); row.append(revoke);
       }
       return row;
@@ -59,6 +75,15 @@
         if (!settings) { settings = document.createElement('p'); settings.className = 'connection-key-settings'; panel.insertBefore(settings, createForm); }
         settings.hidden = false;
         settings.textContent = t('Provider: {provider}\nAccount: {account}\nGranted scopes:\n{scopes}', { provider: text(info.provider_id), account: text(info.account_id), scopes: info.scopes.map(text).join('\n') });
+        if (typeof info.refresh_available === 'boolean') {
+          const refreshState = info.refresh_strategy === 'disabled' ? t('Refresh disabled by provider policy')
+            : !info.refresh_available ? t('Reconnect to enable refresh')
+            : info.refresh_strategy === 'on_demand' ? t('Automatic refresh available with consent') : t('Manual refresh available');
+          settings.textContent += '\n' + refreshState;
+          if (info.token_expires_at_unix_ms) settings.textContent += '\n' + t('Access token expires {date}', {date: expiryText(info.token_expires_at_unix_ms)});
+          if (info.refresh_expires_at_unix_ms) settings.textContent += '\n' + t('Refresh token expires {date}', {date: expiryText(info.refresh_expires_at_unix_ms)});
+        }
+        render();
         updateControls();
       } catch (_) { if (token === generation && isCurrent()) message(t('Unable to load connected OAuth access. Close and reopen before creating access.'), true); }
     };
@@ -70,23 +95,59 @@
       const expiryLabel = document.createElement('label'); expiryLabel.textContent = t('Expires'); const expiry = document.createElement('input'); expiry.type = 'datetime-local'; expiry.dataset.grantControl = ''; expiry.dataset.grantExpiry = text(connection.id); expiry.id = `grant-expiry-${connection.id}`; expiryLabel.htmlFor = expiry.id;
       const mode = document.createElement('p'); mode.textContent = canCreateOAuth ? t('Mode: credential delivery') : t('Mode: proxy');
       let refresh = null, refreshLabel = null;
-      if (canCreateOAuth) { refreshLabel = document.createElement('label'); refresh = document.createElement('input'); refresh.type = 'checkbox'; refresh.dataset.grantControl = ''; refresh.dataset.grantRefresh = text(connection.id); const refreshText = document.createElement('span'); refreshText.textContent = t('Allow refresh-token use for future deliveries'); refreshLabel.append(refresh, refreshText); }
+      if (canCreateOAuth) { refreshLabel = document.createElement('label'); refreshLabel.className = 'connection-key-review'; refresh = document.createElement('input'); refresh.type = 'checkbox'; refresh.dataset.grantControl = ''; refresh.dataset.grantRefresh = text(connection.id); const refreshText = document.createElement('span'); refreshText.textContent = t('Allow refresh-token use for future deliveries'); refreshLabel.append(refresh, refreshText); }
+      const workload = document.createElement('input');
+      workload.type = 'checkbox'; workload.dataset.grantWorkload = text(connection.id);
+      workload.dataset.grantControl = '';
+      const workloadLabel = document.createElement('label'); workloadLabel.className = 'connection-key-review';
+      const workloadText = document.createElement('span');
+      workloadText.textContent = t('Allow this service account to retrieve access tokens without a signed-in user');
+      workloadLabel.append(workload, workloadText);
       const reviewLabel = document.createElement('label'); reviewLabel.className = 'connection-key-review'; const review = document.createElement('input'); review.type = 'checkbox'; review.dataset.grantControl = ''; review.dataset.grantReview = text(connection.id); const reviewText = document.createElement('span'); reviewText.textContent = t('I authorize this consumer to use all displayed operations until the expiry. No implicit consent is granted.'); reviewLabel.append(review, reviewText);
       if (canCreateOAuth) { const warning = document.createElement('p'); warning.className = 'hint error'; warning.textContent = t('Warning: this service receives an access token and can use all granted scopes, without proxy operation or response-field restrictions. The purpose is descriptive, not an access restriction. Refresh delegation is optional: the service may ask GoAuthy to refresh, while GoAuthy keeps the refresh token and client secret. Revoking stops future fetches but cannot recall an already delivered token.'); panel.insertBefore(warning, list); reviewText.textContent = t('I authorize this consumer to receive access tokens for the displayed account and scopes until the consent expires.'); }
       const create = document.createElement('button'); create.type = 'button'; create.className = 'secondary'; create.dataset.grantControl = ''; create.dataset.grantCreate = text(connection.id); create.textContent = t('Create service access'); create.disabled = true;
-      createForm.append(consumerLabel, consumer, purposeLabel, purpose, expiryLabel, expiry, mode); if (refreshLabel) createForm.append(refreshLabel); createForm.append(reviewLabel, create); panel.insertBefore(createForm, list);
+      createForm.append(consumerLabel, consumer, purposeLabel, purpose, expiryLabel, expiry, mode); if (refreshLabel) createForm.append(refreshLabel, workloadLabel); createForm.append(reviewLabel, create); panel.insertBefore(createForm, list);
+      let editing = null;
+      const cancel = document.createElement('button');
+      cancel.type = 'button'; cancel.dataset.slot = 'button'; cancel.hidden = true;
+      cancel.textContent = t('Cancel');
+      cancelEdit = () => {
+        editing = null; workload.checked = false; consumer.readOnly = false; cancel.hidden = true;
+        create.textContent = t('Create service access');
+      };
+      cancel.addEventListener('click', () => {
+        cancelEdit(); consumer.value = purpose.value = expiry.value = '';
+        refresh.checked = false; reset();
+      });
+      if (canCreateOAuth) createForm.append(cancel);
+      editGrant = grant => {
+        if (localBusy || !oauth || !isCurrent()) return;
+        editing = grant; consumer.value = grant.consumer_client_id; consumer.readOnly = true;
+        purpose.value = grant.purpose; refresh.checked = !!grant.allow_refresh; workload.checked = !!grant.allow_workload;
+        const date = new Date(grant.expires_at_unix_ms);
+        expiry.value = new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 19);
+        expiry.step = '1'; cancel.hidden = false; create.textContent = t('Save consent');
+        reset(); purpose.focus?.();
+      };
       reviewChecked = () => review.checked;
       const reset = () => { review.checked = false; updateControls(); };
-      [consumer, purpose, expiry].forEach((input) => input.addEventListener('input', reset)); if (refresh) refresh.addEventListener('change', reset); review.addEventListener('change', updateControls);
+      [consumer, purpose, expiry].forEach((input) => input.addEventListener('input', reset)); if (refresh) refresh.addEventListener('change', reset); workload.addEventListener('change', reset); review.addEventListener('change', updateControls);
       create.addEventListener('click', async () => {
         if (localBusy || (typeof busy === 'function' && busy()) || !loaded || !isCurrent() || !review.checked || (canCreateApiKey ? !connectorDigest : !oauth)) return;
         const expires = new Date(expiry.value).getTime(), now = Date.now();
         if (!consumer.value.trim() || !purpose.value.trim() || purpose.value !== purpose.value.trim() || new TextEncoder().encode(purpose.value).length > 256 || !Number.isFinite(expires) || expires <= now || expires > now + 30 * 24 * 60 * 60 * 1000) { message(t('Enter a consumer client ID, a purpose up to 256 bytes, and a future expiry within 30 days.'), true); return; }
         const token = generation; setBusy(true); try {
           const grant = { consumer_client_id: consumer.value.trim(), mode: canCreateOAuth ? 'credential_delivery' : 'proxy', purpose: purpose.value, expires_at_unix_ms: expires };
-          if (canCreateOAuth) { grant.credential_version = oauth.version; if (refresh.checked) grant.allow_refresh = true; } else grant.connector_digest = connectorDigest;
-          await request(`${path}/grants`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': dashboard.state.csrf }, body: JSON.stringify(grant) });
-          if (token !== generation || !isCurrent()) return; clearCreate(); if (await load(token)) message(t('Service access created.'));
+          if (canCreateOAuth) { grant.credential_version = oauth.version; if (refresh.checked) grant.allow_refresh = true; if (workload.checked) grant.allow_workload = true; } else grant.connector_digest = connectorDigest;
+          const update = editing;
+          const headers = { 'Content-Type': 'application/json', 'X-CSRF-Token': dashboard.state.csrf };
+          if (update) {
+            delete grant.consumer_client_id; delete grant.mode;
+            grant.allow_refresh = refresh.checked;
+            headers['If-Match'] = quoted(update.revision);
+          }
+          await request(`${path}/grants` + (update ? '/' + encodeURIComponent(update.id) : ''), { method: update ? 'PUT' : 'POST', headers, body: JSON.stringify(grant) });
+          if (token !== generation || !isCurrent()) return; clearCreate(); if (await load(token)) { await oauthMetadata(token); message(update ? t('Consent updated') : t('Service access created.')); }
         } catch (error) { if (token === generation && isCurrent()) { review.checked = false; create.disabled = true; message(safeError(error), true); if (error?.status === 409) { loaded = false; clearCreate(); if (settings) settings.hidden = true; } } } finally { if (token === generation && isCurrent()) setBusy(false); }
       });
     } else { const pending = document.createElement('p'); pending.className = 'hint'; pending.textContent = t('Creation is pending for this collection; existing service access can still be reviewed and revoked.'); panel.insertBefore(pending, list); }

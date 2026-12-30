@@ -1069,6 +1069,18 @@ func run() (err error) {
 	}); err != nil {
 		return fmt.Errorf("configure connection handoff authorization: %w", err)
 	}
+	if clientID := os.Getenv("GOAUTHY_CONNECTION_MANAGEMENT_CLIENT_ID"); clientID != "" {
+		if err := rbacHandler.BindConnectionManagementAuthorizer(func(r *http.Request, scope string) (string, func() (string, []any), error) {
+			return oauthServer.AuthorizeConnectionManagement(r, scope, connectionsResource, clientID)
+		}); err != nil {
+			return err
+		}
+		if target := os.Getenv("GOAUTHY_CONNECTION_MANAGEMENT_RETURN_URI"); target != "" {
+			if err := rbacHandler.BindConnectionManagementReturnURI(target); err != nil {
+				return err
+			}
+		}
+	}
 	if err := rbacHandler.BindConnectionResourceAuthorizer(func(r *http.Request, scope string) (string, func() (string, []any), error) {
 		return oauthServer.AuthorizeUserResource(r, scope, connectionsResource)
 	}); err != nil {
@@ -1766,6 +1778,14 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/user-tables/{collection}/{mode}", loginCollectionHandler.SubmitForm)
 	handler.HandleFunc("POST /auth/user-tables/{collection}/sessions/{session_id}", loginCollectionHandler.RevokeSessionPage)
 	handler.HandleFunc("GET /auth/v1/account/auth-collections", rbacHandler.AccountAuthCollections)
+	handler.HandleFunc("GET /auth/v1/connection-management/overview", rbacHandler.ConnectionManagementOverview)
+	handler.HandleFunc("POST /auth/v1/connection-management/connections/{collection_id}/{connection_id}/oauth2/start", rbacHandler.ConnectionManagementOAuth2Start)
+	handler.HandleFunc("GET /auth/v1/connection-management/oauth2/authorize/{ticket}", rbacHandler.ConnectionManagementOAuth2Authorize)
+	handler.HandleFunc("POST /auth/v1/connection-management/connections/{collection_id}", rbacHandler.ConnectionManagementConnections)
+	handler.HandleFunc("PUT /auth/v1/connection-management/connections/{collection_id}/{connection_id}", rbacHandler.ConnectionManagementConnection)
+	handler.HandleFunc("POST /auth/v1/connection-management/connections/{collection_id}/{connection_id}/grants", rbacHandler.ConnectionManagementGrants)
+	handler.HandleFunc("PUT /auth/v1/connection-management/connections/{collection_id}/{connection_id}/grants/{grant_id}", rbacHandler.ConnectionManagementGrants)
+	handler.HandleFunc("DELETE /auth/v1/connection-management/connections/{collection_id}/{connection_id}/grants/{grant_id}", rbacHandler.ConnectionManagementGrants)
 	handler.HandleFunc("GET /auth/v1/connection-collections", rbacHandler.UserResourceAuthCollections)
 	handler.HandleFunc("GET /auth/v1/connections/{collection_id}", rbacHandler.UserResourceConnections)
 	handler.HandleFunc("POST /auth/v1/connections/{collection_id}", rbacHandler.UserResourceConnections)
@@ -1800,6 +1820,7 @@ func run() (err error) {
 	handler.HandleFunc("POST /auth/v1/account/connections/{collection_id}/{connection_id}/oauth2/refresh", rbacHandler.AccountConnectionOAuth2Refresh)
 	handler.HandleFunc("POST /auth/v1/account/connections/{collection_id}/{connection_id}/grants", rbacHandler.AccountConnectionUseGrants)
 	handler.HandleFunc("GET /auth/v1/account/connections/{collection_id}/{connection_id}/grants", rbacHandler.AccountConnectionUseGrants)
+	handler.HandleFunc("PUT /auth/v1/account/connections/{collection_id}/{connection_id}/grants/{grant_id}", rbacHandler.AccountConnectionUseGrant)
 	handler.HandleFunc("DELETE /auth/v1/account/connections/{collection_id}/{connection_id}/grants/{grant_id}", rbacHandler.AccountConnectionUseGrant)
 	handler.HandleFunc("GET /auth/v1/saas/callback/{provider_id}", rbacHandler.AccountConnectionOAuth2Callback)
 	handler.HandleFunc("PUT /auth/v1/account/connections/{collection_id}/{connection_id}/api-key", rbacHandler.AccountConnectionAPIKey)

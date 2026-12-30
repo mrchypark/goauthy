@@ -121,6 +121,7 @@ func (h *Handler) UserResourceConnectionAPIKey(w http.ResponseWriter, r *http.Re
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
+
 // BindConnectionResourceAuthorizer wires the OAuth resource-server adapter.
 // The adapter owns bearer verification and returns the subject plus the SQL
 // authority predicate used by the auth-collection store.
@@ -132,9 +133,20 @@ func (h *Handler) BindConnectionResourceAuthorizer(authorizer func(*http.Request
 	return nil
 }
 
+func (h *Handler) BindConnectionManagementAuthorizer(authorizer func(*http.Request, string) (string, func() (string, []any), error)) error {
+	if h == nil || authorizer == nil {
+		return errors.New("connection management authorizer required")
+	}
+	h.connectionManagementAuthorizer = authorizer
+	return nil
+}
+
 func (h *Handler) connectionResourceBoundary(w http.ResponseWriter, r *http.Request, scope string, mutation bool) (string, func() (string, []any), bool) {
+	return h.authorizedConnectionRequest(w, r, scope, h.connectionResourceAuthorizer)
+}
+func (h *Handler) authorizedConnectionRequest(w http.ResponseWriter, r *http.Request, scope string, authorize func(*http.Request, string) (string, func() (string, []any), error)) (string, func() (string, []any), bool) {
 	h.securityHeaders(w)
-	if r.URL.RawQuery != "" || r.URL.ForceQuery || h.crossSite(r) || h.authCollections == nil || h.connectionResourceAuthorizer == nil {
+	if r.URL.RawQuery != "" || r.URL.ForceQuery || h.crossSite(r) || h.authCollections == nil || authorize == nil {
 		h.genericUnauthorized(w)
 		return "", nil, false
 	}
@@ -144,7 +156,7 @@ func (h *Handler) connectionResourceBoundary(w http.ResponseWriter, r *http.Requ
 		h.genericUnauthorized(w)
 		return "", nil, false
 	}
-	owner, guard, err := h.connectionResourceAuthorizer(r, scope)
+	owner, guard, err := authorize(r, scope)
 	if err != nil || owner == "" || guard == nil {
 		h.genericUnauthorized(w)
 		return "", nil, false

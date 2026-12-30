@@ -33,6 +33,9 @@ func (s *CredentialStore) RefreshOAuth2(ctx context.Context, providers *Provider
 	if err != nil {
 		return OAuth2Status{}, err
 	}
+	if !provider.OAuth2.manualAllowed() {
+		return OAuth2Status{}, ErrCredentialNotFound
+	}
 	_, providerGuard, err := oauth2Provider(ctx, providers, provider.ID, provider.CallbackURI, authority)
 	if err != nil {
 		return OAuth2Status{}, err
@@ -63,6 +66,10 @@ func (s *CredentialStore) refreshOAuth2(ctx context.Context, oauthClient *OAuth2
 				return credential{}, ErrOAuth2Exchange
 			}
 		}
+		deadline, err := refreshDeadline(token, s.now(), old.RefreshExpiresAtUnixMS)
+		if err != nil {
+			return credential{}, err
+		}
 		scopes, err := oauthClient.grantedScopes(token, old.Scopes)
 		if err != nil {
 			return credential{}, err
@@ -74,7 +81,7 @@ func (s *CredentialStore) refreshOAuth2(ctx context.Context, oauthClient *OAuth2
 		if expires != 0 && expires <= s.now() {
 			return credential{}, ErrOAuth2Exchange
 		}
-		updated := credential{AccountID: old.AccountID, AccessToken: token.AccessToken, RefreshToken: token.RefreshToken, ExpiresAtUnixMS: expires, Scopes: scopes, RefreshExpiresAtUnixMS: old.RefreshExpiresAtUnixMS}
+		updated := credential{AccountID: old.AccountID, AccessToken: token.AccessToken, RefreshToken: token.RefreshToken, ExpiresAtUnixMS: expires, Scopes: scopes, RefreshExpiresAtUnixMS: deadline}
 		if updated.RefreshToken == "" {
 			updated.RefreshToken = old.RefreshToken
 		}

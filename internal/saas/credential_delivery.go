@@ -32,6 +32,10 @@ func (s *CredentialStore) DeliverUseGrantCredential(ctx context.Context, owner, 
 	if err != nil {
 		return nil, err
 	}
+	return s.deliverLoaded(ctx, g, auth, aa, authority)
+}
+
+func (s *CredentialStore) deliverLoaded(ctx context.Context, g UseGrant, auth string, aa []any, authority func() (string, []any)) (any, error) {
 	if g.ConnectorDigest == "" {
 		g, guard, _, err := s.authorizeUseGrantLoaded(ctx, g, auth, aa, authority, false)
 		if err != nil {
@@ -43,7 +47,7 @@ func (s *CredentialStore) DeliverUseGrantCredential(ctx context.Context, owner, 
 	if err != nil {
 		return nil, err
 	}
-	return s.deliverAPIKeyWithGrant(ctx, owner, g, guard, proof, authority)
+	return s.deliverAPIKeyWithGrant(ctx, g.Owner, g, guard, proof, authority)
 }
 
 // DeliverAPIKey requires distinct credential_delivery consent. Proxy consent can

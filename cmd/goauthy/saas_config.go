@@ -19,15 +19,16 @@ type saasProvidersDocument struct {
 }
 
 type saasProviderFileConfig struct {
-	ID               string   `json:"id"`
-	Kind             string   `json:"kind"`
-	ClientID         string   `json:"client_id"`
-	ClientSecretFile string   `json:"client_secret_file"`
-	CallbackURI      string   `json:"callback_uri"`
-	AuthorizationURL string   `json:"auth_endpoint"`
-	TokenURL         string   `json:"token_endpoint"`
-	Scopes           []string `json:"scopes"`
-	AuthStyle        string   `json:"auth_style"`
+	Policy           *saas.OAuth2Policy `json:"oauth2"`
+	ID               string             `json:"id"`
+	Kind             string             `json:"kind"`
+	ClientID         string             `json:"client_id"`
+	ClientSecretFile string             `json:"client_secret_file"`
+	CallbackURI      string             `json:"callback_uri"`
+	AuthorizationURL string             `json:"auth_endpoint"`
+	TokenURL         string             `json:"token_endpoint"`
+	Scopes           []string           `json:"scopes"`
+	AuthStyle        string             `json:"auth_style"`
 }
 
 // configuredSaaSProvider deliberately contains adapters, rather than client
@@ -118,7 +119,7 @@ func newConfiguredSaaSProvider(cfg saasProviderFileConfig, fields map[string]jso
 		return configuredSaaSProvider{}, err
 	}
 	if cfg.Kind == "github" {
-		for _, name := range []string{"auth_endpoint", "token_endpoint", "scopes", "auth_style"} {
+		for _, name := range []string{"auth_endpoint", "token_endpoint", "scopes", "auth_style", "oauth2"} {
 			if _, supplied := fields[name]; supplied {
 				return configuredSaaSProvider{}, errors.New("github SaaS provider rejects generic OAuth2 fields")
 			}
@@ -141,7 +142,7 @@ func newConfiguredSaaSProvider(cfg saasProviderFileConfig, fields map[string]jso
 	default:
 		return configuredSaaSProvider{}, errors.New("invalid OAuth2 SaaS provider auth_style")
 	}
-	adapter, err := saas.NewOAuth2(saas.OAuth2Config{ClientID: cfg.ClientID, AuthorizationURL: cfg.AuthorizationURL, TokenURL: cfg.TokenURL, CallbackURL: cfg.CallbackURI, Scopes: cfg.Scopes, AuthStyle: style}, secret)
+	adapter, err := saas.NewOAuth2(saas.OAuth2Config{Policy: cfg.Policy, ClientID: cfg.ClientID, AuthorizationURL: cfg.AuthorizationURL, TokenURL: cfg.TokenURL, CallbackURL: cfg.CallbackURI, Scopes: cfg.Scopes, AuthStyle: style}, secret)
 	if err != nil {
 		return configuredSaaSProvider{}, errors.New("invalid OAuth2 SaaS provider configuration")
 	}

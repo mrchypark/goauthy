@@ -27,7 +27,18 @@ type UseGrantInput struct {
 	ExpiresAt                 int64   `json:"expires_at_unix_ms"`
 	ReviewedConnectorDigest   *string `json:"connector_digest,omitempty"`
 	ReviewedCredentialVersion *int64  `json:"credential_version,omitempty"`
+	AllowWorkload             bool    `json:"allow_workload,omitempty"`
 	AllowRefresh              bool    `json:"allow_refresh,omitempty"`
+}
+
+// UseGrantUpdateInput permits only owner-editable consent metadata. Consumer,
+// provider, connection and resource bindings remain immutable.
+type UseGrantUpdateInput struct {
+	Purpose                   string `json:"purpose"`
+	ExpiresAt                 int64  `json:"expires_at_unix_ms"`
+	AllowWorkload             bool   `json:"allow_workload,omitempty"`
+	AllowRefresh              bool   `json:"allow_refresh"`
+	ReviewedCredentialVersion *int64 `json:"credential_version"`
 }
 
 // UseGrant is consent metadata, not a bearer capability or a credential.
@@ -48,6 +59,7 @@ type UseGrant struct {
 	ProviderRevision   int64  `json:"provider_revision"`
 	ExpiresAt          int64  `json:"expires_at_unix_ms"`
 	Revoked            bool   `json:"revoked"`
+	AllowWorkload      bool   `json:"allow_workload,omitempty"`
 	AllowRefresh       bool   `json:"allow_refresh,omitempty"`
 }
 
@@ -59,7 +71,7 @@ func (s *CredentialStore) validUseTarget(ctx context.Context, o, c, id string) b
 	return ctx != nil && s != nil && s.db != nil && validText(o) && validText(c) && validText(id)
 }
 
-const useGrantColumns = `id,owner_subject,collection_id,connection_id,consumer_client_id,mode,purpose,resource,generation,consumer_generation,provider_id,connector_digest,revision,provider_revision,expires_at_unix_ms,revoked,allow_refresh`
+const useGrantColumns = `id,owner_subject,collection_id,connection_id,consumer_client_id,mode,purpose,resource,generation,consumer_generation,provider_id,connector_digest,revision,provider_revision,expires_at_unix_ms,revoked,allow_refresh,allow_workload`
 const usePolicyWithoutState = ` FROM auth_collection_connections c
 JOIN auth_collection_definitions d ON d.id=c.collection_id
 JOIN identity_users u ON u.subject=c.owner_subject
@@ -120,6 +132,9 @@ func (s *CredentialStore) useStatePolicy(g UseGrant, version int64, refreshing b
 		from = usePolicyWithoutState + ` AND x.state IN ('ready','refreshing')`
 	}
 	q := `EXISTS(SELECT 1` + from + ` AND c.generation=? AND m.generation=? AND x.provider_id=? AND COALESCE(p.revision,0)=?`
+	if g.AllowWorkload {
+		q += ` AND d.auth_method='oauth2' AND json_extract(m.metadata_json,'$.service_account')=1`
+	}
 	if version > 0 {
 		q += ` AND x.token_version=?`
 		a = append(a, version)
@@ -128,7 +143,7 @@ func (s *CredentialStore) useStatePolicy(g UseGrant, version int64, refreshing b
 }
 func decodeUseGrant(r []any) (UseGrant, error) {
 	var g UseGrant
-	if len(r) != 17 {
+	if len(r) != 18 {
 		return g, ErrUseGrantInvalid
 	}
 	for i, p := range []*string{&g.ID, &g.Owner, &g.CollectionID, &g.ConnectionID, &g.ConsumerClientID, &g.Mode, &g.Purpose, &g.Resource, &g.Generation, &g.ConsumerGeneration, &g.ProviderID, &g.ConnectorDigest} {
@@ -155,6 +170,11 @@ func decodeUseGrant(r []any) (UseGrant, error) {
 		return UseGrant{}, ErrUseGrantInvalid
 	}
 	g.AllowRefresh = v == 1
+	v, ok = r[17].(int64)
+	if !ok || v < 0 || v > 1 {
+		return UseGrant{}, ErrUseGrantInvalid
+	}
+	g.AllowWorkload = v == 1
 	return g, nil
 }
 func (s *CredentialStore) CreateUseGrant(ctx context.Context, owner, collection, connection, resource string, in UseGrantInput, authority func() (string, []any)) (UseGrant, error) {
@@ -162,18 +182,18 @@ func (s *CredentialStore) CreateUseGrant(ctx context.Context, owner, collection,
 }
 
 func (s *CredentialStore) createUseGrant(ctx context.Context, owner, collection, connection, resource string, in UseGrantInput, authority func() (string, []any), handoffHash string) (UseGrant, error) {
-	if !s.validUseTarget(ctx, owner, collection, connection) || !validText(in.ConsumerClientID) || !validGrantResource(resource) || in.Mode != "proxy" && in.Mode != "credential_delivery" || in.Purpose == "" || strings.TrimSpace(in.Purpose) != in.Purpose || !utf8.ValidString(in.Purpose) || len(in.Purpose) > 256 || strings.ContainsFunc(in.Purpose, unicode.IsControl) {
+	if !s.validUseTarget(ctx, owner, collection, connection) || !validText(in.ConsumerClientID) || !validGrantResource(resource) || in.Mode != "proxy" && in.Mode != "credential_delivery" || !validUseGrantPurpose(in.Purpose) {
 		return UseGrant{}, ErrUseGrantInvalid
 	}
 	now := s.now()
-	if in.ExpiresAt <= now || in.ExpiresAt-now > int64((30*24*time.Hour)/time.Millisecond) {
+	if !validUseGrantExpiry(now, in.ExpiresAt) {
 		return UseGrant{}, ErrUseGrantInvalid
 	}
 	auth, aa, e := authorityGuard(authority)
 	if e != nil {
 		return UseGrant{}, e
 	}
-	g := UseGrant{Owner: owner, CollectionID: collection, ConnectionID: connection, ConsumerClientID: in.ConsumerClientID, Mode: in.Mode, Purpose: in.Purpose, Resource: resource, Revision: 1, ExpiresAt: in.ExpiresAt, AllowRefresh: in.AllowRefresh}
+	g := UseGrant{Owner: owner, CollectionID: collection, ConnectionID: connection, ConsumerClientID: in.ConsumerClientID, Mode: in.Mode, Purpose: in.Purpose, Resource: resource, Revision: 1, ExpiresAt: in.ExpiresAt, AllowRefresh: in.AllowRefresh, AllowWorkload: in.AllowWorkload}
 	q, e := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT c.generation,m.generation,x.provider_id,COALESCE(p.revision,0),x.token_version,x.credential,d.auth_method,p.connector_json` + usePolicyFrom + ` AND (` + auth + `)`, Args: append(s.usePolicyArgs(g), aa...), Consistency: rhiza.ConsistencyLinearizable})
 	if e != nil {
 		return UseGrant{}, e
@@ -211,7 +231,10 @@ func (s *CredentialStore) createUseGrant(ctx context.Context, owner, collection,
 	if method == "oauth2" && in.Mode == "proxy" {
 		return UseGrant{}, ErrUseGrantInvalid
 	}
-	if in.AllowRefresh && (method != "oauth2" || in.Mode != "credential_delivery") {
+	if in.AllowWorkload && (in.ReviewedCredentialVersion == nil || handoffHash != "") {
+		return UseGrant{}, ErrUseGrantInvalid
+	}
+	if (in.AllowRefresh || in.AllowWorkload) && (method != "oauth2" || in.Mode != "credential_delivery") {
 		return UseGrant{}, ErrUseGrantInvalid
 	}
 	if method == "api_key" {
@@ -245,11 +268,11 @@ func (s *CredentialStore) createUseGrant(ctx context.Context, owner, collection,
 	if e != nil {
 		return UseGrant{}, e
 	}
-	a := []any{g.ID, owner, collection, connection, g.ConsumerClientID, g.Mode, g.Purpose, g.Resource, g.Generation, g.ConsumerGeneration, g.ProviderID, g.ConnectorDigest, g.Revision, g.ProviderRevision, g.ExpiresAt, int64(0), g.AllowRefresh}
+	a := []any{g.ID, owner, collection, connection, g.ConsumerClientID, g.Mode, g.Purpose, g.Resource, g.Generation, g.ConsumerGeneration, g.ProviderID, g.ConnectorDigest, g.Revision, g.ProviderRevision, g.ExpiresAt, int64(0), g.AllowRefresh, g.AllowWorkload}
 	a = append(a, pa...)
 	a = append(a, aa...)
 	a = append(a, in.ExpiresAt, s.now(), owner, collection, connection, s.now())
-	request := rhiza.ExecuteRequest{RequestID: "saas-use-grant-create-" + g.ID, SQL: `INSERT INTO saas_use_grants (` + useGrantColumns + `) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ` + policy + ` AND (` + auth + `) AND ?>? AND (SELECT COUNT(*) FROM saas_use_grants WHERE owner_subject=? AND collection_id=? AND connection_id=? AND revoked=0 AND expires_at_unix_ms>?)<32`, Args: a}
+	request := rhiza.ExecuteRequest{RequestID: "saas-use-grant-create-" + g.ID, SQL: `INSERT INTO saas_use_grants (` + useGrantColumns + `) SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? WHERE ` + policy + ` AND (` + auth + `) AND ?>? AND (SELECT COUNT(*) FROM saas_use_grants WHERE owner_subject=? AND collection_id=? AND connection_id=? AND revoked=0 AND expires_at_unix_ms>?)<32`, Args: a}
 	if handoffHash != "" {
 		// Both statements share one Rhiza transaction. The supplied authority
 		// requires this pending handoff; a losing concurrent approval inserts nothing.
@@ -315,6 +338,68 @@ func (s *CredentialStore) RevokeUseGrant(ctx context.Context, o, c, connection, 
 		return ErrUseGrantConflict
 	}
 	return nil
+}
+
+// UpdateUseGrant atomically changes only the owner-editable OAuth2 consent
+// metadata. The credential version and every immutable binding are fenced in
+// the update predicate so a refresh, provider change or stale revision loses.
+func (s *CredentialStore) UpdateUseGrant(ctx context.Context, owner, collection, connection, id string, revision int64, in UseGrantUpdateInput, authority func() (string, []any)) (UseGrant, error) {
+	if !s.validUseTarget(ctx, owner, collection, connection) || !validText(id) || revision < 1 || revision == 1<<63-1 || !validUseGrantPurpose(in.Purpose) || !validUseGrantExpiry(s.now(), in.ExpiresAt) || in.ReviewedCredentialVersion == nil || *in.ReviewedCredentialVersion < 1 {
+		return UseGrant{}, ErrUseGrantInvalid
+	}
+	grants, err := s.ListUseGrants(ctx, owner, collection, connection, authority)
+	if err != nil {
+		return UseGrant{}, err
+	}
+	var current UseGrant
+	found := false
+	for _, grant := range grants {
+		if grant.ID == id {
+			current, found = grant, true
+			break
+		}
+	}
+	if !found {
+		return UseGrant{}, ErrUseGrantNotFound
+	}
+	// API-key grants always carry their reviewed connector digest. This native
+	// management boundary is OAuth2-only and must not become key management.
+	if current.Revoked {
+		return UseGrant{}, ErrUseGrantConflict
+	}
+	if current.ConnectorDigest != "" || current.Mode != "credential_delivery" {
+		return UseGrant{}, ErrUseGrantInvalid
+	}
+	current.AllowWorkload = in.AllowWorkload
+	policy, policyArgs := s.usePolicy(current, *in.ReviewedCredentialVersion)
+	auth, authArgs, err := authorityGuard(authority)
+	if err != nil {
+		return UseGrant{}, err
+	}
+	args := []any{in.Purpose, in.ExpiresAt, in.AllowRefresh, in.AllowWorkload, revision + 1, id, owner, collection, connection, revision}
+	args = append(args, policyArgs...)
+	args = append(args, authArgs...)
+	args = append(args, in.ExpiresAt, s.now(), s.now())
+	result, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "saas-use-grant-update-" + randomCredentialClaim(), SQL: `UPDATE saas_use_grants SET purpose=?,expires_at_unix_ms=?,allow_refresh=?,allow_workload=?,revision=? WHERE id=? AND owner_subject=? AND collection_id=? AND connection_id=? AND revision=? AND revoked=0 AND ` + policy + ` AND (` + auth + `) AND ?>? AND expires_at_unix_ms>?`, Args: args})
+	if err != nil {
+		return UseGrant{}, err
+	}
+	if result.RowsAffected != 1 {
+		return UseGrant{}, ErrUseGrantConflict
+	}
+	current.Purpose = in.Purpose
+	current.ExpiresAt = in.ExpiresAt
+	current.AllowRefresh = in.AllowRefresh
+	current.Revision = revision + 1
+	return current, nil
+}
+
+func validUseGrantPurpose(purpose string) bool {
+	return purpose != "" && strings.TrimSpace(purpose) == purpose && utf8.ValidString(purpose) && len(purpose) <= 256 && !strings.ContainsFunc(purpose, unicode.IsControl)
+}
+
+func validUseGrantExpiry(now, expiresAt int64) bool {
+	return expiresAt > now && expiresAt-now <= int64((30*24*time.Hour)/time.Millisecond)
 }
 
 // loadUseGrant checks stored consent only. Callers must also check the current

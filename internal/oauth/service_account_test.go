@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/mrchypark/goauthy/internal/storage"
+	"github.com/mrchypark/rhiza"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -99,4 +102,101 @@ func TestManagedServiceAccountClientCredentialsLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertInactive(t, postOAuthForm(server.IntrospectionHandler(), url.Values{"token": {issued.AccessToken}}, testClientID, testClientSecret))
+}
+
+func TestWorkloadConsentAuthority(t *testing.T) {
+	t.Parallel()
+	const (
+		clientID = "service-account"
+		audience = "https://service.example.test"
+	)
+	db := oauthTestDB(t)
+	server, err := NewServerWithOIDC(t.Context(), db, randomSecret(t), testClientID, testClientSecret, testRedirectURI, []string{audience}, OIDCConfig{
+		Issuer: oidcTestIssuer,
+		LoadSigningKey: func(context.Context) (oidc.SigningKey, error) {
+			return oidcTestKey(t), nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "master"), []byte(base64.RawURLEncoding.EncodeToString(randomSecret(t))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	keyring, err := oidc.LoadKeyring(dir, "master")
+	if err != nil {
+		t.Fatal(err)
+	}
+	managed := clients.NewStore(db, keyring)
+	server.store.managedClients = managed
+	guard := func() (string, []any) { return "1", nil }
+	created, err := managed.CreateWithGuard(t.Context(), clients.NewRequest{
+		ID:               clientID,
+		ServiceAccount:   true,
+		Confidential:     true,
+		Scopes:           []string{"goauthy.connections.use"},
+		DefaultScopes:    []string{"goauthy.connections.use"},
+		GrantTypes:       []string{"client_credentials"},
+		Audiences:        []string{audience},
+		DefaultAudiences: []string{audience},
+	}, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !created.ServiceAccount || !created.Confidential || len(created.RedirectURIs) != 0 || created.UserTableID != "" || !sameAccessStrings(created.GrantTypes, []string{"client_credentials"}) || !sameAccessStrings(created.Audiences, []string{audience}) || !sameAccessStrings(created.DefaultAudiences, []string{audience}) {
+		t.Fatal("invalid service account metadata")
+	}
+
+	secret, err := managed.ReadSecretWithGuard(t.Context(), clientID, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issued := decodeToken(t, postTokenAs(server, clientID, secret, url.Values{"grant_type": {"client_credentials"}, "scope": {"goauthy.connections.use"}}))
+	if issued.AccessToken == "" || issued.RefreshToken != "" {
+		t.Fatal("expected only an access token")
+	}
+
+	r := httptest.NewRequest("POST", oidcTestIssuer+"/auth/v1/connection-grants/consent/credential", nil)
+	r.Header.Set("Authorization", "Bearer "+issued.AccessToken)
+	r.Pattern = "POST /auth/v1/connection-grants/{grant_id}/credential"
+	r.SetPathValue("grant_id", "consent")
+	check := func() bool {
+		owner, client, authority, err := server.AuthorizeConnectionUse(r, audience)
+		if err != nil {
+			return false
+		}
+		return owner == "owner" && client == clientID && authority != nil
+	}
+	if _, err := storage.Execute(t.Context(), db, rhiza.ExecuteRequest{RequestID: "test-workload-seed", SQL: `INSERT INTO saas_use_grants(id,owner_subject,collection_id,connection_id,consumer_client_id,mode,purpose,resource,generation,consumer_generation,provider_id,connector_digest,provider_revision,expires_at_unix_ms) VALUES('consent','owner','collection','connection',?,'credential_delivery','sync',?,'generation',?,'provider','',1,?)`, Args: []any{clientID, audience, created.Generation, time.Now().Add(time.Hour).UnixMilli()}}); err != nil {
+		t.Fatal(err)
+	}
+	if check() {
+		t.Fatal("implicit workload consent")
+	}
+	if _, err := storage.Execute(t.Context(), db, rhiza.ExecuteRequest{RequestID: "test-workload-opt-in", SQL: `UPDATE saas_use_grants SET allow_workload=1 WHERE id='consent'`}); err != nil {
+		t.Fatal(err)
+	}
+	if !check() {
+		t.Fatal("explicit service account consent rejected")
+	}
+	_, _, authority, err := server.AuthorizeConnectionUse(r, audience)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Pattern = "POST /auth/v1/connection-grants/{grant_id}/refresh"
+	if check() {
+		t.Fatal("service account manual refresh")
+	}
+	if _, _, err := server.AuthorizeConnectionManagement(r, "goauthy.connections.read", audience, clientID); err == nil {
+		t.Fatal("service account management")
+	}
+	if _, err := storage.Execute(t.Context(), db, rhiza.ExecuteRequest{RequestID: "test-workload-revoke", SQL: `UPDATE saas_use_grants SET revoked=1 WHERE id='consent'`}); err != nil {
+		t.Fatal(err)
+	}
+	sql, args := authority()
+	q, err := db.Query(t.Context(), rhiza.QueryRequest{SQL: "SELECT 1 WHERE " + sql, Args: args, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(q.Rows) != 0 {
+		t.Fatal("guard after revoke", err)
+	}
 }

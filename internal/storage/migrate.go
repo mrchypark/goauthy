@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 138
+const schemaVersion = 139
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -409,7 +409,45 @@ func Migrate(ctx context.Context, db Database) error {
 	if err := migrateThroughV137(ctx, db); err != nil {
 		return err
 	}
-	return migrateSchemaV138(ctx, db)
+	if err := migrateSchemaV138(ctx, db); err != nil {
+		return err
+	}
+	return migrateSchemaV139(ctx, db)
+}
+func migrateSchemaV139(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=139)`, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 139 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v139-management-bridge", Statements: []rhiza.SQLStatement{
+		{SQL: `CREATE TABLE IF NOT EXISTS connection_management_oauth_bridges (
+			ticket_digest TEXT PRIMARY KEY NOT NULL CHECK (length(ticket_digest)=43),
+			oauth_state_digest TEXT UNIQUE CHECK (oauth_state_digest IS NULL OR length(oauth_state_digest)=43),
+			owner_subject TEXT NOT NULL CHECK (length(owner_subject) BETWEEN 1 AND 512),
+			collection_id TEXT NOT NULL CHECK (length(collection_id) BETWEEN 1 AND 512),
+			connection_id TEXT NOT NULL CHECK (length(connection_id) BETWEEN 1 AND 512),
+			provider_id TEXT NOT NULL CHECK (length(provider_id) BETWEEN 1 AND 512),
+			connection_generation TEXT NOT NULL CHECK (length(connection_generation) BETWEEN 1 AND 512),
+			provider_revision INTEGER NOT NULL CHECK (provider_revision >= 1),
+			return_uri TEXT NOT NULL CHECK (length(return_uri) BETWEEN 1 AND 2048),
+			return_state TEXT NOT NULL CHECK (length(return_state) BETWEEN 32 AND 128),
+			session_digest TEXT CHECK (session_digest IS NULL OR length(session_digest)=43),
+			created_at_unix_ms INTEGER NOT NULL,
+			expires_at_unix_ms INTEGER NOT NULL,
+			consumed_at_unix_ms INTEGER,
+			completed_at_unix_ms INTEGER
+		) STRICT`},
+		{SQL: `CREATE INDEX IF NOT EXISTS connection_management_oauth_bridges_expiry ON connection_management_oauth_bridges(expires_at_unix_ms)`},
+		{SQL: `ALTER TABLE saas_use_grants ADD COLUMN allow_workload INTEGER NOT NULL DEFAULT 0 CHECK(allow_workload IN (0,1))`},
+		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(139)`},
+	}})
+	return err
 }
 
 func migrateSchemaV138(ctx context.Context, db Database) error {

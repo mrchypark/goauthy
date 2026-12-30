@@ -282,6 +282,36 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v138 state must not satisfy current readiness")
+	}
+	// The reduced v112 fixture omits the use grant tables. Restore their
+	// original migrations and a refresh-enabled grant before the v139 ALTER.
+	if err := migrateSchemaV76(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSchemaV78(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrateSchemaV82(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Execute(ctx, db, rhiza.ExecuteRequest{
+		RequestID: "test-v138-grant",
+		SQL: `INSERT INTO saas_use_grants(id,owner_subject,collection_id,connection_id,consumer_client_id,mode,purpose,resource,generation,consumer_generation,provider_id,connector_digest,provider_revision,expires_at_unix_ms,allow_refresh)
+			VALUES('legacy','owner','collection','connection','existing','credential_delivery','sync','https://example.org','gen','original','provider','',1,10000,1)`,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrateSchemaV139(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result, err = db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT allow_refresh,allow_workload FROM saas_use_grants WHERE id='legacy'`, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(result.Rows) != 1 || result.Rows[0][0] != int64(1) || result.Rows[0][1] != int64(0) {
+		t.Fatalf("existing grant permissions changed: %v, %v", result.Rows, err)
+	}
 	if err := Ready(ctx, db); err != nil {
 		t.Fatal(err)
 	}

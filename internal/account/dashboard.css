@@ -20,7 +20,7 @@ button:disabled { opacity: .5; cursor: not-allowed; }
 .status:empty, [hidden] { display: none !important; }
 #profile p { margin: .25rem 0; }
 #attributes { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1rem; }
-.passkey-row, .connection-row, .device-row { padding: 10px 0; border-bottom: 1px solid var(--color-line); }
+.passkey-row, .device-row { padding: 10px 0; border-bottom: 1px solid var(--color-line); }
 .passkey-row, .connection-row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 1rem; }
 .passkey-row button, .connection-row button, .device-row button { margin-top: 0; }
 .connection-row > span { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
@@ -49,6 +49,7 @@ dd { overflow-wrap: anywhere; }
   .account-nav { flex-wrap: nowrap; overflow-x: auto; gap: 20px; }
   .account-nav a { flex-shrink: 0; min-height: 44px; }
   #attributes { display: block; }
+  .connection-row { justify-content: flex-start; }
   .connection-row > span { flex-basis: 100%; }
 }
 @media (pointer: coarse) {

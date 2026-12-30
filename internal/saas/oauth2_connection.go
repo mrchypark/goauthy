@@ -163,6 +163,10 @@ func (s *CredentialStore) completeOAuth2(ctx context.Context, o *OAuth2, p Provi
 	if err != nil {
 		return OAuth2ConnectionStatus{}, ErrOAuth2Exchange
 	}
+	deadline, err := refreshDeadline(token, s.now(), 0)
+	if err != nil {
+		return OAuth2ConnectionStatus{}, err
+	}
 	scopes, err := o.grantedScopes(token, p.Scopes)
 	if err != nil {
 		return OAuth2ConnectionStatus{}, err
@@ -178,7 +182,7 @@ func (s *CredentialStore) completeOAuth2(ctx context.Context, o *OAuth2, p Provi
 			return OAuth2ConnectionStatus{}, ErrOAuth2Exchange
 		}
 	}
-	value := credential{AccountID: account, AccessToken: token.AccessToken, RefreshToken: token.RefreshToken, ExpiresAtUnixMS: expires, Scopes: scopes}
+	value := credential{AccountID: account, AccessToken: token.AccessToken, RefreshToken: token.RefreshToken, RefreshExpiresAtUnixMS: deadline, ExpiresAtUnixMS: expires, Scopes: scopes}
 	if err := s.CompleteAuthorization(ctx, b, digest, sessionDigest, providerDigest, value, guard); err != nil {
 		return OAuth2ConnectionStatus{}, err
 	}

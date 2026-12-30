@@ -17,6 +17,17 @@ func TestAccountBrowserLayoutAndKeyboard(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/account", h.Dashboard)
 	mux.HandleFunc("/account/", h.Dashboard)
+	for path, body := range map[string]string{
+		"auth-collections":  `[{"id":"drive","name":"Drive","auth_method":"oauth2","provider_ids":["google"],"enabled":true,"fields":[]}]`,
+		"connections/drive": `[{"id":"connection12345678901234","state":"draft","metadata":{}}]`,
+		"connections/drive/connection12345678901234/grants": `[]`,
+		"connections/drive/connection12345678901234/oauth2": `{"connected":true,"state":"ready","version":1,"account_id":"example","provider_id":"google","scopes":["https://www.googleapis.com/auth/drive.file"]}`,
+	} {
+		mux.HandleFunc("GET /auth/v1/account/"+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(body))
+		})
+	}
 	mux.Handle("/auth/v1/branding/{name}", branding.BrandAssetHandler())
 	if err := ui.BindAssets(mux); err != nil {
 		t.Fatal(err)
@@ -41,6 +52,24 @@ func TestAccountBrowserLayoutAndKeyboard(t *testing.T) {
             return Math.abs(center('[data-theme-cycle]') - center('[data-language-select]'));
         })()`, &offset)); err != nil || offset > 0.5 {
 			t.Fatalf("viewport %dx%d: topbar center offset=%vpx err=%v", viewport.width, viewport.height, offset, err)
+		}
+		if err := chromedp.Run(ctx,
+			chromedp.Click(`[data-connection-grants]:enabled`),
+			chromedp.WaitVisible(`[data-grant-panel] .connection-key-settings`),
+			chromedp.Evaluate(`(() => {
+				const row = document.querySelector('#connections-list > .connection-row');
+				const bounds = row.getBoundingClientRect();
+				const edit = row.querySelector('[data-connection-edit]').getBoundingClientRect();
+				const remove = row.querySelector('[data-connection-delete]').getBoundingClientRect();
+				return document.documentElement.scrollWidth <= innerWidth &&
+					remove.left - edit.right <= 24 &&
+					[...row.querySelectorAll(':scope > *, .ui-alert, .connection-key-settings')].every(child => {
+						const rect = child.getBoundingClientRect();
+						return rect.left - bounds.left >= 12 && bounds.right - rect.right >= 12;
+					});
+			})()`, &valid),
+		); err != nil || !valid {
+			t.Fatalf("viewport %dx%d: connection content lacks side padding or overflows: %v", viewport.width, viewport.height, err)
 		}
 	}
 	var focused bool

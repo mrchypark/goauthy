@@ -29,6 +29,7 @@ function setup(options = {}) {
       if (env.failPost) { const error = new Error('Request failed (409). private error'); error.status = 409; throw error; }
       env.grants = [{ ...JSON.parse(options.body), id: 'g1', revision: 1, resource: 'https://resource.test', revoked: false }]; return response(env.grants[0], 201);
     }
+    if (options.method === 'PUT') { Object.assign(env.grants[0], JSON.parse(options.body)); return response(env.grants[0]); }
     if (options.method === 'DELETE') { env.grants[0].revoked = true; return response(null, 204); }
     if (env.failRead) throw new Error('private read error');
     return response(env.grants);
@@ -59,6 +60,20 @@ async function run() {
   const oauth = setup({ oauth: { connected: true, state: 'ready', version: 7, account_id: '<img src=x onerror=alert(1)>', provider_id: 'provider', scopes: ['read', 'write'] }, definition: { enabled: true, auth_method: 'oauth2', provider_ids: ['provider', 'other'] } });
   await oauth.open(); oauth.fill(); const oauthSettings = find(oauth.control, el => el.tagName === 'P' && el.textContent.includes('Granted scopes:')); assert.match(oauthSettings.textContent, /<img src=x onerror=alert\(1\)>/); assert.match(oauthSettings.textContent, /read\nwrite/); assert.match(find(oauth.control, el => el.tagName === 'P' && el.textContent.startsWith('Warning:')).textContent, /access token.*all granted scopes/i); assert.equal(oauth.el('grantRefresh').checked, false); assert.equal(oauth.el('grantReview').checked, false); assert.equal(oauth.el('grantCreate').disabled, true); assert.equal(oauth.calls.filter(c => c.options.method === 'POST').length, 0); oauth.approve(); oauth.el('grantRefresh').checked = true; oauth.el('grantRefresh').listeners.change(); assert.equal(oauth.el('grantReview').checked, false); oauth.approve(); const oauthExpires = new Date(oauth.el('grantExpiry').value).getTime(); await oauth.el('grantCreate').listeners.click();
   const oauthPost = oauth.calls.find(c => c.options.method === 'POST'); assert.deepEqual(JSON.parse(oauthPost.options.body), { consumer_client_id: 'client', mode: 'credential_delivery', purpose: 'test', expires_at_unix_ms: oauthExpires, credential_version: 7, allow_refresh: true }); assert.equal(oauth.el('grantRefresh').checked, false); assert.equal(oauth.el('grantReview').checked, false);
+  const edit = find(oauth.control, el => el.dataset.grantEdit === 'g1');
+  edit.listeners.click();
+  assert.equal(oauth.el('grantConsumer').readOnly, true);
+  assert.equal(oauth.el('grantRefresh').checked, true);
+  oauth.el('grantWorkload').checked = true;
+  oauth.el('grantWorkload').listeners.change();
+  assert.equal(oauth.el('grantCreate').disabled, true);
+  oauth.el('grantRefresh').checked = false;
+  oauth.approve(); await oauth.el('grantCreate').listeners.click();
+  const put = oauth.calls.find(c => c.options.method === 'PUT');
+  assert.equal(put.options.headers['If-Match'], '"1"');
+  assert.equal(put.options.headers['X-CSRF-Token'], 'csrf');
+  assert.deepEqual(JSON.parse(put.options.body), {purpose:'test', expires_at_unix_ms:oauthExpires, credential_version:7, allow_refresh:false, allow_workload:true});
+  assert.equal(oauth.el('grantWorkload').checked, false);
   const oauthDefinition = { enabled: true, auth_method: 'oauth2', provider_ids: ['provider'] };
   for (const badMetadata of [
     { connected: false, state: 'ready', version: 1, account_id: 'a', provider_id: 'provider', scopes: ['read'] },

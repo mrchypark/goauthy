@@ -98,6 +98,38 @@ func (h *Handler) AccountConnectionOAuth2Callback(w http.ResponseWriter, r *http
 		h.notFound(w)
 		return
 	}
+	bridge, bridgeErr := h.saasCredentials.ConnectionManagementOAuthBridgeByState(r.Context(), query.Get("state"), providerID)
+	if bridgeErr == nil {
+		if bridge.Owner != owner || bridge.ReturnURI != h.connectionManagementReturnURI {
+			h.genericUnauthorized(w)
+			return
+		}
+		if bridge.SessionDigest != upstreamprovider.DigestSHA256(cookies[0].Value) {
+			h.genericUnauthorized(w)
+			return
+		}
+		callback := h.issuer + "/auth/v1/saas/callback/" + url.PathEscape(providerID)
+		if denied {
+			_ = h.saasCredentials.RejectOAuth2(r.Context(), h.saasProviderStore, owner, providerID, bridge.SessionDigest, callback, query.Get("state"), query.Get("iss"), authority)
+		} else {
+			_, bridgeErr = h.saasCredentials.CompleteOAuth2(r.Context(), h.saasProviderStore, owner, bridge.CollectionID, bridge.ConnectionID, providerID, bridge.SessionDigest, callback, query.Get("state"), query.Get("code"), authority, query.Get("iss"))
+		}
+		finished, err := h.saasCredentials.CompleteConnectionManagementOAuthBridge(r.Context(), query.Get("state"), providerID, owner, bridge.SessionDigest)
+		if err != nil {
+			h.genericUnauthorized(w)
+			return
+		}
+		if bridgeErr != nil {
+			h.oauth2ConnectionError(w, bridgeErr)
+			return
+		}
+		http.Redirect(w, r, finished.ReturnURI+"?state="+url.QueryEscape(finished.ReturnState), http.StatusSeeOther)
+		return
+	}
+	if !errors.Is(bridgeErr, saas.ErrAuthorizationNotFound) {
+		h.unavailable(w)
+		return
+	}
 	callback := h.issuer + "/auth/v1/saas/callback/" + url.PathEscape(providerID)
 	if denied {
 		_ = h.saasCredentials.RejectOAuth2(r.Context(), h.saasProviderStore, owner, providerID, upstreamprovider.DigestSHA256(cookies[0].Value), callback, query.Get("state"), query.Get("iss"), authority)
@@ -122,7 +154,7 @@ func (h *Handler) oauth2ConnectionError(w http.ResponseWriter, err error) {
 		h.error(w, http.StatusBadGateway, "Bad Gateway")
 	case errors.Is(err, saas.ErrCredentialUnauthorized), errors.Is(err, saas.ErrProviderUnauthorized):
 		h.genericUnauthorized(w)
-	case errors.Is(err, saas.ErrProviderInvalid), errors.Is(err, saas.ErrOAuth2Exchange), errors.Is(err, saas.ErrOAuth2Identity):
+	case errors.Is(err, saas.ErrProviderInvalid), errors.Is(err, saas.ErrOAuth2Exchange), errors.Is(err, saas.ErrOAuth2Identity), errors.Is(err, saas.ErrConnectionManagementOAuthBridge):
 		h.badRequest(w)
 	default:
 		h.unavailable(w)

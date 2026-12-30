@@ -58,3 +58,48 @@ func TestUseGrantReviewedCredentialVersionValidation(t *testing.T) {
 		t.Fatalf("api key version misuse: %v", err)
 	}
 }
+
+func TestUpdateUseGrantFencesRevisionAndCredentialVersion(t *testing.T) {
+	t.Parallel()
+	ctx, s, binding, consumer, _ := oauth2DeliveryFixture(t)
+	version := int64(1)
+	grant, err := s.CreateUseGrant(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, "https://consumer.example/resource", UseGrantInput{ConsumerClientID: consumer.ID, Mode: "credential_delivery", Purpose: "original", ExpiresAt: s.now() + 60_000, ReviewedCredentialVersion: &version}, credentialAuthority())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, expiresAt := range map[string]int64{"expired": s.now(), "too far": s.now() + int64((31 * 24 * 60 * 60 * 1000))} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := s.UpdateUseGrant(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, grant.ID, grant.Revision, UseGrantUpdateInput{Purpose: "invalid", ExpiresAt: expiresAt, ReviewedCredentialVersion: &version}, credentialAuthority()); !errors.Is(err, ErrUseGrantInvalid) {
+				t.Fatalf("expires=%d err=%v", expiresAt, err)
+			}
+		})
+	}
+	updated, err := s.UpdateUseGrant(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, grant.ID, grant.Revision, UseGrantUpdateInput{Purpose: "updated", ExpiresAt: s.now() + 120_000, AllowRefresh: true, ReviewedCredentialVersion: &version}, credentialAuthority())
+	if err != nil || updated.Revision != 2 || updated.Purpose != "updated" || !updated.AllowRefresh || updated.ConsumerClientID != grant.ConsumerClientID || updated.Resource != grant.Resource || updated.Mode != grant.Mode {
+		t.Fatalf("update=%+v err=%v", updated, err)
+	}
+	if _, err := s.UpdateUseGrant(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, grant.ID, grant.Revision, UseGrantUpdateInput{Purpose: "stale", ExpiresAt: s.now() + 120_000, ReviewedCredentialVersion: &version}, credentialAuthority()); !errors.Is(err, ErrUseGrantConflict) {
+		t.Fatalf("stale revision err=%v", err)
+	}
+	claim, err := s.ClaimRefresh(ctx, binding, credentialAuthority())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CompleteRefresh(ctx, binding, claim, credential{AccountID: "account-1", AccessToken: "access-2", RefreshToken: "refresh-2", ExpiresAtUnixMS: s.now() + 60_000}, credentialAuthority()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.UpdateUseGrant(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, grant.ID, updated.Revision, UseGrantUpdateInput{Purpose: "stale credential", ExpiresAt: s.now() + 120_000, ReviewedCredentialVersion: &version}, credentialAuthority()); !errors.Is(err, ErrUseGrantConflict) {
+		t.Fatalf("stale credential err=%v", err)
+	}
+	version = 2
+	refreshed, err := s.UpdateUseGrant(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, grant.ID, updated.Revision, UseGrantUpdateInput{Purpose: "current credential", ExpiresAt: s.now() + 120_000, ReviewedCredentialVersion: &version}, credentialAuthority())
+	if err != nil {
+		t.Fatalf("current credential update err=%v", err)
+	}
+	if err := s.RevokeUseGrant(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, grant.ID, refreshed.Revision, credentialAuthority()); err != nil {
+		t.Fatalf("revoke after credential rotation err=%v", err)
+	}
+	if _, err := s.UpdateUseGrant(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, grant.ID, refreshed.Revision, UseGrantUpdateInput{Purpose: "revoked", ExpiresAt: s.now() + 120_000, ReviewedCredentialVersion: &version}, credentialAuthority()); !errors.Is(err, ErrUseGrantConflict) {
+		t.Fatalf("revoked update err=%v", err)
+	}
+}

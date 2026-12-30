@@ -12,7 +12,7 @@ func (h *Handler) DeliverConnectionCredential(w http.ResponseWriter, r *http.Req
 	if !ok {
 		return
 	}
-	delivery, err := h.saasCredentials.DeliverUseGrantCredential(r.Context(), owner, consumer, r.PathValue("grant_id"), h.connectionUseResource, authority)
+	delivery, err := h.saasCredentials.DeliverManagedCredential(r.Context(), h.saasProviderStore, owner, consumer, r.PathValue("grant_id"), h.connectionUseResource, authority)
 	if err != nil {
 		h.writeInvokeError(w, err)
 		return

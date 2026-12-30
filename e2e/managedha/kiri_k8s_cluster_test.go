@@ -730,6 +730,10 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	}
 	rendered = replaceBoundedToken(rendered, "http://127.0.0.1:18080", fmt.Sprintf("http://127.0.0.1:%d", k.basePort), nil, func(next byte) bool { return next < '0' || next > '9' })
 
+	if k.t.Name() == "TestKiriManagedOAuthWorkload" {
+		rendered = strings.Replace(rendered, fmt.Sprintf("http://127.0.0.1:%d", k.basePort), "https://issuer.example.test", 1)
+		rendered = strings.Replace(rendered, "- name: GOAUTHY_ISSUER", "- name: GOAUTHY_CONNECTIONS_RESOURCE\n            value: https://api.example.test/v1\n          - name: GOAUTHY_ISSUER", 1)
+	}
 	manifestFile := filepath.Join(k.tempDir, "rendered-managed-ha.yaml")
 	if err := os.WriteFile(manifestFile, []byte(rendered), 0600); err != nil {
 		k.t.Fatal(err)
