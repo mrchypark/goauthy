@@ -1340,6 +1340,7 @@ func run() (err error) {
 		linkHooks = upstreamRuntime.linkHooks
 	} else {
 		localHooks = upstreamprovider.LocalLoginHooks{
+			AccountLoginURL:      strings.TrimRight(issuer, "/") + "/account/login",
 			Prepare:              loginHandler.PrepareExternalAuthentication,
 			AuthenticationPrompt: loginHandler.ExternalAuthenticationPrompt,
 			Current:              loginHandler.CurrentExternalInitSession,

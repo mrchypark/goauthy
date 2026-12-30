@@ -110,6 +110,7 @@ func upstreamHandlerFromEnv(getenv func(string) string, db storage.Database, key
 		return nil, fmt.Errorf("configure upstream JWKS verifier: %w", err)
 	}
 	localHooks := upstreamprovider.LocalLoginHooks{
+		AccountLoginURL:      strings.TrimRight(issuer, "/") + "/account/login",
 		Prepare:              loginHandler.PrepareExternalAuthentication,
 		AuthenticationPrompt: loginHandler.ExternalAuthenticationPrompt,
 		Current:              loginHandler.CurrentExternalInitSession,

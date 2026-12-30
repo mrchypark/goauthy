@@ -230,6 +230,9 @@ func TestApprovalEntryOffersSharedPasskeyAndUpstreamMethods(t *testing.T) {
 				t.Fatalf("%s missing %s", tc.entry, want)
 			}
 		}
+		if strings.Contains(body, "restart=account") != (tc.action == "/account/login") {
+			t.Fatalf("unexpected account restart hint for %s", tc.action)
+		}
 		if strings.Contains(body, `document.getElementById('login-form')`) {
 			t.Fatalf("%s intercepts native form submission", tc.entry)
 		}

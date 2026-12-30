@@ -42,6 +42,7 @@ type Handler struct {
 // LocalLoginHooks connects an upstream callback to an existing local OAuth
 // login without exposing the local login implementation to this package.
 type LocalLoginHooks struct {
+	AccountLoginURL      string
 	Prepare              func(r *http.Request, rawInteraction string) (rawSessionToken, sessionDigest, interactionDigest string, err error)
 	AuthenticationPrompt func(r *http.Request, rawInteraction string) (string, error)
 	Current              func(r *http.Request) (rawSessionToken, sessionDigest string, err error)
@@ -407,6 +408,17 @@ func (h *Handler) LocalStartHandler() http.Handler {
 			return
 		}
 		rawSessionToken, sessionDigest, interactionDigest, err := h.localLogin.Prepare(r, interactions[0])
+		// The hint only selects a fresh local login. Never forward an old
+		// interaction, callback or request-supplied destination.
+		stale := errors.Is(err, browser.ErrNotFound) || errors.Is(err, browser.ErrExpired)
+		if stale && h.localLogin.AccountLoginURL != "" && r.URL.Query().Get("restart") == "account" {
+			if _, invalid := browser.CanonicalTokenDigest(interactions[0]); invalid == nil {
+				w.Header().Set("Cache-Control", "no-store")
+				w.Header().Set("Referrer-Policy", "no-referrer")
+				http.Redirect(w, r, h.localLogin.AccountLoginURL, http.StatusSeeOther)
+				return
+			}
+		}
 		canonical, canonErr := browser.CanonicalTokenDigest(rawSessionToken)
 		if err != nil || canonErr != nil || rawSessionToken == "" || ValidateLocalOAuthBinding(sessionDigest, interactionDigest) != nil ||
 			subtle.ConstantTimeCompare([]byte(canonical), []byte(sessionDigest)) != 1 {
