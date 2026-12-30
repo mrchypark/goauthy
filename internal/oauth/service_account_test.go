@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/mrchypark/goauthy/internal/storage"
-	"github.com/mrchypark/rhiza"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -14,8 +12,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mrchypark/goauthy/internal/claims"
 	"github.com/mrchypark/goauthy/internal/clients"
 	"github.com/mrchypark/goauthy/internal/oidc"
+	"github.com/mrchypark/goauthy/internal/storage"
+	"github.com/mrchypark/rhiza"
 )
 
 func TestManagedServiceAccountClientCredentialsLifecycle(t *testing.T) {
@@ -111,8 +112,12 @@ func TestWorkloadConsentAuthority(t *testing.T) {
 		audience = "https://service.example.test"
 	)
 	db := oauthTestDB(t)
+	if _, err := storage.Execute(t.Context(), db, rhiza.ExecuteRequest{RequestID: "workload-scope-catalog", SQL: `INSERT INTO custom_scopes(name,attr_include_id_json,attr_include_access_json,revision) VALUES('goauthy.connections.use','[]','[]',1),('goauthy.connections.read','[]','[]',1),('goauthy.connections.write','[]','[]',1),('goauthy.providers.read','[]','[]',1)`}); err != nil {
+		t.Fatal(err)
+	}
 	server, err := NewServerWithOIDC(t.Context(), db, randomSecret(t), testClientID, testClientSecret, testRedirectURI, []string{audience}, OIDCConfig{
-		Issuer: oidcTestIssuer,
+		Issuer:            oidcTestIssuer,
+		CustomScopeExists: claims.NewStore(db).ScopeExists,
 		LoadSigningKey: func(context.Context) (oidc.SigningKey, error) {
 			return oidcTestKey(t), nil
 		},
@@ -135,7 +140,7 @@ func TestWorkloadConsentAuthority(t *testing.T) {
 		ID:               clientID,
 		ServiceAccount:   true,
 		Confidential:     true,
-		Scopes:           []string{"goauthy.connections.use"},
+		Scopes:           []string{connectionUseScope, "goauthy.connections.read", "goauthy.connections.write", "goauthy.providers.read"},
 		DefaultScopes:    []string{"goauthy.connections.use"},
 		GrantTypes:       []string{"client_credentials"},
 		Audiences:        []string{audience},
@@ -152,7 +157,33 @@ func TestWorkloadConsentAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	issued := decodeToken(t, postTokenAs(server, clientID, secret, url.Values{"grant_type": {"client_credentials"}, "scope": {"goauthy.connections.use"}}))
+	issue := func(id, secret, scope string) *httptest.ResponseRecorder {
+		return postTokenAs(server, id, secret, url.Values{"grant_type": {"client_credentials"}, "scope": {scope}, "resource": {audience}})
+	}
+	for _, scope := range []string{"goauthy.connections.read", "goauthy.connections.write", "goauthy.providers.read", connectionUseScope + " goauthy.providers.read"} {
+		result := issue(clientID, secret, scope)
+		var failure struct {
+			Error string `json:"error"`
+		}
+		if result.Code != http.StatusBadRequest || json.Unmarshal(result.Body.Bytes(), &failure) != nil || failure.Error != "invalid_scope" {
+			t.Fatalf("scope %q: status=%d error=%s", scope, result.Code, failure.Error)
+		}
+	}
+	ordinary, err := managed.CreateWithGuard(t.Context(), clients.NewRequest{
+		ID: "ordinary-machine", Confidential: true, Scopes: []string{connectionUseScope}, DefaultScopes: []string{connectionUseScope},
+		GrantTypes: []string{"client_credentials"}, Audiences: []string{audience}, DefaultAudiences: []string{audience},
+	}, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordinarySecret, err := managed.ReadSecretWithGuard(t.Context(), ordinary.ID, guard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := issue(ordinary.ID, ordinarySecret, connectionUseScope); result.Code != http.StatusBadRequest {
+		t.Fatalf("ordinary client status=%d", result.Code)
+	}
+	issued := decodeToken(t, issue(clientID, secret, connectionUseScope))
 	if issued.AccessToken == "" || issued.RefreshToken != "" {
 		t.Fatal("expected only an access token")
 	}

@@ -68,6 +68,7 @@ func KiriWorkloadFixture(ctx context.Context, p *ProviderStore, s *CredentialSto
 		return err
 	}
 	if _, err := storage.Execute(ctx, s.db, rhiza.ExecuteRequest{RequestID: "kiri-workload-seed", Statements: []rhiza.SQLStatement{
+		{SQL: `INSERT INTO custom_scopes(name,attr_include_id_json,attr_include_access_json,revision) VALUES('goauthy.connections.use','[]','[]',1)`},
 		{SQL: `INSERT INTO identity_users(subject,username,password_phc) VALUES('fixture-owner','fixture-owner','unusable')`},
 		{SQL: `INSERT INTO auth_collection_definitions(id,name,auth_method,enabled,revision,generation,fields_json,providers_json) VALUES('fixture-collection','Fixture','oauth2',1,1,'definition-generation','[]','["fixture-provider"]')`},
 		{SQL: `INSERT INTO auth_collection_connections(id,collection_id,owner_subject,state,revision,definition_revision,metadata_json,generation) VALUES('fixture-connection','fixture-collection','fixture-owner','draft',1,1,'{}','fixture-generation')`},
