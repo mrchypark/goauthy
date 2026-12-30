@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
@@ -28,20 +29,25 @@ func RewrapManagedClientSecretBatch(ctx context.Context, db storage.Database, ke
 		cursor,
 		"managed-client rewrap is not configured",
 		func(ctx context.Context, db storage.Database, cursor string) ([]envelopeRow, bool, error) {
-			result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,generation,secret_envelope FROM managed_oauth_clients WHERE secret_envelope IS NOT NULL AND id > ? ORDER BY id LIMIT 32`, Args: []any{cursor}, Consistency: rhiza.ConsistencyLinearizable})
+			result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,generation,secret_envelope FROM managed_oauth_clients WHERE secret_envelope IS NOT NULL AND length(secret_envelope) > 0 AND id > ? ORDER BY id LIMIT 32`, Args: []any{cursor}, Consistency: rhiza.ConsistencyLinearizable})
 			if err != nil {
 				return nil, false, err
 			}
 			rows := make([]envelopeRow, 0, len(result.Rows))
 			for _, row := range result.Rows {
 				if len(row) != 3 {
-					return nil, false, errors.New("invalid managed-client envelope row")
+					return nil, false, errors.New("invalid managed-client envelope row: unexpected column count")
 				}
 				id, a := row[0].(string)
 				generation, b := row[1].(string)
-				envelope, c := row[2].([]byte)
-				if !a || !b || !c || id == "" || generation == "" || len(envelope) == 0 {
-					return nil, false, errors.New("invalid managed-client envelope row")
+				envelope, c := loginRevokeEnvelopeBytes(row[2])
+				if !a || id == "" {
+					return nil, false, errors.New("invalid managed-client envelope row: missing client id")
+				}
+				if !b || !c || generation == "" || len(envelope) == 0 {
+					slog.Warn("skipping malformed managed-client secret envelope during rewrap", "client_id", id, "has_generation", b && generation != "", "valid_envelope_type", c && len(envelope) > 0)
+					rows = append(rows, envelopeRow{key: id, skip: true})
+					continue
 				}
 				rows = append(rows, envelopeRow{key: id, generation: generation, envelope: envelope})
 			}
@@ -57,6 +63,7 @@ type envelopeRow struct {
 	key        string
 	generation string
 	envelope   []byte
+	skip       bool
 }
 
 func rewrapEnvelopeBatch(
@@ -88,6 +95,9 @@ func rewrapEnvelopeBatch(
 	changed := int64(0)
 	for _, row := range rows {
 		last = row.key
+		if row.skip {
+			continue
+		}
 		purpose := purposeFn(row.key, row.generation)
 		keyID, err := keyring.PurposeEnvelopeKeyID(purpose, row.envelope)
 		if err != nil {

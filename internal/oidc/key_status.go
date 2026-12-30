@@ -308,7 +308,7 @@ func rewrappedEmailOutboxBody(keyring *Keyring, active, id, field, body string) 
 func scanManagedClientReferences(ctx context.Context, db storage.Database, keyring *Keyring, family *MasterKeyReferenceFamily) error {
 	cursor := ""
 	for {
-		result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,generation,secret_envelope FROM managed_oauth_clients WHERE secret_envelope IS NOT NULL AND id > ? ORDER BY id LIMIT ?`, Args: []any{cursor, int64(masterKeyStatusScanLimit)}, Consistency: rhiza.ConsistencyLinearizable})
+		result, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,generation,secret_envelope FROM managed_oauth_clients WHERE secret_envelope IS NOT NULL AND length(secret_envelope) > 0 AND id > ? ORDER BY id LIMIT ?`, Args: []any{cursor, int64(masterKeyStatusScanLimit)}, Consistency: rhiza.ConsistencyLinearizable})
 		if err != nil {
 			return err
 		}

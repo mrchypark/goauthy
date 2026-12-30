@@ -103,3 +103,32 @@ func TestRewrapManagedClientSecretBatchPreservesPlaintextAndUsesCAS(t *testing.T
 }
 
 func nowForTest() time.Time { return time.Unix(1_900_000_000, 0).UTC() }
+
+func TestRewrapManagedClientSecretBatchSkipsEmptyAndAdvancesCursor(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	db := testDB(t)
+	old, active := fixedKeyring("master-a"), fixedKeyring("master-b")
+
+	// Empty BLOB secret_envelope (e.g., public client) should be skipped cleanly.
+	insertManagedEnvelope(t, db, "client-a-empty-blob", "gen-1", []byte{})
+	if _, err := storage.Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "managed-empty-blob-sql", SQL: `INSERT INTO managed_oauth_clients(id,generation,revision,enabled,metadata_json,secret_envelope) VALUES('client-b-empty-sql','gen-1',1,1,'{}',x'')`}); err != nil {
+		t.Fatal(err)
+	}
+	// Valid encrypted client ordered after the empty rows.
+	purpose := ManagedClientSecretPurpose("client-c-valid", "gen-2")
+	envelope, err := old.SealEnvelope(purpose, []byte("secret-c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	insertManagedEnvelope(t, db, "client-c-valid", "gen-2", envelope)
+
+	result, err := RewrapManagedClientSecretBatch(ctx, db, active, "")
+	if err != nil || result.Rewrapped != 1 || result.Cursor != "client-c-valid" || !result.Done {
+		t.Fatalf("result=%+v err=%v", result, err)
+	}
+	status, err := InspectMasterKeyReferences(ctx, db, active, "https://id.example.com", nowForTest())
+	if err != nil || !status.Safe || status.ManagedClients.ByKeyID["master-b"] != 1 {
+		t.Fatalf("status=%+v err=%v", status, err)
+	}
+}
