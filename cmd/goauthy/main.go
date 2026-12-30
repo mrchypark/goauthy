@@ -1812,9 +1812,7 @@ func run() (err error) {
 	handler.HandleFunc("PUT /auth/v1/clients/{id}/claims", claimsHandler.BootstrapClientCredentialsClaims)
 	handler.HandleFunc("GET /auth/v1/users", rbacHandler.Users)
 	handler.Handle("GET /auth/v1/users/values_config", rbacHandler.UserValuesConfigHandler(openRegistration.Enabled))
-	if recoveryService != nil {
-		handler.HandleFunc("POST /auth/v1/users", rbacHandler.CreateUser)
-	}
+	handler.HandleFunc("POST /auth/v1/users", rbacHandler.CreateUser)
 	handler.HandleFunc("POST /auth/v1/users/{subject}/webauthn/admin_register", rbacHandler.AdminRegisterPasskey)
 	handler.HandleFunc("POST /auth/v1/users/{subject}/convert_password", rbacHandler.AdminConvertPassword)
 	handler.HandleFunc("GET /auth/v1/users/{subject}", rbacHandler.User)
