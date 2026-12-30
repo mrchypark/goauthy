@@ -21,16 +21,16 @@ func TestElyLogoutConfirmationPreservesNativeForm(t *testing.T) {
 				t.Fatal(err)
 			}
 			body := w.Body.String()
-			for _, want := range []string{`/tenant/auth/v1/ui/app.css`, `/tenant/auth/v1/ui/brand.css`, `/tenant/auth/v1/theme/global.css`, `method="post" action="logout"`, `name="confirmation" value="confirmation&#34;&lt;script&gt;"`, `data-slot="button"`, `type="submit"`, `href="/tenant/account"`, `lang="` + language + `"`} {
+			for _, want := range []string{`/tenant/auth/v1/ui/app.css`, `/tenant/auth/v1/ui/brand.css`, `/tenant/auth/v1/theme/global.css`, `<header class="auth-topbar">`, `class="auth-brand"`, `class="auth-topbar-controls"`, `data-theme-cycle=""`, `data-language-select=""`, `data-locale-mode="in-place"`, `<script src="/tenant/auth/v1/ui/theme.js" data-mode-only defer></script>`, `<script src="/tenant/auth/v1/branding/locale.js" defer></script>`, `method="post" action="logout"`, `name="confirmation" value="confirmation&#34;&lt;script&gt;"`, `data-slot="button"`, `type="submit"`, `href="/tenant/account"`, `lang="` + language + `"`} {
 				if !strings.Contains(body, want) {
 					t.Errorf("missing %s", want)
 				}
 			}
-			if strings.Contains(body, "<script") || strings.Contains(body, "hx-") {
-				t.Fatal("script or enhanced submission added")
+			if strings.Contains(body, "<script>") || strings.Contains(body, "hx-") {
+				t.Fatal("inline script or enhanced submission added")
 			}
-			if w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; frame-ancestors 'none'" {
-				t.Fatal("logout CSP changed")
+			if w.Header().Get("Content-Security-Policy") != "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" {
+				t.Fatalf("logout CSP changed: %q", w.Header().Get("Content-Security-Policy"))
 			}
 		})
 	}
