@@ -12,12 +12,20 @@ func addSaaSProviderOperations(doc *openapi3.T) error {
 	identityEndpoint.Description = "Optional trusted HTTPS account identity endpoint; configure together with subject_field. OAuth2 providers only."
 	subjectField := openapi3.NewStringSchema().WithPattern(`^[A-Za-z0-9_-]{1,64}$`)
 	subjectField.Description = "Top-level stable account ID field in the identity endpoint JSON response; string or canonical int64."
+	policy := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"authorization_params": openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+			"access_type": openapi3.NewStringSchema().WithEnum("offline", "online"), "prompt": openapi3.NewStringSchema().WithEnum("consent", "login", "select_account"),
+		}),
+		"refresh": openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+			"enabled": openapi3.NewBoolSchema(), "strategy": openapi3.NewStringSchema().WithEnum("manual", "on_demand"), "refresh_before": openapi3.NewStringSchema(),
+		}),
+	})
 	provider := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"id": str, "name": str, "kind": openapi3.NewStringSchema().WithEnum("oauth2", "github", "api_key"),
 		"enabled": openapi3.NewBoolSchema(), "revision": openapi3.NewInt64Schema().WithMin(1), "callback_uri": str,
 		"client_id": str, "auth_endpoint": str, "token_endpoint": str, "scopes": openapi3.NewArraySchema().WithItems(str),
 		"identity_endpoint": identityEndpoint, "subject_field": subjectField,
-		"auth_style": openapi3.NewStringSchema().WithEnum("header", "params"), "connector": connectorSchema(),
+		"auth_style": openapi3.NewStringSchema().WithEnum("header", "params"), "oauth2": policy, "connector": connectorSchema(),
 	}).WithRequired([]string{"id", "kind", "callback_uri", "scopes"})
 	secret := openapi3.NewStringSchema().WithMinLength(1).WithMaxLength(2048)
 	secret.WriteOnly = true
@@ -25,13 +33,13 @@ func addSaaSProviderOperations(doc *openapi3.T) error {
 		"id": str, "name": str, "kind": openapi3.NewStringSchema().WithEnum("oauth2", "api_key"), "enabled": openapi3.NewBoolSchema(),
 		"client_id": str, "client_secret": secret, "callback_uri": str, "auth_endpoint": str, "token_endpoint": str,
 		"identity_endpoint": identityEndpoint, "subject_field": subjectField,
-		"scopes": openapi3.NewArraySchema().WithItems(str), "auth_style": openapi3.NewStringSchema().WithEnum("header", "params"), "connector": connectorSchema(),
+		"scopes": openapi3.NewArraySchema().WithItems(str), "auth_style": openapi3.NewStringSchema().WithEnum("header", "params"), "oauth2": policy, "connector": connectorSchema(),
 	}).WithRequired([]string{"id", "name", "kind", "enabled"})
 	update := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"name": str, "kind": openapi3.NewStringSchema().WithEnum("oauth2", "api_key"), "enabled": openapi3.NewBoolSchema(),
 		"client_id": str, "client_secret": secret, "callback_uri": str, "auth_endpoint": str, "token_endpoint": str,
 		"identity_endpoint": identityEndpoint, "subject_field": subjectField,
-		"scopes": openapi3.NewArraySchema().WithItems(str), "auth_style": openapi3.NewStringSchema().WithEnum("header", "params"), "connector": connectorSchema(),
+		"scopes": openapi3.NewArraySchema().WithItems(str), "auth_style": openapi3.NewStringSchema().WithEnum("header", "params"), "oauth2": policy, "connector": connectorSchema(),
 	}).WithRequired([]string{"name", "kind", "enabled"})
 	read := &openapi3.SecurityRequirements{{"browserSession": {}}, {"bearerToken": {}}}
 	write := &openapi3.SecurityRequirements{{"browserSession": {}, "csrfToken": {}}, {"bearerToken": {}}}

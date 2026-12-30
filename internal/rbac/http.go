@@ -57,23 +57,25 @@ type Handler struct {
 	beforeUserValuesConfigRead    func()
 	userValuesPolicy              identity.UserValuesPolicy
 	// OnUserUpdated runs after a successful commit and before the response.
-	OnUserUpdated               func(context.Context, identity.UserUpdateResult)
-	beforeEventRead             func()
-	beforeEventCreate           func()
-	eventStreams                atomic.Int32
-	userCreation                *recovery.Service
-	passwordNewTTL              time.Duration
-	saasProviders               []SaaSProviderInfo
-	saasProviderStore           *saas.ProviderStore
-	providerResourceAuthorizer  func(*http.Request, string) (string, func() (string, []any), error)
-	saasCredentials             *saas.CredentialStore
-	oauth2Refresh               oauth2RefreshFunc
-	connectionUseResource       string
-	connectionUseAuthorizer     func(http.ResponseWriter, *http.Request) (string, string, func() (string, []any), bool)
-	connectionHandoffAuthorizer func(*http.Request) (string, string, func() (string, []any), error)
-	adminForceMFA               bool
-	brand                       func(context.Context) (branding.Brand, error)
-	consentGrants               consentGrantStore
+	OnUserUpdated                  func(context.Context, identity.UserUpdateResult)
+	beforeEventRead                func()
+	beforeEventCreate              func()
+	eventStreams                   atomic.Int32
+	userCreation                   *recovery.Service
+	passwordNewTTL                 time.Duration
+	saasProviders                  []SaaSProviderInfo
+	saasProviderStore              *saas.ProviderStore
+	providerResourceAuthorizer     func(*http.Request, string) (string, func() (string, []any), error)
+	saasCredentials                *saas.CredentialStore
+	oauth2Refresh                  oauth2RefreshFunc
+	connectionManagementReturnURI  string
+	connectionManagementAuthorizer func(*http.Request, string) (string, func() (string, []any), error)
+	connectionUseResource          string
+	connectionUseAuthorizer        func(http.ResponseWriter, *http.Request) (string, string, func() (string, []any), bool)
+	connectionHandoffAuthorizer    func(*http.Request) (string, string, func() (string, []any), error)
+	adminForceMFA                  bool
+	brand                          func(context.Context) (branding.Brand, error)
+	consentGrants                  consentGrantStore
 }
 
 // SetBrandResolver configures common branding for RBAC HTML pages.
@@ -805,4 +807,14 @@ func (h *Handler) methodNotAllowed(w http.ResponseWriter) {
 }
 func (h *Handler) error(w http.ResponseWriter, status int, message string) {
 	http.Error(w, message, status)
+}
+
+// BindConnectionManagementReturnURI fixes the only browser destination for
+// the bearer-initiated connection-management OAuth bridge.
+func (h *Handler) BindConnectionManagementReturnURI(raw string) error {
+	if h == nil || !saas.ValidConnectionManagementReturnURI(raw) {
+		return errors.New("invalid connection management return URI")
+	}
+	h.connectionManagementReturnURI = raw
+	return nil
 }

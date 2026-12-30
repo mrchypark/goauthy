@@ -520,6 +520,15 @@ func addAdminOperations(doc *openapi3.T, features Features) error {
 	if err := addConnectionResourceOperations(doc); err != nil {
 		return err
 	}
+	if err := addConnectionManagementOverviewOperation(doc); err != nil {
+		return err
+	}
+	if err := addConnectionManagementMutationOperations(doc); err != nil {
+		return err
+	}
+	if err := AddConnectionManagementOAuthCatalog(doc); err != nil {
+		return err
+	}
 	if err := addConnectionAPIKeyOperations(doc); err != nil {
 		return err
 	}

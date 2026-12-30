@@ -16,6 +16,7 @@ var ErrOAuth2Exchange = errors.New("saas: OAuth2 exchange failed")
 // OAuth2Config describes a trusted administrator-configured provider, not a
 // user-supplied proxy destination. Secrets are supplied separately.
 type OAuth2Config struct {
+	Policy           *OAuth2Policy
 	ClientID         string
 	AuthorizationURL string
 	TokenURL         string
@@ -30,6 +31,7 @@ type OAuth2Config struct {
 // verify callback binding, and coordinate refresh ownership before calling it.
 // Returned tokens must be committed before use; no automatic refresh client is exposed.
 type OAuth2 struct {
+	options          []oauth2.AuthCodeOption
 	config           oauth2.Config
 	identityEndpoint string
 	subjectField     string
@@ -37,7 +39,7 @@ type OAuth2 struct {
 }
 
 func NewOAuth2(cfg OAuth2Config, clientSecret string) (*OAuth2, error) {
-	if !validText(cfg.ClientID) || !validText(clientSecret) || !validCallback(cfg.CallbackURL) || !oauthEndpoint(cfg.AuthorizationURL) || !oauthEndpoint(cfg.TokenURL) || len(cfg.Scopes) == 0 && !githubPublicOAuth2Profile(cfg.AuthorizationURL, cfg.TokenURL, cfg.IdentityEndpoint, cfg.SubjectField) || len(cfg.Scopes) > 64 {
+	if !cfg.Policy.valid() || !validText(cfg.ClientID) || !validText(clientSecret) || !validCallback(cfg.CallbackURL) || !oauthEndpoint(cfg.AuthorizationURL) || !oauthEndpoint(cfg.TokenURL) || len(cfg.Scopes) == 0 && !githubPublicOAuth2Profile(cfg.AuthorizationURL, cfg.TokenURL, cfg.IdentityEndpoint, cfg.SubjectField) || len(cfg.Scopes) > 64 {
 		return nil, ErrOAuth2Config
 	}
 	if (cfg.IdentityEndpoint == "") != (cfg.SubjectField == "") || cfg.IdentityEndpoint != "" && (!oauthEndpoint(cfg.IdentityEndpoint) || !validSubjectField(cfg.SubjectField)) {
@@ -59,7 +61,13 @@ func NewOAuth2(cfg OAuth2Config, clientSecret string) (*OAuth2, error) {
 		}
 		seen[scope] = true
 	}
-	return &OAuth2{config: oauth2.Config{ClientID: cfg.ClientID, ClientSecret: clientSecret, RedirectURL: cfg.CallbackURL, Scopes: append([]string(nil), cfg.Scopes...), Endpoint: oauth2.Endpoint{AuthURL: cfg.AuthorizationURL, TokenURL: cfg.TokenURL, AuthStyle: cfg.AuthStyle}}, identityEndpoint: cfg.IdentityEndpoint, subjectField: cfg.SubjectField, client: newSaaSHTTPClient()}, nil
+	var opts []oauth2.AuthCodeOption
+	if cfg.Policy != nil {
+		for k, v := range cfg.Policy.AuthorizationParams {
+			opts = append(opts, oauth2.SetAuthURLParam(k, v))
+		}
+	}
+	return &OAuth2{options: opts, config: oauth2.Config{ClientID: cfg.ClientID, ClientSecret: clientSecret, RedirectURL: cfg.CallbackURL, Scopes: append([]string(nil), cfg.Scopes...), Endpoint: oauth2.Endpoint{AuthURL: cfg.AuthorizationURL, TokenURL: cfg.TokenURL, AuthStyle: cfg.AuthStyle}}, identityEndpoint: cfg.IdentityEndpoint, subjectField: cfg.SubjectField, client: newSaaSHTTPClient()}, nil
 }
 
 func validSubjectField(s string) bool {
@@ -87,7 +95,7 @@ func (o *OAuth2) AuthorizationURL(state, verifier string) (string, error) {
 	if o == nil || !validState(state) || !validVerifier(verifier) {
 		return "", ErrOAuth2Exchange
 	}
-	return o.config.AuthCodeURL(state, oauth2.S256ChallengeOption(verifier)), nil
+	return o.config.AuthCodeURL(state, append([]oauth2.AuthCodeOption{oauth2.S256ChallengeOption(verifier)}, o.options...)...), nil
 }
 
 func (o *OAuth2) Exchange(ctx context.Context, code, verifier string) (*oauth2.Token, error) {

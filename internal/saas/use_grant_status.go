@@ -34,14 +34,14 @@ func (s *CredentialStore) GetUseGrantStatus(ctx context.Context, owner, collecti
 		return UseGrantStatus{}, ErrUseGrantNotFound
 	}
 	row := q.Rows[0]
-	if len(row) != 18 {
+	if len(row) != 19 {
 		return UseGrantStatus{}, ErrUseGrantInvalid
 	}
-	grant, err := decodeUseGrant(row[:17])
+	grant, err := decodeUseGrant(row[:18])
 	if err != nil {
 		return UseGrantStatus{}, err
 	}
-	generation, ok := row[17].(string)
+	generation, ok := row[18].(string)
 	if !ok || generation == "" {
 		return UseGrantStatus{}, ErrUseGrantInvalid
 	}

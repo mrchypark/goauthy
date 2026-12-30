@@ -185,7 +185,7 @@ func (h *Handler) staticProvider(id string) bool {
 
 func decodeProvider(r *http.Request, create bool) (saas.ProviderInput, error) {
 	var in saas.ProviderInput
-	fields := map[string]bool{"name": true, "kind": true, "enabled": true, "client_id": true, "client_secret": true, "callback_uri": true, "auth_endpoint": true, "token_endpoint": true, "scopes": true, "auth_style": true, "identity_endpoint": true, "subject_field": true, "connector": true}
+	fields := map[string]bool{"name": true, "kind": true, "enabled": true, "client_id": true, "client_secret": true, "callback_uri": true, "auth_endpoint": true, "token_endpoint": true, "scopes": true, "auth_style": true, "identity_endpoint": true, "subject_field": true, "oauth2": true, "connector": true}
 	required := []string{"name", "kind", "enabled"}
 	if create {
 		fields["id"] = true

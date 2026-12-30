@@ -143,6 +143,7 @@ Object.assign(globalThis.GoAuthyI18n.messages, {
   'Requested page size; the server applies its paging threshold and returns smaller result sets in full.':'요청할 행 수입니다. 서버의 페이지 기준보다 결과가 적으면 모두 표시합니다.',
   'API key connector configuration (JSON)':'API 키 커넥터 설정 (JSON)',
   'Set id, header, prefix, and operations with each operation’s HTTPS URL and response_fields. The connector id must match the provider id.':'id, header, prefix와 각 작업의 HTTPS URL 및 response_fields를 설정하세요. 커넥터 id는 공급자 ID와 같아야 합니다.',
+  'OAuth 2.0 policy (JSON)':'OAuth 2.0 정책(JSON)',
   'Connector configuration must be valid JSON.':'커넥터 설정은 올바른 JSON 형식이어야 합니다.',
 
   'IP Blacklist':'IP 차단 목록','Block specific IP prefixes.':'특정 IP 접두사를 차단합니다.','Blacklist':'차단 목록','IP prefix':'IP 접두사','Expiry':'만료','Block IP':'IP 차단','Actions':'작업','Remove':'제거','No blacklisted IP prefixes.':'차단된 IP 접두사가 없습니다.','IP blacklisting is not enabled in this deployment.':'이 배포 환경에서는 IP 차단 기능이 활성화되지 않았습니다.','Expiry must be in the future':'만료 시각은 미래여야 합니다.','Remove {ip} from the blacklist?':'차단 목록에서 {ip}을(를) 제거하시겠습니까?',

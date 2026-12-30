@@ -36,6 +36,7 @@ type Provider struct {
 	AuthStyle        string                 `json:"auth_style,omitempty"`
 	IdentityEndpoint string                 `json:"identity_endpoint,omitempty"`
 	SubjectField     string                 `json:"subject_field,omitempty"`
+	OAuth2           *OAuth2Policy          `json:"oauth2,omitempty"`
 	Connector        *APIKeyConnectorConfig `json:"connector,omitempty"`
 }
 
@@ -53,6 +54,7 @@ type ProviderInput struct {
 	AuthStyle        string                 `json:"auth_style"`
 	IdentityEndpoint string                 `json:"identity_endpoint"`
 	SubjectField     string                 `json:"subject_field"`
+	OAuth2           *OAuth2Policy          `json:"oauth2,omitempty"`
 	Connector        *APIKeyConnectorConfig `json:"connector"`
 }
 
@@ -100,7 +102,7 @@ func validateProviderInput(in ProviderInput, requireSecret bool) (string, error)
 		if in.AuthStyle == "params" {
 			style = oauth2.AuthStyleInParams
 		}
-		if _, err := NewOAuth2(OAuth2Config{ClientID: in.ClientID, AuthorizationURL: in.AuthorizationURL, TokenURL: in.TokenURL, CallbackURL: in.CallbackURI, Scopes: in.Scopes, AuthStyle: style, IdentityEndpoint: in.IdentityEndpoint, SubjectField: in.SubjectField}, in.ClientSecretOrPlaceholder(requireSecret)); err != nil {
+		if _, err := NewOAuth2(OAuth2Config{Policy: in.OAuth2, ClientID: in.ClientID, AuthorizationURL: in.AuthorizationURL, TokenURL: in.TokenURL, CallbackURL: in.CallbackURI, Scopes: in.Scopes, AuthStyle: style, IdentityEndpoint: in.IdentityEndpoint, SubjectField: in.SubjectField}, in.ClientSecretOrPlaceholder(requireSecret)); err != nil {
 			return "", ErrProviderInvalid
 		}
 		b, _ := json.Marshal(append([]string{}, in.Scopes...))
@@ -112,7 +114,7 @@ func validateProviderInput(in ProviderInput, requireSecret bool) (string, error)
 	if in.IdentityEndpoint != "" || in.SubjectField != "" {
 		return "", ErrProviderInvalid
 	}
-	if in.ClientID != "" || in.ClientSecret != "" || in.AuthorizationURL != "" || in.TokenURL != "" || len(in.Scopes) != 0 || in.AuthStyle != "" {
+	if in.OAuth2 != nil || in.ClientID != "" || in.ClientSecret != "" || in.AuthorizationURL != "" || in.TokenURL != "" || len(in.Scopes) != 0 || in.AuthStyle != "" {
 		return "", ErrProviderInvalid
 	}
 	if in.Connector == nil {
@@ -390,7 +392,13 @@ func providerID(id string) bool {
 	}
 	return true
 }
+
+// The connector column stores the configuration for the provider kind.
 func connectorJSON(in ProviderInput) string {
+	if in.Kind == "oauth2" && in.OAuth2 != nil {
+		b, _ := json.Marshal(in.OAuth2)
+		return string(b)
+	}
 	if in.Connector == nil {
 		return ""
 	}
@@ -404,7 +412,7 @@ func boolInt(v bool) int64 {
 	return 0
 }
 func providerFromInput(in ProviderInput, rev int64) Provider {
-	return Provider{ID: in.ID, Name: in.Name, Kind: in.Kind, Enabled: in.Enabled, Revision: rev, CallbackURI: in.CallbackURI, ClientID: in.ClientID, AuthorizationURL: in.AuthorizationURL, TokenURL: in.TokenURL, Scopes: append([]string{}, in.Scopes...), AuthStyle: in.AuthStyle, IdentityEndpoint: in.IdentityEndpoint, SubjectField: in.SubjectField, Connector: in.Connector}
+	return Provider{ID: in.ID, Name: in.Name, Kind: in.Kind, Enabled: in.Enabled, Revision: rev, CallbackURI: in.CallbackURI, ClientID: in.ClientID, AuthorizationURL: in.AuthorizationURL, TokenURL: in.TokenURL, Scopes: append([]string{}, in.Scopes...), AuthStyle: in.AuthStyle, IdentityEndpoint: in.IdentityEndpoint, SubjectField: in.SubjectField, OAuth2: in.OAuth2, Connector: in.Connector}
 }
 func decodeProvider(row []any) (Provider, error) {
 	if len(row) != 14 {
@@ -434,6 +442,12 @@ func decodeProvider(row []any) (Provider, error) {
 	p.IdentityEndpoint, _ = row[11].(string)
 	p.SubjectField, _ = row[12].(string)
 	if raw, _ := row[13].(string); raw != "" {
+		if p.Kind == "oauth2" {
+			if json.Unmarshal([]byte(raw), &p.OAuth2) != nil || !p.OAuth2.valid() {
+				return Provider{}, ErrProviderInvalid
+			}
+			return p, nil
+		}
 		p.Connector = &APIKeyConnectorConfig{}
 		if json.Unmarshal([]byte(raw), p.Connector) != nil {
 			return Provider{}, ErrProviderInvalid

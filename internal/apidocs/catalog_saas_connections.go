@@ -23,6 +23,7 @@ func addSaaSConnectionOperations(doc *openapi3.T) error {
 		"connected": openapi3.NewBoolSchema(), "account_id": str, "scopes": openapi3.NewArraySchema().WithItems(str),
 	}).WithRequired([]string{"connected", "account_id", "scopes"})
 	connectionStatus := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"refresh_strategy": str, "has_refresh_token": openapi3.NewBoolSchema(), "refresh_available": openapi3.NewBoolSchema(), "token_expires_at_unix_ms": openapi3.NewInt64Schema(), "refresh_expires_at_unix_ms": openapi3.NewInt64Schema(),
 		"connected": openapi3.NewBoolSchema(), "state": openapi3.NewStringSchema().WithEnum("draft", "ready", "refreshing", "uncertain", "reconnecting", "revoked"),
 		"version": openapi3.NewInt64Schema().WithMin(0), "provider_id": str, "account_id": str, "scopes": openapi3.NewArraySchema().WithItems(str),
 	}).WithRequired([]string{"connected", "state", "version", "provider_id", "account_id", "scopes"})

@@ -22,7 +22,7 @@ func addConnectionUseGrantOperations(doc *openapi3.T) error {
 		"expires_at_unix_ms": openapi3.NewInt64Schema(),
 		"connector_digest":   openapi3.NewStringSchema().WithPattern(`^[A-Za-z0-9_-]{42}[AQgw]$`),
 		"credential_version": openapi3.NewInt64Schema().WithMin(1),
-		"allow_refresh":      allowRefresh,
+		"allow_workload":     openapi3.NewBoolSchema().WithDefault(false), "allow_refresh": allowRefresh,
 	}).WithRequired([]string{"consumer_client_id", "mode", "purpose", "expires_at_unix_ms"})
 	grant := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"id": str, "owner_subject": str, "collection_id": str, "connection_id": str,
@@ -31,7 +31,7 @@ func addConnectionUseGrantOperations(doc *openapi3.T) error {
 		"consumer_generation": str, "provider_id": str, "connector_digest": str,
 		"revision": openapi3.NewInt64Schema().WithMin(1), "provider_revision": openapi3.NewInt64Schema().WithMin(0),
 		"expires_at_unix_ms": openapi3.NewInt64Schema(), "revoked": openapi3.NewBoolSchema(),
-		"allow_refresh": allowRefresh,
+		"allow_workload": openapi3.NewBoolSchema().WithDefault(false), "allow_refresh": allowRefresh,
 	}).WithRequired([]string{"id", "owner_subject", "collection_id", "connection_id", "consumer_client_id", "mode", "purpose", "resource", "generation", "consumer_generation", "provider_id", "connector_digest", "revision", "provider_revision", "expires_at_unix_ms", "revoked"})
 	route := "/auth/v1/account/connections/{collection_id}/{connection_id}/grants"
 	add := func(route, method, operationID string, security *openapi3.SecurityRequirements, body, response *openapi3.Schema, params ...*openapi3.Parameter) *openapi3.Operation {
@@ -70,11 +70,19 @@ func addConnectionUseGrantOperations(doc *openapi3.T) error {
 	createOp.Description += " Optional credential_version is an OAuth-only reviewed snapshot precondition: it must match the current credential version or creation returns 409. The owner OAuth approval screen always supplies it; omission preserves existing direct API behavior. API-key consent uses connector_digest instead."
 	grantID := path("grant_id")
 	grantRoute := route + "/{grant_id}"
+	update := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"purpose": openapi3.NewStringSchema().WithMinLength(1).WithMaxLength(256), "expires_at_unix_ms": openapi3.NewInt64Schema(), "credential_version": openapi3.NewInt64Schema().WithMin(1),
+		"allow_refresh": allowRefresh, "allow_workload": openapi3.NewBoolSchema().WithDefault(false),
+	}).WithRequired([]string{"purpose", "expires_at_unix_ms", "allow_refresh", "credential_version"})
+	edit := add(grantRoute, http.MethodPut, "updateAccountConnectionUseGrant", write, update, grant, path("collection_id"), path("connection_id"), path("grant_id"))
+	edit.AddParameter(openapi3.NewHeaderParameter("If-Match").WithRequired(true).WithSchema(str))
+	edit.AddResponse(http.StatusPreconditionRequired, openapi3.NewResponse().WithDescription("Current grant revision required"))
 	deleteOp := add(grantRoute, http.MethodDelete, "revokeAccountConnectionUseGrant", write, nil, nil, path("collection_id"), path("connection_id"), grantID)
 	deleteOp.AddParameter(openapi3.NewHeaderParameter("If-Match").WithRequired(true).WithSchema(openapi3.NewStringSchema().WithPattern(`^"[1-9][0-9]*"$`)))
 	deleteOp.Description += " This revokes stored consent locally; it does not revoke provider authorization."
 	oauth2Status := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"provider_id": str, "account_id": str, "scopes": openapi3.NewArraySchema().WithMaxItems(64).WithItems(str),
+		"refresh_strategy": str, "has_refresh_token": openapi3.NewBoolSchema(), "refresh_available": openapi3.NewBoolSchema(), "token_expires_at_unix_ms": openapi3.NewInt64Schema(), "refresh_expires_at_unix_ms": openapi3.NewInt64Schema(),
 		"version": openapi3.NewInt64Schema().WithMin(1), "connected": openapi3.NewBoolSchema(), "state": str,
 	}).WithRequired([]string{"provider_id", "account_id", "scopes", "version", "connected", "state"})
 	statusEnvelope := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
@@ -258,7 +266,7 @@ func addConnectionUseGrantOperations(doc *openapi3.T) error {
 	}).WithRequired([]string{"kind", "access_token", "token_type", "grant_id", "provider_id", "connection_generation", "credential_version", "account_id", "scopes", "token_expires_at_unix_ms", "consent_expires_at_unix_ms"})
 	deliveryResponseSchema := openapi3.NewOneOfSchema(delivery, oauthDelivery)
 	credential := &openapi3.Operation{OperationID: "deliverConnectionCredential", Summary: "Deliver connection credential", Tags: []string{"Connections"}, Security: &openapi3.SecurityRequirements{{"bearerToken": {}}}, Responses: openapi3.NewResponses()}
-	credential.Description = "Bearer-only confidential-consumer credential delivery. Requires the authenticated human owner's consumer identity, exact GOAUTHY_CONNECTIONS_RESOURCE audience, goauthy.connections.use, and distinct credential_delivery consent; proxy consent never exports a key. Registered API-key and OAuth2 access-token delivery have distinct response kinds under that consent mode. Cookies, Origin, Sec-Fetch-Site, query parameters, request bodies including {}, CSRF headers, machine tokens, token exchange, and DPoP are rejected. The response contains only the sensitive credential plus registered metadata; refresh tokens, provider client secrets, and upstream headers are never delivered. OAuth delivery requires a known future token expiry, reported separately from consent expiry; unknown or expired tokens are rejected. No implicit network or refresh is performed. Consent expiry or revocation stops future retrieval but cannot recall a delivered key or token. Do not log or persist the response. Response is Cache-Control: no-store."
+	credential.Description = "A confidential consumer needs goauthy.connections.use, the exact GOAUTHY_CONNECTIONS_RESOURCE audience and credential_delivery consent. A proxy consent never exports a key. Human access uses a Bearer token or DPoP-bound exchange. A managed service account can use client credentials only with allow_workload on its OAuth grant. On-demand OAuth refresh requires allow_refresh and provider policy. The response contains the API key or a live OAuth access token and never includes a refresh token or client secret. Do not persist the response. Cache-Control is no-store."
 	credential.AddParameter(grantID)
 	for _, code := range []int{http.StatusBadRequest, http.StatusUnauthorized, http.StatusNotFound, http.StatusConflict, http.StatusBadGateway, http.StatusServiceUnavailable} {
 		credential.AddResponse(code, openapi3.NewResponse().WithDescription(http.StatusText(code)))

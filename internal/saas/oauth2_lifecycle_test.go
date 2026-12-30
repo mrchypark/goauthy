@@ -33,6 +33,47 @@ func TestOAuth2StatusAndRevoke(t *testing.T) {
 	}
 }
 
+func TestPrepareUncertainOAuth2ReconnectFencesVersionAndProvider(t *testing.T) {
+	t.Parallel()
+	ctx, store, db, binding := credentialStoreFixture(t)
+	if err := store.Install(ctx, binding, testCredential(), credentialAuthority()); err != nil {
+		t.Fatal(err)
+	}
+	claim, err := store.ClaimRefresh(ctx, binding, credentialAuthority())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.MarkRefreshUncertain(ctx, binding, claim); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.PrepareUncertainOAuth2Reconnect(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, "other-provider", binding.TokenVersion, credentialAuthority()); !errors.Is(err, ErrCredentialConflict) {
+		t.Fatalf("wrong provider=%v", err)
+	}
+	if _, err := store.PrepareUncertainOAuth2Reconnect(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, binding.ProviderID, binding.TokenVersion-1, credentialAuthority()); !errors.Is(err, ErrCredentialConflict) {
+		t.Fatalf("stale version=%v", err)
+	}
+	status, err := store.PrepareUncertainOAuth2Reconnect(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, binding.ProviderID, binding.TokenVersion, credentialAuthority())
+	if err != nil || status.State != "reconnecting" || status.Version != binding.TokenVersion || status.Connected {
+		t.Fatalf("reconnect status=%+v err=%v", status, err)
+	}
+	before, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT generation FROM auth_collection_connections WHERE id=?`, Args: []any{binding.ConnectionID}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(before.Rows) != 1 {
+		t.Fatalf("generation before resume=%v err=%v", before.Rows, err)
+	}
+	resumed, err := store.PrepareUncertainOAuth2Reconnect(ctx, binding.Owner, binding.CollectionID, binding.ConnectionID, binding.ProviderID, binding.TokenVersion, credentialAuthority())
+	if err != nil || resumed.State != "reconnecting" || resumed.Version != status.Version {
+		t.Fatalf("resume status=%+v err=%v", resumed, err)
+	}
+	after, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT generation FROM auth_collection_connections WHERE id=?`, Args: []any{binding.ConnectionID}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(after.Rows) != 1 || after.Rows[0][0] != before.Rows[0][0] {
+		t.Fatalf("generation changed on resume before=%v after=%v err=%v", before.Rows, after.Rows, err)
+	}
+	if err := store.Install(ctx, credentialBinding{Owner: binding.Owner, CollectionID: binding.CollectionID, ConnectionID: binding.ConnectionID, ProviderID: binding.ProviderID, Generation: binding.Generation, TokenVersion: binding.TokenVersion}, testCredential(), credentialAuthority()); !errors.Is(err, ErrCredentialConflict) {
+		t.Fatalf("old generation install=%v", err)
+	}
+}
+
 func TestOAuth2RevokeBlocksOlderPendingAuthorization(t *testing.T) {
 	t.Parallel()
 	ctx, store, _, b := credentialStoreFixture(t)

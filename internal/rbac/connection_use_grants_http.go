@@ -57,7 +57,7 @@ func (h *Handler) AccountConnectionUseGrants(w http.ResponseWriter, r *http.Requ
 	}
 	var in saas.UseGrantInput
 	r.Body = http.MaxBytesReader(w, r.Body, adminRequestLimit)
-	if err := decodeJSON(r, &in, map[string]bool{"consumer_client_id": true, "mode": true, "purpose": true, "expires_at_unix_ms": true, "connector_digest": true, "credential_version": true, "allow_refresh": true}, []string{"consumer_client_id", "mode", "purpose", "expires_at_unix_ms"}, nil); err != nil {
+	if err := decodeJSON(r, &in, map[string]bool{"consumer_client_id": true, "mode": true, "purpose": true, "expires_at_unix_ms": true, "connector_digest": true, "credential_version": true, "allow_refresh": true, "allow_workload": true}, []string{"consumer_client_id", "mode", "purpose", "expires_at_unix_ms"}, nil); err != nil {
 		h.badRequest(w)
 		return
 	}
@@ -79,8 +79,8 @@ func (h *Handler) AccountConnectionUseGrant(w http.ResponseWriter, r *http.Reque
 		h.genericUnauthorized(w)
 		return
 	}
-	if r.Method != http.MethodDelete {
-		w.Header().Set("Allow", "DELETE")
+	if r.Method != http.MethodDelete && r.Method != http.MethodPut {
+		w.Header().Set("Allow", "PUT, DELETE")
 		h.methodNotAllowed(w)
 		return
 	}
@@ -88,7 +88,7 @@ func (h *Handler) AccountConnectionUseGrant(w http.ResponseWriter, r *http.Reque
 	if !ok {
 		return
 	}
-	if !emptyBody(r) {
+	if r.Method == http.MethodDelete && !emptyBody(r) {
 		h.badRequest(w)
 		return
 	}
@@ -100,6 +100,21 @@ func (h *Handler) AccountConnectionUseGrant(w http.ResponseWriter, r *http.Reque
 	collectionID, connectionID, grantID := r.PathValue("collection_id"), r.PathValue("connection_id"), r.PathValue("grant_id")
 	if collectionID == "" || connectionID == "" || grantID == "" {
 		h.notFound(w)
+		return
+	}
+	if r.Method == http.MethodPut {
+		var in saas.UseGrantUpdateInput
+		r.Body = http.MaxBytesReader(w, r.Body, adminRequestLimit)
+		if err := decodeJSON(r, &in, map[string]bool{"purpose": true, "expires_at_unix_ms": true, "allow_refresh": true, "allow_workload": true, "credential_version": true}, []string{"purpose", "expires_at_unix_ms", "allow_refresh", "credential_version"}, nil); err != nil {
+			h.badRequest(w)
+			return
+		}
+		item, err := h.saasCredentials.UpdateUseGrant(r.Context(), owner, collectionID, connectionID, grantID, revision, in, authority)
+		if err != nil {
+			h.writeUseGrantError(w, err)
+			return
+		}
+		h.writeUseGrant(w, item, http.StatusOK)
 		return
 	}
 	if err := h.saasCredentials.RevokeUseGrant(r.Context(), owner, collectionID, connectionID, grantID, revision, authority); err != nil {

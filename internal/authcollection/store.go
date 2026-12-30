@@ -122,6 +122,7 @@ type Connection struct {
 	Revision           int64           `json:"revision"`
 	DefinitionRevision int64           `json:"definition_revision"`
 	Metadata           json.RawMessage `json:"metadata"`
+	Generation         string          `json:"-"`
 }
 type database interface {
 	storage.Executor
@@ -296,7 +297,7 @@ func (s *Store) CreateConnection(ctx context.Context, owner, collectionID string
 	if r.Status != "committed" || r.MutationReceipt.RowsAffected != 1 {
 		return Connection{}, ErrConflict
 	}
-	return Connection{id, collectionID, owner, "draft", 1, definitionRevision, append(json.RawMessage(nil), metadata...)}, nil
+	return Connection{id, collectionID, owner, "draft", 1, definitionRevision, append(json.RawMessage(nil), metadata...), gen}, nil
 }
 func (s *Store) UpdateConnection(ctx context.Context, owner, collectionID, id string, revision, definitionRevision int64, metadata json.RawMessage, authority func() (string, []any)) (Connection, error) {
 	if s == nil || s.db == nil || owner == "" || !idPattern.MatchString(collectionID) || !connectionIDPattern.MatchString(id) || revision <= 0 || definitionRevision <= 0 || validateMetadata(metadata, nil) != nil {
@@ -324,7 +325,7 @@ func (s *Store) UpdateConnection(ctx context.Context, owner, collectionID, id st
 	if r.Status != "committed" || r.MutationReceipt.RowsAffected != 1 {
 		return Connection{}, ErrConflict
 	}
-	return Connection{id, collectionID, owner, "draft", revision + 1, definitionRevision, append(json.RawMessage(nil), metadata...)}, nil
+	return Connection{id, collectionID, owner, "draft", revision + 1, definitionRevision, append(json.RawMessage(nil), metadata...), ""}, nil
 }
 func (s *Store) DeleteConnection(ctx context.Context, owner, collectionID, id string, revision int64, authority func() (string, []any)) error {
 	if s == nil || s.db == nil || owner == "" || revision <= 0 {
@@ -356,7 +357,7 @@ func (s *Store) ListConnections(ctx context.Context, owner, collectionID string,
 		return nil, ErrUnauthorized
 	}
 	args := append([]any{owner, collectionID, owner, s.now().UnixMilli()}, a...)
-	return listRows(ctx, s.db, `id,collection_id,owner_subject,state,revision,definition_revision,metadata_json`, `auth_collection_connections WHERE owner_subject=? AND collection_id=? AND EXISTS(SELECT 1 FROM identity_users u WHERE u.subject=? AND u.disabled=0 AND (u.user_expires_at_unix_ms IS NULL OR u.user_expires_at_unix_ms > ?)) AND (`+g+`)`, args, decodeConnection)
+	return listRows(ctx, s.db, `id,collection_id,owner_subject,state,revision,definition_revision,metadata_json,generation`, `auth_collection_connections WHERE owner_subject=? AND collection_id=? AND EXISTS(SELECT 1 FROM identity_users u WHERE u.subject=? AND u.disabled=0 AND (u.user_expires_at_unix_ms IS NULL OR u.user_expires_at_unix_ms > ?)) AND (`+g+`)`, args, decodeConnection)
 }
 
 func (s *Store) getConnection(ctx context.Context, owner, collectionID, id string, authority func() (string, []any)) (Connection, error) {
@@ -367,7 +368,7 @@ func (s *Store) getConnection(ctx context.Context, owner, collectionID, id strin
 	if g == "0" {
 		return Connection{}, ErrUnauthorized
 	}
-	r, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,collection_id,owner_subject,state,revision,definition_revision,metadata_json FROM auth_collection_connections WHERE id=? AND owner_subject=? AND collection_id=? AND EXISTS(SELECT 1 FROM identity_users u WHERE u.subject=? AND u.disabled=0 AND (u.user_expires_at_unix_ms IS NULL OR u.user_expires_at_unix_ms > ?)) AND (` + g + `)`, Args: append([]any{id, owner, collectionID, owner, s.now().UnixMilli()}, a...), Consistency: rhiza.ConsistencyLinearizable})
+	r, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT id,collection_id,owner_subject,state,revision,definition_revision,metadata_json,generation FROM auth_collection_connections WHERE id=? AND owner_subject=? AND collection_id=? AND EXISTS(SELECT 1 FROM identity_users u WHERE u.subject=? AND u.disabled=0 AND (u.user_expires_at_unix_ms IS NULL OR u.user_expires_at_unix_ms > ?)) AND (` + g + `)`, Args: append([]any{id, owner, collectionID, owner, s.now().UnixMilli()}, a...), Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return Connection{}, err
 	}
@@ -409,7 +410,7 @@ func decodeDefinition(row []any) (Definition, error) {
 	return d, nil
 }
 func decodeConnection(row []any) (Connection, error) {
-	if len(row) != 7 {
+	if len(row) != 8 {
 		return Connection{}, ErrInvalid
 	}
 	c := Connection{}
@@ -421,6 +422,7 @@ func decodeConnection(row []any) (Connection, error) {
 	c.DefinitionRevision, _ = row[5].(int64)
 	m, _ := row[6].(string)
 	c.Metadata = json.RawMessage(m)
+	c.Generation, _ = row[7].(string)
 	return c, nil
 }
 func boolInt(v bool) int64 {

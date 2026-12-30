@@ -156,11 +156,22 @@ func (s *Server) authorizeResourceWithStatus(r *http.Request, requiredScope, req
 	}
 	audiences, audienceErr := accessResourceAudiences(request)
 	jkt := sessionDPoPJKT(request.GetSession())
-	if audienceErr != nil || request.GetSession() == nil || request.GetSession().GetSubject() == "" || request.GetGrantedScopes().Has(requiredScope) == false || !containsAccessAudience(audiences, requiredAudience) {
+	if audienceErr != nil || request.GetSession() == nil || request.GetGrantedScopes().Has(requiredScope) == false || !containsAccessAudience(audiences, requiredAudience) {
 		return reject("token_claims", audienceErr)
 	}
 	grantType := request.GetRequestForm().Get("grant_type")
-	if grantType == "client_credentials" || (!connectionUse && grantType == TokenExchangeGrantType) {
+	if grantType == "client_credentials" && connectionUse && r.Pattern == "POST /auth/v1/connection-grants/{grant_id}/credential" && r.Method == http.MethodPost && sameAuthorizationScheme(scheme, "Bearer") && jkt == "" && len(r.Header.Values("DPoP")) == 0 {
+		managed, ok := request.GetClient().(*clients.Client)
+		if !ok || !managed.Confidential || len(audiences) != 1 {
+			return reject("workload_client", nil)
+		}
+		owner, guard, err := s.workloadGrantAuthority(r.Context(), managed, signature, r.PathValue("grant_id"), requiredAudience)
+		if err != nil {
+			return reject("workload_consent", err)
+		}
+		return owner, managed.ID, guard, nil, nil
+	}
+	if request.GetSession().GetSubject() == "" || grantType == "client_credentials" || (!connectionUse && grantType == TokenExchangeGrantType) {
 		return reject("grant_type", nil)
 	}
 	if connectionUse {
