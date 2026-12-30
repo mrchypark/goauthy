@@ -701,7 +701,7 @@ func (s *Server) TokenHandler() http.Handler {
 			s.writeTokenError(r.Context(), sw, request, fosite.ErrInvalidScope.WithHint("groups requires an authenticated end-user authorization grant."))
 			return
 		}
-		if request.GetGrantTypes().ExactOne("client_credentials") {
+		if request.GetGrantTypes().ExactOne("client_credentials") && !isWorkloadScopeRequest(request) {
 			custom, err := s.hasCustomUserScope(r.Context(), request.GetRequestedScopes())
 			if err != nil {
 				s.writeTokenError(r.Context(), sw, request, fosite.ErrServerError)
@@ -1841,6 +1841,14 @@ func (s *Server) currentClientCredentialsClaims(ctx context.Context, clientID st
 		return clientCredentialsClaimsSnapshot{}, err
 	}
 	return clientCredentialsClaimsSnapshot{claims: custom, revision: resolved.Revision, set: true}, nil
+}
+
+// The bootstrap user catalog can also contain the workload permission.
+// Only a managed service account requesting this scope alone can use it
+// without a user. Credential delivery still checks the owner's grant.
+func isWorkloadScopeRequest(request fosite.AccessRequester) bool {
+	client, ok := request.GetClient().(*clients.Client)
+	return ok && client.ServiceAccount && client.Confidential && request.GetRequestedScopes().ExactOne(connectionUseScope)
 }
 
 func (s *Server) hasCustomUserScope(ctx context.Context, scopes []string) (bool, error) {
