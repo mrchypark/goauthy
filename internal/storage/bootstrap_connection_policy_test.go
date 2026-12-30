@@ -312,6 +312,14 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 	if err != nil || len(result.Rows) != 1 || result.Rows[0][0] != int64(1) || result.Rows[0][1] != int64(0) {
 		t.Fatalf("existing grant permissions changed: %v, %v", result.Rows, err)
 	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v139 state must not satisfy current readiness")
+	}
+	for range 2 {
+		if err := migrateSchemaV140(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := Ready(ctx, db); err != nil {
 		t.Fatal(err)
 	}

@@ -90,6 +90,7 @@ AND ((d.auth_method='api_key' AND ((x.provider_id='api-key' AND json_array_lengt
 AND EXISTS(SELECT 1 FROM json_each(d.providers_json) pp WHERE pp.type='text' AND pp.value=x.provider_id)))`
 
 const usePolicyFrom = usePolicyWithoutState + ` AND x.state='ready'`
+const usePolicyDeliveryFrom = usePolicyWithoutState + ` AND (x.state='ready' OR (d.auth_method='oauth2' AND x.state='refreshing' AND p.connector_json!='' AND json_valid(p.connector_json) AND json_extract(p.connector_json,'$.refresh.enabled')=1 AND json_extract(p.connector_json,'$.refresh.token_rotation')='reusable'))`
 
 func (s *CredentialStore) usePolicyArgs(g UseGrant) []any {
 	return []any{g.ConsumerClientID, g.Owner, g.CollectionID, g.ConnectionID, s.now(), g.Resource, g.Mode}
@@ -121,6 +122,19 @@ func validUseCredential(g UseGrant, v credential, method string, connectorJSON a
 }
 func (s *CredentialStore) usePolicy(g UseGrant, version int64) (string, []any) {
 	return s.useStatePolicy(g, version, false)
+}
+
+func (s *CredentialStore) useDeliveryPolicy(g UseGrant, version int64) (string, []any) {
+	a := append(s.usePolicyArgs(g), g.Generation, g.ConsumerGeneration, g.ProviderID, g.ProviderRevision)
+	q := `EXISTS(SELECT 1` + usePolicyDeliveryFrom + ` AND c.generation=? AND m.generation=? AND x.provider_id=? AND COALESCE(p.revision,0)=?`
+	if g.AllowWorkload {
+		q += ` AND d.auth_method='oauth2' AND json_extract(m.metadata_json,'$.service_account')=1`
+	}
+	if version > 0 {
+		q += ` AND x.token_version=?`
+		a = append(a, version)
+	}
+	return q + `)`, a
 }
 
 func (s *CredentialStore) useStatePolicy(g UseGrant, version int64, refreshing bool) (string, []any) {
@@ -439,7 +453,7 @@ func (s *CredentialStore) authorizeUseGrantWithProof(ctx context.Context, o, con
 }
 
 func (s *CredentialStore) authorizeUseGrantLoaded(ctx context.Context, g UseGrant, auth string, aa []any, authority func() (string, []any), captureAPIKeyProof bool) (UseGrant, func() (string, []any), apiKeyDispatchSnapshot, error) {
-	policy, pa := s.usePolicy(g, 0)
+	policy, pa := s.useDeliveryPolicy(g, 0)
 	q, e := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT x.token_version,x.credential,d.auth_method,p.connector_json FROM saas_connection_credentials x JOIN auth_collection_definitions d ON d.id=x.collection_id LEFT JOIN saas_providers p ON p.id=x.provider_id WHERE x.connection_id=? AND ` + policy + ` AND (` + auth + `)`, Args: append(append([]any{g.ConnectionID}, pa...), aa...), Consistency: rhiza.ConsistencyLinearizable})
 	if e != nil {
 		return UseGrant{}, nil, apiKeyDispatchSnapshot{}, e
@@ -473,7 +487,7 @@ func (s *CredentialStore) authorizeUseGrantLoaded(ctx context.Context, g UseGran
 		if e != nil {
 			return "0", nil
 		}
-		policy, pa := s.usePolicy(g, version)
+		policy, pa := s.useDeliveryPolicy(g, version)
 		a := append([]any{g.ID, g.Revision, s.now()}, pa...)
 		a = append(a, aa...)
 		return `EXISTS(SELECT 1 FROM saas_use_grants WHERE id=? AND revision=? AND revoked=0 AND expires_at_unix_ms>?) AND ` + policy + ` AND (` + auth + `)`, a

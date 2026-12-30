@@ -17,7 +17,7 @@ func addSaaSProviderOperations(doc *openapi3.T) error {
 			"access_type": openapi3.NewStringSchema().WithEnum("offline", "online"), "prompt": openapi3.NewStringSchema().WithEnum("consent", "login", "select_account"),
 		}),
 		"refresh": openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
-			"enabled": openapi3.NewBoolSchema(), "strategy": openapi3.NewStringSchema().WithEnum("manual", "on_demand"), "refresh_before": openapi3.NewStringSchema(),
+			"enabled": openapi3.NewBoolSchema(), "strategy": openapi3.NewStringSchema().WithEnum("manual", "on_demand", "proactive"), "refresh_before": openapi3.NewStringSchema(), "token_rotation": openapi3.NewStringSchema().WithEnum("rotating", "reusable"),
 		}),
 	})
 	provider := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{

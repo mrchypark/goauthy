@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 139
+const schemaVersion = 140
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -412,7 +412,31 @@ func Migrate(ctx context.Context, db Database) error {
 	if err := migrateSchemaV138(ctx, db); err != nil {
 		return err
 	}
-	return migrateSchemaV139(ctx, db)
+	if err := migrateSchemaV139(ctx, db); err != nil {
+		return err
+	}
+	return migrateSchemaV140(ctx, db)
+}
+
+func migrateSchemaV140(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=140)`, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 140 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v140-proactive-refresh", Statements: []rhiza.SQLStatement{
+		{SQL: `ALTER TABLE saas_connection_credentials ADD COLUMN token_expiry_unix_ms INTEGER CHECK(token_expiry_unix_ms IS NULL OR token_expiry_unix_ms >= 0)`},
+		{SQL: `ALTER TABLE saas_connection_credentials ADD COLUMN refresh_retry_after_unix_ms INTEGER CHECK(refresh_retry_after_unix_ms IS NULL OR refresh_retry_after_unix_ms >= 0)`},
+		{SQL: `ALTER TABLE saas_connection_credentials ADD COLUMN refresh_failure_count INTEGER NOT NULL DEFAULT 0 CHECK(refresh_failure_count >= 0)`},
+		{SQL: `CREATE INDEX IF NOT EXISTS saas_connection_credentials_refresh_due ON saas_connection_credentials(state, token_expiry_unix_ms)`},
+		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(140)`},
+	}})
+	return err
 }
 func migrateSchemaV139(ctx context.Context, db Database) error {
 	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=139)`, Consistency: rhiza.ConsistencyLinearizable})

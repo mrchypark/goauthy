@@ -32,21 +32,24 @@ func (s *CredentialStore) authorizeUseRefresh(ctx context.Context, owner, consum
 	policy := `EXISTS(SELECT 1` + usePolicyWithoutState + ` AND d.auth_method='oauth2' AND c.generation=? AND m.generation=? AND x.provider_id=? AND p.revision=? AND x.token_version>0)`
 	pa := append(s.usePolicyArgs(g), g.Generation, g.ConsumerGeneration, g.ProviderID, g.ProviderRevision)
 	q, err := s.db.Query(ctx, rhiza.QueryRequest{
-		SQL:         `SELECT x.state FROM saas_connection_credentials x WHERE x.connection_id=? AND ` + policy + ` AND (` + auth + `)`,
+		SQL: `SELECT x.state,x.refresh_claimed_at_unix_ms,CASE WHEN p.enabled=1 AND p.deleted=0 AND p.connector_json!='' AND json_valid(p.connector_json) AND json_extract(p.connector_json,'$.refresh.enabled')=1 AND json_extract(p.connector_json,'$.refresh.token_rotation')='reusable' THEN 1 ELSE 0 END FROM saas_connection_credentials x JOIN saas_providers p ON p.id=x.provider_id WHERE x.connection_id=? AND ` + policy + ` AND (` + auth + `)`,
 		Args:        append(append([]any{g.ConnectionID}, pa...), aa...),
 		Consistency: rhiza.ConsistencyLinearizable,
 	})
 	if err != nil {
 		return UseGrant{}, nil, err
 	}
-	if len(q.Rows) != 1 || len(q.Rows[0]) != 1 {
+	if len(q.Rows) != 1 || len(q.Rows[0]) != 3 {
 		return UseGrant{}, nil, ErrUseGrantNotFound
 	}
 	state, _ := q.Rows[0][0].(string)
+	reusable, _ := q.Rows[0][2].(int64)
 	if state == "refreshing" {
-		return UseGrant{}, nil, ErrUseGrantConflict
-	}
-	if state != "ready" {
+		claimedAt, hasClaimedAt := q.Rows[0][1].(int64)
+		if reusable != 1 || (hasClaimedAt && claimedAt+refreshClaimLeaseMS > s.now()) {
+			return UseGrant{}, nil, ErrUseGrantConflict
+		}
+	} else if state != "ready" {
 		return UseGrant{}, nil, ErrUseGrantNotFound
 	}
 	guard := func() (string, []any) {
