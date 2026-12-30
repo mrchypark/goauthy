@@ -43,15 +43,47 @@ func TestManagedOAuth2Policy(t *testing.T) {
 
 func TestManagedRefreshPolicyLimits(t *testing.T) {
 	for _, r := range []RefreshPolicy{
-		{Enabled: true, Strategy: "proactive"}, {Enabled: true, Strategy: "manual", RefreshBefore: "5m"}, {Enabled: true, Strategy: "on_demand", RefreshBefore: "-1s"}, {Enabled: true, Strategy: "on_demand", RefreshBefore: "61m"},
+		{Enabled: true, Strategy: "invalid"},
+		{Enabled: true, Strategy: "manual", RefreshBefore: "5m"},
+		{Enabled: true, Strategy: "on_demand", RefreshBefore: "-1s"},
+		{Enabled: true, Strategy: "on_demand", RefreshBefore: "61m"},
+		{Enabled: true, Strategy: "proactive", RefreshBefore: "61m"},
+		{Enabled: true, Strategy: "proactive", TokenRotation: "unknown"},
+		{Enabled: false, TokenRotation: "reusable"},
 	} {
 		if (&OAuth2Policy{Refresh: &r}).valid() {
 			t.Fatalf("accepted %+v", r)
 		}
 	}
+	for _, r := range []RefreshPolicy{
+		{Enabled: true, Strategy: "proactive"},
+		{Enabled: true, Strategy: "proactive", RefreshBefore: "10m", TokenRotation: "reusable"},
+		{Enabled: true, Strategy: "on_demand", RefreshBefore: "5m", TokenRotation: "rotating"},
+	} {
+		p := &OAuth2Policy{Refresh: &r}
+		if !p.valid() {
+			t.Fatalf("rejected valid %+v", r)
+		}
+		if _, ok := p.onDemand(); !ok {
+			t.Fatalf("expected onDemand for %+v", r)
+		}
+		_, isProactive := p.proactive()
+		if isProactive != (r.Strategy == "proactive") {
+			t.Fatalf("proactive()=%v for %+v", isProactive, r)
+		}
+		if p.reusableRefreshToken() != (r.TokenRotation == "reusable") {
+			t.Fatalf("reusableRefreshToken()=%v for %+v", p.reusableRefreshToken(), r)
+		}
+	}
 	for _, p := range []*OAuth2Policy{nil, {}, {Refresh: &RefreshPolicy{Enabled: false}}, {Refresh: &RefreshPolicy{Enabled: true, Strategy: "manual"}}} {
 		if _, ok := p.onDemand(); ok {
 			t.Fatal("implicit refresh enabled")
+		}
+		if _, ok := p.proactive(); ok {
+			t.Fatal("implicit proactive enabled")
+		}
+		if p.reusableRefreshToken() {
+			t.Fatal("implicit reusable enabled")
 		}
 	}
 	for _, tc := range []struct {

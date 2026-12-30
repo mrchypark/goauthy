@@ -19,6 +19,7 @@ type RefreshPolicy struct {
 	Enabled       bool   `json:"enabled"`
 	Strategy      string `json:"strategy,omitempty"`
 	RefreshBefore string `json:"refresh_before,omitempty"`
+	TokenRotation string `json:"token_rotation,omitempty"`
 }
 
 func (p *OAuth2Policy) valid() bool {
@@ -43,29 +44,56 @@ func (p *OAuth2Policy) valid() bool {
 	if r == nil {
 		return true
 	}
-	if r.Strategy != "" && r.Strategy != "manual" && r.Strategy != "on_demand" {
+	if r.Strategy != "" && r.Strategy != "manual" && r.Strategy != "on_demand" && r.Strategy != "proactive" {
+		return false
+	}
+	if r.TokenRotation != "" && r.TokenRotation != "rotating" && r.TokenRotation != "reusable" {
+		return false
+	}
+	if r.TokenRotation != "" && !r.Enabled {
 		return false
 	}
 	if r.RefreshBefore == "" {
 		return true
 	}
 	d, err := time.ParseDuration(r.RefreshBefore)
-	return r.Enabled && r.Strategy == "on_demand" && err == nil && d >= 0 && d <= time.Hour
+	return r.Enabled && (r.Strategy == "on_demand" || r.Strategy == "proactive") && err == nil && d >= 0 && d <= time.Hour
 }
 
 func (p *OAuth2Policy) manualAllowed() bool {
 	return p == nil || p.Refresh == nil || p.Refresh.Enabled
 }
 
+func (p *OAuth2Policy) refreshWindow() int64 {
+	d := 5 * time.Minute
+	if p != nil && p.Refresh != nil && p.Refresh.RefreshBefore != "" {
+		if parsed, err := time.ParseDuration(p.Refresh.RefreshBefore); err == nil {
+			d = parsed
+		}
+	}
+	return d.Milliseconds()
+}
+
 func (p *OAuth2Policy) onDemand() (int64, bool) {
-	if p == nil || p.Refresh == nil || !p.Refresh.Enabled || p.Refresh.Strategy != "on_demand" {
+	if p == nil || p.Refresh == nil || !p.Refresh.Enabled || (p.Refresh.Strategy != "on_demand" && p.Refresh.Strategy != "proactive") {
 		return 0, false
 	}
-	d := 5 * time.Minute
-	if p.Refresh.RefreshBefore != "" {
-		d, _ = time.ParseDuration(p.Refresh.RefreshBefore)
+	return p.refreshWindow(), true
+}
+
+func (p *OAuth2Policy) proactive() (int64, bool) {
+	if p == nil || p.Refresh == nil || !p.Refresh.Enabled || p.Refresh.Strategy != "proactive" {
+		return 0, false
 	}
-	return d.Milliseconds(), true
+	return p.refreshWindow(), true
+}
+
+// reusableRefreshToken reports whether the provider explicitly opts into
+// reusable (non-rotating) refresh tokens (e.g. Google access_type=offline),
+// permitting safe automatic recovery from expired refresh leases and transient
+// upstream failures. Defaults to false (rotating / fail-closed to uncertain).
+func (p *OAuth2Policy) reusableRefreshToken() bool {
+	return p != nil && p.Refresh != nil && p.Refresh.Enabled && p.Refresh.TokenRotation == "reusable"
 }
 
 // OAuth extensions can report a relative refresh token lifetime. An omitted

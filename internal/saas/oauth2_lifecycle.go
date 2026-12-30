@@ -17,8 +17,9 @@ type OAuth2Status struct {
 	State            string   `json:"state"`
 	Version          int64    `json:"version"`
 	ProviderID       string   `json:"provider_id"`
-	AccountID        string   `json:"account_id"`
-	Scopes           []string `json:"scopes"`
+	AccountID         string   `json:"account_id"`
+	Scopes            []string `json:"scopes"`
+	refreshRetryAfter int64
 }
 
 func (s *CredentialStore) OAuth2Status(ctx context.Context, owner, collection, connection string, authority func() (string, []any)) (OAuth2Status, error) {
@@ -29,11 +30,11 @@ func (s *CredentialStore) OAuth2Status(ctx context.Context, owner, collection, c
 	if err != nil {
 		return OAuth2Status{}, err
 	}
-	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT c.owner_subject,c.collection_id,c.id,c.generation,COALESCE(x.provider_id,''),COALESCE(x.token_version,0),COALESCE(x.state,'draft'),x.credential,COALESCE(x.generation,''),x.refresh_claimed_at_unix_ms,CASE WHEN p.enabled=1 AND p.deleted=0 THEN CASE WHEN p.connector_json='' THEN 'manual' WHEN json_extract(p.connector_json,'$.refresh.enabled')=0 THEN 'disabled' WHEN json_extract(p.connector_json,'$.refresh.strategy')='on_demand' THEN 'on_demand' ELSE 'manual' END ELSE 'disabled' END FROM auth_collection_connections c JOIN auth_collection_definitions d ON d.id=c.collection_id JOIN identity_users u ON u.subject=c.owner_subject LEFT JOIN saas_connection_credentials x ON x.connection_id=c.id LEFT JOIN saas_providers p ON p.id=x.provider_id WHERE c.owner_subject=? AND c.collection_id=? AND c.id=? AND d.auth_method='oauth2' AND u.disabled=0 AND (u.user_expires_at_unix_ms IS NULL OR u.user_expires_at_unix_ms > ?) AND (` + g + `)`, Args: append([]any{owner, collection, connection, s.now()}, ga...), Consistency: rhiza.ConsistencyLinearizable})
+	q, err := s.db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT c.owner_subject,c.collection_id,c.id,c.generation,COALESCE(x.provider_id,''),COALESCE(x.token_version,0),COALESCE(x.state,'draft'),x.credential,COALESCE(x.generation,''),x.refresh_claimed_at_unix_ms,CASE WHEN p.enabled=1 AND p.deleted=0 THEN CASE WHEN p.connector_json='' OR NOT json_valid(p.connector_json) THEN 'manual' WHEN json_extract(p.connector_json,'$.refresh.enabled')=0 THEN 'disabled' WHEN json_extract(p.connector_json,'$.refresh.strategy')='proactive' THEN 'proactive' WHEN json_extract(p.connector_json,'$.refresh.strategy')='on_demand' THEN 'on_demand' ELSE 'manual' END ELSE 'disabled' END,CASE WHEN p.enabled=1 AND p.deleted=0 AND p.connector_json!='' AND json_valid(p.connector_json) AND json_extract(p.connector_json,'$.refresh.enabled')=1 AND json_extract(p.connector_json,'$.refresh.token_rotation')='reusable' THEN 1 ELSE 0 END,COALESCE(x.refresh_retry_after_unix_ms,0) FROM auth_collection_connections c JOIN auth_collection_definitions d ON d.id=c.collection_id JOIN identity_users u ON u.subject=c.owner_subject LEFT JOIN saas_connection_credentials x ON x.connection_id=c.id LEFT JOIN saas_providers p ON p.id=x.provider_id WHERE c.owner_subject=? AND c.collection_id=? AND c.id=? AND d.auth_method='oauth2' AND u.disabled=0 AND (u.user_expires_at_unix_ms IS NULL OR u.user_expires_at_unix_ms > ?) AND (` + g + `)`, Args: append([]any{owner, collection, connection, s.now()}, ga...), Consistency: rhiza.ConsistencyLinearizable})
 	if err != nil {
 		return OAuth2Status{}, err
 	}
-	if len(q.Rows) != 1 || len(q.Rows[0]) != 11 {
+	if len(q.Rows) != 1 || len(q.Rows[0]) != 13 {
 		return OAuth2Status{}, ErrCredentialNotFound
 	}
 	row := q.Rows[0]
@@ -89,13 +90,20 @@ func (s *CredentialStore) OAuth2Status(ctx context.Context, owner, collection, c
 	if err != nil {
 		return OAuth2Status{}, err
 	}
+	reusable, _ := row[11].(int64)
 	if state == "refreshing" {
 		claimedAt, hasClaimedAt := row[9].(int64)
 		if !hasClaimedAt || claimedAt+refreshClaimLeaseMS <= s.now() {
-			state = "uncertain"
-			status.State = "uncertain"
+			if reusable == 1 {
+				state = "ready"
+				status.State = "ready"
+			} else {
+				state = "uncertain"
+				status.State = "uncertain"
+			}
 		}
 	}
+	status.refreshRetryAfter, _ = row[12].(int64)
 	status.AccountID = value.AccountID
 	status.Scopes = append([]string{}, value.Scopes...)
 	status.Connected = state == "ready"

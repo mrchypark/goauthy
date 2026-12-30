@@ -12,6 +12,7 @@ import (
 
 var ErrOAuth2Config = errors.New("saas: invalid OAuth2 configuration")
 var ErrOAuth2Exchange = errors.New("saas: OAuth2 exchange failed")
+var ErrOAuth2Permanent = errors.New("saas: OAuth2 grant permanently rejected")
 
 // OAuth2Config describes a trusted administrator-configured provider, not a
 // user-supplied proxy destination. Secrets are supplied separately.
@@ -120,7 +121,16 @@ func oauthResult(ctx context.Context, token *oauth2.Token, err error) (*oauth2.T
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	if err != nil || token == nil || !validText(token.AccessToken) || !strings.EqualFold(token.TokenType, "Bearer") {
+	if err != nil {
+		var retrieveErr *oauth2.RetrieveError
+		if errors.As(err, &retrieveErr) {
+			if strings.ToLower(strings.TrimSpace(retrieveErr.ErrorCode)) == "invalid_grant" {
+				return nil, errors.Join(ErrOAuth2Exchange, ErrOAuth2Permanent)
+			}
+		}
+		return nil, ErrOAuth2Exchange
+	}
+	if token == nil || !validText(token.AccessToken) || !strings.EqualFold(token.TokenType, "Bearer") {
 		return nil, ErrOAuth2Exchange
 	}
 	return token, nil
