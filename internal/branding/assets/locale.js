@@ -36,6 +36,9 @@
     'Sign in to manage your account.': '내 계정을 관리하려면 로그인하세요.',
     'Sign in to review the code from your device. Signing in does not approve it.': '기기에 표시된 코드를 확인하려면 로그인하세요. 로그인만으로 접근이 승인되지는 않습니다.',
     'Sign in to review this connection handoff. Signing in does not approve it.': '연결 요청을 검토하려면 로그인하세요. 접근 권한은 검토 후 직접 승인합니다.',
+    'Sign out': '로그아웃',
+    'Confirm that you want to sign out.': '로그아웃하시겠습니까?',
+    'Cancel and return to my account': '취소하고 내 계정으로',
     'You have unsaved changes. Change language and discard them?': '저장하지 않은 변경사항이 있습니다. 변경사항을 버리고 언어를 바꾸시겠습니까?'
   };
   function t(key, values = {}) {
