@@ -189,6 +189,14 @@ func TestConnectionManagementOverviewProviderDisplayLabelUsesStoredProviderName(
 	if err != nil || label != "Google Drive" {
 		t.Fatalf("label=%q err=%v", label, err)
 	}
+	// Revoked credentials retain the provider ID after the provider is deleted.
+	if err := providers.Delete(t.Context(), "google-drive", 1, func() (string, []any) { return "1", nil }); err != nil {
+		t.Fatal(err)
+	}
+	label, err = h.connectionOverviewProviderDisplayLabel(t.Context(), "google-drive", func() (string, []any) { return "1", nil })
+	if err != nil || label != "" {
+		t.Fatalf("deleted provider label=%q err=%v", label, err)
+	}
 	h.saasProviderStore = nil
 	label, err = h.connectionOverviewProviderDisplayLabel(t.Context(), "google-drive", func() (string, []any) { return "1", nil })
 	if err != nil || label != "" {

@@ -145,6 +145,9 @@ func (h *Handler) connectionOverviewProviderDisplayLabel(ctx context.Context, pr
 		return "", nil
 	}
 	provider, err := h.saasProviderStore.Get(ctx, providerID, authority)
+	if errors.Is(err, saas.ErrProviderNotFound) {
+		return "", nil
+	}
 	if err != nil {
 		return "", err
 	}
