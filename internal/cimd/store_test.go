@@ -231,7 +231,7 @@ func testStore(t *testing.T) (context.Context, *Store, *rhiza.DB) {
 		{SQL: `CREATE TABLE cimd_client_documents (
 			client_id TEXT NOT NULL CHECK(length(client_id) <= 2048),
 			policy_digest TEXT NOT NULL,
-			metadata_json TEXT NOT NULL CHECK(length(metadata_json) <= 8192),
+			metadata_json TEXT NOT NULL CHECK(length(metadata_json) <= 32768),
 			metadata_digest TEXT NOT NULL,
 			fetched_at_unix_ms INTEGER NOT NULL,
 			expires_at_unix_ms INTEGER NOT NULL CHECK(expires_at_unix_ms > fetched_at_unix_ms),

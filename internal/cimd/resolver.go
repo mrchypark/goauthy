@@ -13,7 +13,7 @@ import (
 var (
 	ErrNotFound  = errors.New("CIMD metadata not found")
 	policyDigest = func() string {
-		sum := sha256.Sum256([]byte("goauthy-cimd-v1|public|authorization_code|code|pkce-s256|same-origin-https|openid-goauthy.read|no-resource"))
+		sum := sha256.Sum256([]byte("goauthy-cimd-v2|public-or-private-key-jwt|authorization_code|code|pkce-s256|same-origin-https|openid-goauthy.read|no-resource"))
 		return base64.RawURLEncoding.EncodeToString(sum[:])
 	}()
 )
@@ -22,7 +22,7 @@ func policyDigestFor(policy Policy) string {
 	if !policy.IgnoreUnknownAuthFlows && !policy.DangerAllowUnvalidatedResource {
 		return policyDigest
 	}
-	policyValue := "goauthy-cimd-v1|public|authorization_code|code|pkce-s256|same-origin-https|openid-goauthy.read|no-resource"
+	policyValue := "goauthy-cimd-v2|public-or-private-key-jwt|authorization_code|code|pkce-s256|same-origin-https|openid-goauthy.read|no-resource"
 	if policy.IgnoreUnknownAuthFlows {
 		policyValue += "|ignore-unknown-auth-flows"
 	}

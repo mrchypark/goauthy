@@ -19,6 +19,9 @@ type discoveryMetadata struct {
 	ResponseTypesSupported                     []string `json:"response_types_supported"`
 	CodeChallengeMethodsSupported              []string `json:"code_challenge_methods_supported"`
 	TokenEndpointAuthMethodsSupported          []string `json:"token_endpoint_auth_methods_supported"`
+	TokenEndpointAuthSigningAlgValuesSupported []string `json:"token_endpoint_auth_signing_alg_values_supported,omitempty"`
+	RevocationEndpointAuthMethodsSupported     []string `json:"revocation_endpoint_auth_methods_supported,omitempty"`
+	IntrospectionEndpointAuthMethodsSupported  []string `json:"introspection_endpoint_auth_methods_supported,omitempty"`
 	DPoPSigningAlgValuesSupported              []string `json:"dpop_signing_alg_values_supported"`
 	RegistrationEndpoint                       string   `json:"registration_endpoint,omitempty"`
 	ClientIDMetadataDocumentSupported          bool     `json:"client_id_metadata_document_supported,omitempty"`
@@ -125,6 +128,12 @@ func metadata(issuer string, options DiscoveryOptions) discoveryMetadata {
 		ClientIDMetadataDocumentSupported:          options.ClientIDMetadataDocumentSupported,
 		ScopesSupported:                            []string{"openid", "profile", "email", "address", "phone", "goauthy.read", "offline_access", "groups"},
 		AuthorizationResponseIssParameterSupported: true,
+	}
+	if options.ClientIDMetadataDocumentSupported {
+		metadata.TokenEndpointAuthMethodsSupported = append(metadata.TokenEndpointAuthMethodsSupported, "private_key_jwt")
+		metadata.TokenEndpointAuthSigningAlgValuesSupported = []string{"RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}
+		metadata.RevocationEndpointAuthMethodsSupported = []string{"client_secret_basic"}
+		metadata.IntrospectionEndpointAuthMethodsSupported = []string{"client_secret_basic"}
 	}
 	if options.PasswordGrantEnabled {
 		metadata.GrantTypesSupported = append(metadata.GrantTypesSupported, "password")

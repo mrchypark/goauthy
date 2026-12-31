@@ -12,7 +12,7 @@ import (
 	"github.com/mrchypark/rhiza"
 )
 
-const schemaVersion = 140
+const schemaVersion = 141
 
 // migrateThroughV97 applies schema versions v1 through v97. It is the
 // unchanged prefix of Migrate, extracted so tests can reach a clean v97
@@ -415,7 +415,46 @@ func Migrate(ctx context.Context, db Database) error {
 	if err := migrateSchemaV139(ctx, db); err != nil {
 		return err
 	}
-	return migrateSchemaV140(ctx, db)
+	if err := migrateSchemaV140(ctx, db); err != nil {
+		return err
+	}
+	return migrateSchemaV141(ctx, db)
+}
+
+func migrateSchemaV141(ctx context.Context, db Database) error {
+	state, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT EXISTS(SELECT 1 FROM goauthy_schema_migrations WHERE version=141)`, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil {
+		return err
+	}
+	if len(state.Rows) != 1 || len(state.Rows[0]) != 1 {
+		return errors.New("invalid schema 141 inspection")
+	}
+	if state.Rows[0][0] == int64(1) {
+		return nil
+	}
+	_, err = Execute(ctx, db, rhiza.ExecuteRequest{RequestID: "goauthy-schema-v141-client-assertion-jtis", Statements: []rhiza.SQLStatement{
+		{SQL: `CREATE TABLE IF NOT EXISTS oauth_client_assertion_jtis (
+			jti_digest TEXT PRIMARY KEY NOT NULL CHECK (length(jti_digest)=43),
+			expires_at_unix_ms INTEGER NOT NULL CHECK (expires_at_unix_ms > 0)
+		) STRICT`},
+		{SQL: `CREATE INDEX IF NOT EXISTS oauth_client_assertion_jtis_expiry ON oauth_client_assertion_jtis(expires_at_unix_ms)`},
+		{SQL: `CREATE TABLE cimd_client_documents_v141 (
+			client_id TEXT NOT NULL CHECK (length(client_id) BETWEEN 1 AND 2048),
+			policy_digest TEXT NOT NULL CHECK (length(policy_digest) = 43),
+			metadata_json TEXT NOT NULL CHECK (length(metadata_json) BETWEEN 2 AND 32768 AND json_valid(metadata_json)),
+			metadata_digest TEXT NOT NULL CHECK (length(metadata_digest) = 43),
+			fetched_at_unix_ms INTEGER NOT NULL CHECK (fetched_at_unix_ms >= 0),
+			expires_at_unix_ms INTEGER NOT NULL CHECK (expires_at_unix_ms > fetched_at_unix_ms),
+			PRIMARY KEY (client_id, policy_digest)
+		) STRICT`},
+		{SQL: `INSERT INTO cimd_client_documents_v141(client_id,policy_digest,metadata_json,metadata_digest,fetched_at_unix_ms,expires_at_unix_ms)
+			SELECT client_id,policy_digest,metadata_json,metadata_digest,fetched_at_unix_ms,expires_at_unix_ms FROM cimd_client_documents`},
+		{SQL: `DROP TABLE cimd_client_documents`},
+		{SQL: `ALTER TABLE cimd_client_documents_v141 RENAME TO cimd_client_documents`},
+		{SQL: `CREATE INDEX IF NOT EXISTS cimd_client_documents_expiry ON cimd_client_documents(expires_at_unix_ms)`},
+		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(141)`},
+	}})
+	return err
 }
 
 func migrateSchemaV140(ctx context.Context, db Database) error {

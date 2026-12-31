@@ -434,6 +434,10 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 	if err != nil {
 		return nil, err
 	}
+	tokenURL := ""
+	if oidcConfig != nil && strings.TrimSpace(oidcConfig.Issuer) != "" {
+		tokenURL = strings.TrimRight(strings.TrimSpace(oidcConfig.Issuer), "/") + "/oidc/token"
+	}
 	config := &fosite.Config{
 		AccessTokenLifespan:            time.Hour,
 		AuthorizeCodeLifespan:          5 * time.Minute,
@@ -447,6 +451,7 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 		RefreshTokenScopes:             []string{"offline_access"},
 		SendDebugMessagesToClients:     false,
 		HashCost:                       bcryptHashCost,
+		TokenURL:                       tokenURL,
 		// Fosite's default getter lazily writes this field. Construct it before
 		// the provider is published so concurrent requests only read it.
 		JWKSFetcherStrategy: fosite.NewDefaultJWKSFetcherStrategy(),
@@ -538,6 +543,28 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 		compose.OAuth2TokenIntrospectionFactory,
 		compose.OAuth2TokenRevocationFactory,
 	)
+	fositeProvider := provider.(*fosite.Fosite)
+	config.ClientAuthenticationStrategy = func(ctx context.Context, r *http.Request, form url.Values) (fosite.Client, error) {
+		if len(form["client_id"]) > 1 || len(form["client_assertion_type"]) > 1 || len(form["client_assertion"]) > 1 {
+			return nil, fosite.ErrInvalidRequest.WithHint("Duplicate client authentication parameters are not allowed.")
+		}
+		if form.Get("client_assertion_type") == "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
+			clientID := form.Get("client_id")
+			if clientID == "" {
+				clientID, _ = unverifiedAssertionSubject(form.Get("client_assertion"))
+			}
+			// Prevent unauthenticated JTI table flooding by rejecting CIMD
+			// client assertions on unsupported grants or missing grant tokens
+			// before Fosite invokes SetClientAssertionJWT.
+			if store.cimd != nil && cimdClientIDCandidate(clientID) && ctx.Value(cimdGrantKey{}) == nil {
+				return nil, fosite.ErrInvalidClient.WithHint("CIMD client assertions require a valid authorization code or refresh token grant.")
+			}
+			if clientID != "" {
+				ctx = context.WithValue(ctx, clientAssertionClientKey{}, clientID)
+			}
+		}
+		return fositeProvider.DefaultClientAuthenticationStrategy(ctx, r, form)
+	}
 	policy := redirecturi.Policy{}
 	if oidcConfig != nil {
 		policy.AllowLoopback = oidcConfig.RFC8252LoopbackRedirects
@@ -601,8 +628,8 @@ func oauthKnownInvalid(err error) bool {
 	return errors.Is(err, identity.ErrInactiveSubject) || errors.Is(err, fosite.ErrInvalidRequest) ||
 		errors.Is(err, fosite.ErrRequestUnauthorized) || errors.Is(err, fosite.ErrInvalidClient) ||
 		errors.Is(err, fosite.ErrNotFound) || errors.Is(err, fosite.ErrInactiveToken) ||
-		errors.Is(err, fosite.ErrInvalidGrant) || errors.Is(err, errInvalidDPoPProof) ||
-		errors.As(err, &nonceErr)
+		errors.Is(err, fosite.ErrInvalidGrant) || errors.Is(err, fosite.ErrJTIKnown) ||
+		errors.Is(err, errInvalidDPoPProof) || errors.As(err, &nonceErr)
 }
 
 type oauthBackendFailure struct{ err error }
@@ -2355,7 +2382,24 @@ func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error)
 		return nil, fosite.ErrNotFound
 	}
 	if grant, ok := ctx.Value(cimdGrantKey{}).(cimdGrant); ok && grant.clientID == id {
-		return grant.client()
+		grantClient, err := grant.client()
+		if err != nil {
+			return nil, err
+		}
+		// Keep grant scope/redirect/resource policy immutable, but overlay
+		// fresher cached JWKS keys when available to support key rotation.
+		if ec, ok := grantClient.(*ephemeralClient); ok && ec.GetTokenEndpointAuthMethod() == "private_key_jwt" {
+			if fresh, lookupErr := s.cimd.Lookup(ctx, id); lookupErr == nil && fresh.TokenEndpointAuthMethod == "private_key_jwt" {
+				if keySet, canonical, parseErr := cimd.ParsePublicJWKS([]byte(fresh.JWKSJSON), fresh.TokenEndpointAuthSigningAlg); parseErr == nil && canonical == fresh.JWKSJSON {
+					oidcCopy := *ec.DefaultOpenIDConnectClient
+					oidcCopy.TokenEndpointAuthSigningAlgorithm = fresh.TokenEndpointAuthSigningAlg
+					oidcCopy.JSONWebKeys = keySet
+					oidcCopy.JSONWebKeysURI = ""
+					return &ephemeralClient{DefaultOpenIDConnectClient: &oidcCopy, metadata: ec.metadata.clone()}, nil
+				}
+			}
+		}
+		return grantClient, nil
 	}
 	metadata, err := s.cimd.Lookup(ctx, id)
 	if err != nil {
@@ -2475,10 +2519,40 @@ func newEphemeralClientRecord(record ephemeralClientRecord) (fosite.Client, erro
 	if containsExact(record.Scopes, "offline_access") {
 		grants = append(grants, "refresh_token")
 	}
-	return &ephemeralClient{DefaultOpenIDConnectClient: &fosite.DefaultOpenIDConnectClient{
-		DefaultClient:           &fosite.DefaultClient{ID: record.ID, RedirectURIs: append([]string(nil), record.RedirectURIs...), GrantTypes: grants, ResponseTypes: []string{"code"}, Scopes: append([]string(nil), record.Scopes...), Audience: ephemeralAudienceList(record), Public: true},
-		TokenEndpointAuthMethod: "none",
-	}, metadata: record.clone()}, nil
+	authMethod := record.TokenEndpointAuthMethod
+	if authMethod == "" {
+		authMethod = "none"
+	}
+	oidcClient := &fosite.DefaultOpenIDConnectClient{
+		DefaultClient: &fosite.DefaultClient{
+			ID:            record.ID,
+			RedirectURIs:  append([]string(nil), record.RedirectURIs...),
+			GrantTypes:    grants,
+			ResponseTypes: []string{"code"},
+			Scopes:        append([]string(nil), record.Scopes...),
+			Audience:      ephemeralAudienceList(record),
+		},
+		TokenEndpointAuthMethod: authMethod,
+	}
+	switch authMethod {
+	case "none":
+		if record.TokenEndpointAuthSigningAlg != "" || record.JWKSJSON != "" {
+			return nil, errors.New("invalid ephemeral client auth metadata")
+		}
+		oidcClient.Public = true
+	case "private_key_jwt":
+		keySet, canonical, err := cimd.ParsePublicJWKS([]byte(record.JWKSJSON), record.TokenEndpointAuthSigningAlg)
+		if err != nil || canonical != record.JWKSJSON {
+			return nil, errors.New("invalid ephemeral client jwks")
+		}
+		oidcClient.Public = false
+		oidcClient.TokenEndpointAuthSigningAlgorithm = record.TokenEndpointAuthSigningAlg
+		oidcClient.JSONWebKeys = keySet
+		oidcClient.JSONWebKeysURI = ""
+	default:
+		return nil, errors.New("unsupported ephemeral client auth method")
+	}
+	return &ephemeralClient{DefaultOpenIDConnectClient: oidcClient, metadata: record.clone()}, nil
 }
 
 func validEphemeralResources(values []string) bool {
@@ -2556,11 +2630,6 @@ func sameEphemeralScopes(left, right []string) bool {
 		}
 	}
 	return true
-}
-
-func (*Store) ClientAssertionJWTValid(context.Context, string) error { return fosite.ErrNotFound }
-func (*Store) SetClientAssertionJWT(context.Context, string, time.Time) error {
-	return errors.New("JWT client assertions are not enabled")
 }
 
 // SetPasswordLoginObserver attaches location bookkeeping after password issuance.

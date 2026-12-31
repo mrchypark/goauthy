@@ -19,7 +19,7 @@ import (
 )
 
 const (
-	storeMaxMetadataBytes = 8192
+	storeMaxMetadataBytes = 32768
 	storeCleanupLimit     = 128
 	storeActiveCacheCap   = 1024
 )
@@ -130,7 +130,10 @@ type storedMetadata struct {
 	GrantTypes   []string `json:"grant_types,omitempty"`
 	// A pointer preserves the distinction between an omitted allow-list and an
 	// explicitly empty one while keeping old cache rows canonical.
-	AllowedResources *[]string `json:"allowed_resources,omitempty"`
+	AllowedResources            *[]string `json:"allowed_resources,omitempty"`
+	TokenEndpointAuthMethod     string    `json:"token_endpoint_auth_method,omitempty"`
+	TokenEndpointAuthSigningAlg string    `json:"token_endpoint_auth_signing_alg,omitempty"`
+	JWKSJSON                    string    `json:"jwks_json,omitempty"`
 }
 
 func encodeMetadata(clientID string, metadata Metadata) (string, string, error) {
@@ -142,12 +145,20 @@ func encodeMetadata(clientID string, metadata Metadata) (string, string, error) 
 		values := cloneStringSlice(metadata.AllowedResources)
 		allowedResources = &values
 	}
+	authMethod := metadata.TokenEndpointAuthMethod
+	if authMethod == "none" {
+		authMethod = ""
+	}
 	encoded, err := json.Marshal(storedMetadata{
-		ID: metadata.ID, Name: metadata.Name,
-		RedirectURIs:     append([]string{}, metadata.RedirectURIs...),
-		Scopes:           append([]string{}, metadata.Scopes...),
-		GrantTypes:       append([]string{}, metadata.GrantTypes...),
-		AllowedResources: allowedResources,
+		ID:                          metadata.ID,
+		Name:                        metadata.Name,
+		RedirectURIs:                append([]string{}, metadata.RedirectURIs...),
+		Scopes:                      append([]string{}, metadata.Scopes...),
+		GrantTypes:                  append([]string{}, metadata.GrantTypes...),
+		AllowedResources:            allowedResources,
+		TokenEndpointAuthMethod:     authMethod,
+		TokenEndpointAuthSigningAlg: metadata.TokenEndpointAuthSigningAlg,
+		JWKSJSON:                    metadata.JWKSJSON,
 	})
 	if err != nil || len(encoded) > storeMaxMetadataBytes {
 		return "", "", ErrInvalidCache
@@ -170,7 +181,18 @@ func decodeStoredMetadata(clientID, encoded string) (Metadata, string, error) {
 	if stored.AllowedResources != nil {
 		allowedResources = cloneStringSlice(*stored.AllowedResources)
 	}
-	metadata := Metadata{ID: stored.ID, Name: stored.Name, RedirectURIs: append([]string{}, stored.RedirectURIs...), Scopes: append([]string{}, stored.Scopes...), GrantTypes: append([]string{}, stored.GrantTypes...), AllowedResources: allowedResources, AllowedResourcesPresent: stored.AllowedResources != nil}
+	metadata := Metadata{
+		ID:                          stored.ID,
+		Name:                        stored.Name,
+		RedirectURIs:                append([]string{}, stored.RedirectURIs...),
+		Scopes:                      append([]string{}, stored.Scopes...),
+		GrantTypes:                  append([]string{}, stored.GrantTypes...),
+		AllowedResources:            allowedResources,
+		AllowedResourcesPresent:     stored.AllowedResources != nil,
+		TokenEndpointAuthMethod:     stored.TokenEndpointAuthMethod,
+		TokenEndpointAuthSigningAlg: stored.TokenEndpointAuthSigningAlg,
+		JWKSJSON:                    stored.JWKSJSON,
+	}
 	canonical, digest, err := encodeMetadata(clientID, metadata)
 	if err != nil || subtle.ConstantTimeCompare([]byte(canonical), []byte(encoded)) != 1 {
 		return Metadata{}, "", ErrInvalidCache
@@ -192,6 +214,22 @@ func validateMetadata(clientID string, metadata Metadata) error {
 		return ErrInvalidCache
 	}
 	if metadata.AllowedResourcesPresent && metadata.AllowedResources == nil {
+		return ErrInvalidCache
+	}
+	if metadata.JWKSURI != "" {
+		return ErrInvalidCache
+	}
+	switch metadata.TokenEndpointAuthMethod {
+	case "", "none":
+		if metadata.TokenEndpointAuthSigningAlg != "" || metadata.JWKSJSON != "" {
+			return ErrInvalidCache
+		}
+	case "private_key_jwt":
+		_, canonical, err := ParsePublicJWKS([]byte(metadata.JWKSJSON), metadata.TokenEndpointAuthSigningAlg)
+		if err != nil || canonical != metadata.JWKSJSON {
+			return ErrInvalidCache
+		}
+	default:
 		return ErrInvalidCache
 	}
 	return nil
