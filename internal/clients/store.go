@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"math"
 	"net"
 	"net/url"
@@ -434,24 +435,39 @@ func (s *Store) readSecretWithGuard(ctx context.Context, id string, rev int64, a
 	}
 	return string(plain), nil
 }
-func (s *Store) ListWithGuard(ctx context.Context, authority func() (string, []any)) ([]Client, error) {
+func (s *Store) ListWithGuard(ctx context.Context, authority func() (string, []any)) ([]Client, int, error) {
 	guard, args := guardArgs(authority)
 	if guard == "0" {
-		return nil, ErrUnauthorized
+		return nil, 0, ErrUnauthorized
 	}
 	r, e := s.db.Query(ctx, rhiza.QueryRequest{SQL: "SELECT id,generation,revision,enabled,metadata_json,secret_hash,secret_envelope,force_mfa FROM managed_oauth_clients WHERE deleted=0 AND (" + guard + ") ORDER BY id", Args: args, Consistency: rhiza.ConsistencyLinearizable})
 	if e != nil {
-		return nil, e
+		return nil, 0, e
 	}
 	out := []Client{}
+	skipped := 0
 	for _, row := range r.Rows {
 		c, e := decode(row)
+		// Isolate invalid records only in the management list. Never return
+		// a partially decoded client or relax validation for runtime lookups.
+		if errors.Is(e, ErrInvalid) && len(row) == 8 {
+			if skipped == 0 {
+				id, _ := row[0].(string)
+				rev, _ := row[2].(int64)
+				if !idPattern.MatchString(id) {
+					id = "[invalid]"
+				}
+				slog.WarnContext(ctx, "omitting invalid managed clients from list", "first_client_id", id, "revision", rev)
+			}
+			skipped++
+			continue
+		}
 		if e != nil {
-			return nil, e
+			return nil, 0, e
 		}
 		out = append(out, c)
 	}
-	return out, nil
+	return out, skipped, nil
 }
 func (s *Store) GetWithGuard(ctx context.Context, id string, authority func() (string, []any)) (Client, error) {
 	guard, args := guardArgs(authority)
