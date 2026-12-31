@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-jose/go-jose/v4"
+
 	"github.com/mrchypark/goauthy/internal/browser"
 	"github.com/mrchypark/goauthy/internal/dcr"
 	"github.com/mrchypark/goauthy/internal/oauth"
@@ -18,7 +20,8 @@ import (
 )
 
 func TestDCRAdminReturnsToApplicationWithResource(t *testing.T) {
-	const resource = "https://api.example.test/mcp"
+	const root = "https://api.example.test"
+	const resource = root + "/mcp"
 	const redirect = "https://client.example.test/callback"
 	h, db := testHandlerWithDB(t, false)
 	ctx := t.Context()
@@ -34,7 +37,7 @@ func TestDCRAdminReturnsToApplicationWithResource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resources := []string{resource}
+	resources := []string{root, resource}
 	h.oauth, err = oauth.NewServerWithOIDC(ctx, db, []byte(strings.Repeat("x", 32)), "browser-client", "0123456789abcdef", "http://localhost/callback", resources, oauth.OIDCConfig{
 		Issuer: h.issuer, DCRAllowedResources: resources, DynamicClientScopePolicy: policy,
 		LoadSigningKey: func(context.Context) (oidc.SigningKey, error) { return key, nil },
@@ -86,5 +89,13 @@ func TestDCRAdminReturnsToApplicationWithResource(t *testing.T) {
 	}
 	if token.Code != 200 || json.Unmarshal(token.Body.Bytes(), &result) != nil || result.Access == "" {
 		t.Fatalf("exchange status %d", token.Code)
+	}
+	jwks := jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key.PublicJWK}}
+	claims, err := oidc.VerifyAccessToken(result.Access, jwks, h.issuer, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(claims.Audience) != 2 || claims.Audience[0] != reg.ClientID || claims.Audience[1] != resource {
+		t.Fatal("expected client ID and only the requested resource in aud")
 	}
 }
