@@ -21,3 +21,7 @@
 
 ## Verification
 - Run: `go test ./internal/clients`
+
+## Partial client lists
+
+`GET /auth/v1/clients` returns the valid records in ID order. If a stored record fails validation, the response includes `GoAuthy-Skipped-Clients` with the number omitted. Treat even an empty array with this header as an incomplete inventory. Do not reconcile deletions from it. Check the server warning for the first affected client ID and revision. The list does not modify stored data. Single-client reads, runtime lookups and writes retain their validation rules.

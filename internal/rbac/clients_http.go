@@ -31,10 +31,13 @@ func (h *Handler) Clients(w http.ResponseWriter, r *http.Request) {
 		if !ok {
 			return
 		}
-		v, err := h.clients.ListWithGuard(r.Context(), h.clientAuthority(r, actor, key, "Clients", apikey.Read))
+		v, skipped, err := h.clients.ListWithGuard(r.Context(), h.clientAuthority(r, actor, key, "Clients", apikey.Read))
 		if err != nil {
 			h.writeClientError(w, err)
 			return
+		}
+		if skipped > 0 {
+			w.Header().Set("GoAuthy-Skipped-Clients", strconv.Itoa(skipped))
 		}
 		h.writeClients(w, v)
 	case http.MethodPost:

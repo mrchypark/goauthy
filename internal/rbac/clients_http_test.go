@@ -13,6 +13,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/apikey"
 	"github.com/mrchypark/goauthy/internal/clients"
 	"github.com/mrchypark/goauthy/internal/oidc"
+	"github.com/mrchypark/rhiza"
 )
 
 func managedHTTPStore(t *testing.T, dbStore *Store) *clients.Store {
@@ -278,5 +279,58 @@ func TestManagedClientHTTPClientURIHasPresenceSemantics(t *testing.T) {
 	}
 	if got := update(`,"client_uri":null`); got.Code != http.StatusOK || strings.Contains(got.Body.String(), `"client_uri":"https://`) {
 		t.Fatalf("URI clear status=%d body=%s", got.Code, got.Body.String())
+	}
+}
+
+func TestManagedClientHTTPListIsolatesInvalidRows(t *testing.T) {
+	t.Parallel()
+	h, store, _, _ := membershipHTTPFixture(t)
+	h.BindClients(managedHTTPStore(t, store))
+	keys, err := apikey.NewStore(store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.BindAPIKeys(keys)
+	_, token, err := keys.Create(t.Context(), nil, apikey.Request{Name: "list-clients", Access: []apikey.Access{{Group: "Clients", AccessRights: []apikey.Right{apikey.Read}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := func(skipped string, ids ...string) {
+		t.Helper()
+		req := managedRequest(http.MethodGet, "/auth/v1/clients", "", nil, "", "")
+		req.Header.Set("Authorization", "API-Key "+token)
+		w := httptest.NewRecorder()
+		h.Clients(w, req)
+		var got []clients.Client
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &got) != nil || got == nil || len(got) != len(ids) || w.Header().Get("GoAuthy-Skipped-Clients") != skipped {
+			t.Fatalf("status=%d count=%d skipped=%q", w.Code, len(got), w.Header().Get("GoAuthy-Skipped-Clients"))
+		}
+		for i, id := range ids {
+			if got[i].ID != id {
+				t.Fatalf("client %d = %q", i, got[i].ID)
+			}
+		}
+	}
+	list("")
+	insert := func(id, meta string) {
+		t.Helper()
+		_, err := store.db.Execute(t.Context(), rhiza.ExecuteRequest{RequestID: "seed-" + id, SQL: "INSERT INTO managed_oauth_clients(id,generation,revision,enabled,metadata_json) VALUES (?, 'gen', 1, 1, ?)", Args: []any{id, meta}})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	insert("managed-http-client", `{"service_account":true}`)
+	insert("legacy-uri", `{"client_uri":"bad uri"}`)
+	insert("legacy-type", `{"audience":123}`)
+	list("3")
+	insert("aaa", `{"name":"First"}`)
+	insert("zzz", `{"name":"Last"}`)
+	list("3", "aaa", "zzz")
+	req := managedRequest(http.MethodGet, "/auth/v1/clients/managed-http-client", "", nil, "", "")
+	req.Header.Set("Authorization", "API-Key "+token)
+	w := httptest.NewRecorder()
+	h.Client(w, req)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid single read status=%d", w.Code)
 	}
 }
