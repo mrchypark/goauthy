@@ -1315,12 +1315,12 @@ authorization-code client with S256 PKCE, constrained scopes and same-origin
 HTTPS redirect URIs. Rhiza schema v13 holds the shared, policy-digested cache;
 persisted authorization/code/access requests use a sanitized metadata snapshot.
 RFC 8707 `allowed_resources` entries are exact absolute HTTPS URLs, including an
-explicit empty-list default-deny snapshot; unlisted resources remain denied
-unless `GOAUTHY_CIMD_DANGER_ALLOW_UNVALIDATED_RESOURCE=true` is explicitly set,
+explicit empty-list default-deny snapshot. A missing list can inherit configured
+server resources. Without either list, resource indicators remain denied unless `GOAUTHY_CIMD_DANGER_ALLOW_UNVALIDATED_RESOURCE=true` is explicitly set,
 and that danger path still admits only valid HTTPS URLs. The immutable Rhiza
 snapshot is the policy source at authorization and token use.
-Public token-client authentication performs a shared cache-only lookup, never a
-remote refetch. Production egress must align to public TCP/443; CNI-enforcement
+Code and refresh exchanges use stored grants and current server limits without a remote fetch.
+See [CIMD policy](dynamic-client-registration.md#client-id-metadata-documents-for-mcp) for optional refresh and document defaults. Production egress must align to public TCP/443; CNI-enforcement
 proof remains pending. Discovery advertises support only when configured.
 
 The `ignore_unknown_auth_flows` parser policy core is deterministic and keeps

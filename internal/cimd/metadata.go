@@ -146,6 +146,12 @@ func decodeMetadataWithPolicy(raw []byte, client target, policy Policy) (Metadat
 	}
 	for key := range fields {
 		switch key {
+		case "client_uri", "logo_uri":
+			// Validate display URLs without fetching, storing or rendering them.
+			value, ok := jsonString(fields, key, true)
+			if _, err := parseTarget(value); !ok || err != nil {
+				return Metadata{}, errInvalidMetadata
+			}
 		case "client_id", "client_name", "redirect_uris", "scope", "grant_types", "response_types", "token_endpoint_auth_method", "allowed_resources":
 		default:
 			return Metadata{}, errInvalidMetadata
@@ -187,7 +193,7 @@ func decodeMetadataWithPolicy(raw []byte, client target, policy Policy) (Metadat
 		return Metadata{}, errInvalidMetadata
 	}
 	scopes := strings.Fields(scope)
-	if !validScopes(scopes) {
+	if !validScopes(scopes) || hasField(fields, "scope") && len(scopes) == 0 {
 		return Metadata{}, errInvalidMetadata
 	}
 	allowedResources, ok := jsonStrings(fields, "allowed_resources", false)
@@ -233,14 +239,13 @@ func validFlowValue(value string) bool {
 }
 
 // sanitizeGrantTypes is intentionally the only lenient CIMD flow handling.
-// Known upstream grants are retained for metadata fidelity, while Go's
-// effective ephemeral client still narrows execution to authorization_code.
+// The server applies its own scope and refresh policy after parsing.
 func sanitizeGrantTypes(values []string, present bool, ignore bool) ([]string, bool) {
 	if !present {
 		return nil, true
 	}
 	if !ignore {
-		return values, len(values) == 1 && values[0] == "authorization_code"
+		return values, containsString(values, "authorization_code") && (len(values) == 1 || len(values) == 2 && containsString(values, "refresh_token"))
 	}
 	kept := make([]string, 0, len(values))
 	for _, value := range values {

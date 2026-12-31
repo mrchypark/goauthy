@@ -13,6 +13,7 @@ import (
 	"github.com/go-jose/go-jose/v4"
 
 	"github.com/mrchypark/goauthy/internal/browser"
+	"github.com/mrchypark/goauthy/internal/cimd"
 	"github.com/mrchypark/goauthy/internal/dcr"
 	"github.com/mrchypark/goauthy/internal/oauth"
 	"github.com/mrchypark/goauthy/internal/oidc"
@@ -20,6 +21,11 @@ import (
 )
 
 func TestDCRAdminReturnsToApplicationWithResource(t *testing.T) {
+	t.Run("DCR only", func(t *testing.T) { testDCRAdminCallback(t, false) })
+	t.Run("DCR with independent CIMD policy", func(t *testing.T) { testDCRAdminCallback(t, true) })
+}
+
+func testDCRAdminCallback(t *testing.T, enableCIMD bool) {
 	const root = "https://api.example.test"
 	const resource = root + "/mcp"
 	const redirect = "https://client.example.test/callback"
@@ -38,10 +44,21 @@ func TestDCRAdminReturnsToApplicationWithResource(t *testing.T) {
 		t.Fatal(err)
 	}
 	resources := []string{root, resource}
-	h.oauth, err = oauth.NewServerWithOIDC(ctx, db, []byte(strings.Repeat("x", 32)), "browser-client", "0123456789abcdef", "http://localhost/callback", resources, oauth.OIDCConfig{
+	cfg := oauth.OIDCConfig{
 		Issuer: h.issuer, DCRAllowedResources: resources, DynamicClientScopePolicy: policy,
 		LoadSigningKey: func(context.Context) (oidc.SigningKey, error) { return key, nil },
-	})
+	}
+	if enableCIMD {
+		cfg.CIMD, err = cimd.NewResolver(db, cimd.NewFetcher())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.CIMDPolicy, err = oauth.ParseCIMDPolicy("[]", "openid", resources)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.oauth, err = oauth.NewServerWithOIDC(ctx, db, []byte(strings.Repeat("x", 32)), "browser-client", "0123456789abcdef", "http://localhost/callback", resources, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +92,7 @@ func TestDCRAdminReturnsToApplicationWithResource(t *testing.T) {
 	login := httptest.NewRecorder()
 	h.Login(login, postLogin(page.Result().Cookies()[0], match[1], "alice", "correct password"))
 	loc, err := url.Parse(login.Header().Get("Location"))
-	if err != nil || login.Code != 303 || loc.Scheme+"://"+loc.Host+loc.Path != redirect || loc.Query().Get("code") == "" || loc.Query().Get("state") != q.Get("state") {
+	if err != nil || login.Code != 303 || loc.Scheme+"://"+loc.Host+loc.Path != redirect || loc.Query().Get("code") == "" || loc.Query().Get("state") != q.Get("state") || loc.Query().Get("iss") != h.issuer {
 		t.Fatalf("expected app callback with code and state, status %d", login.Code)
 	}
 

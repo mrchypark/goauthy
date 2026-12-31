@@ -13,7 +13,7 @@ func TestDiscoveryHandlerAdvertisesOnlyImplementedCapabilities(t *testing.T) {
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil))
 
-	const want = `{"issuer":"https://id.example.com","authorization_endpoint":"https://id.example.com/oidc/authorize","token_endpoint":"https://id.example.com/oidc/token","jwks_uri":"https://id.example.com/oidc/jwks.json","introspection_endpoint":"https://id.example.com/oidc/introspect","revocation_endpoint":"https://id.example.com/oidc/revoke","device_authorization_endpoint":"https://id.example.com/oidc/device","grant_types_supported":["authorization_code","refresh_token","client_credentials","urn:ietf:params:oauth:grant-type:device_code","urn:ietf:params:oauth:grant-type:token-exchange"],"response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none","client_secret_basic","client_secret_post"],"dpop_signing_alg_values_supported":["ES256","ES384","ES512","RS256","RS384","RS512","PS256","PS384","PS512","EdDSA"]}`
+	const want = `{"issuer":"https://id.example.com","authorization_endpoint":"https://id.example.com/oidc/authorize","token_endpoint":"https://id.example.com/oidc/token","jwks_uri":"https://id.example.com/oidc/jwks.json","introspection_endpoint":"https://id.example.com/oidc/introspect","revocation_endpoint":"https://id.example.com/oidc/revoke","device_authorization_endpoint":"https://id.example.com/oidc/device","grant_types_supported":["authorization_code","refresh_token","client_credentials","urn:ietf:params:oauth:grant-type:device_code","urn:ietf:params:oauth:grant-type:token-exchange"],"response_types_supported":["code"],"code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none","client_secret_basic","client_secret_post"],"dpop_signing_alg_values_supported":["ES256","ES384","ES512","RS256","RS384","RS512","PS256","PS384","PS512","EdDSA"],"scopes_supported":["openid","profile","email","address","phone","goauthy.read","offline_access","groups"],"authorization_response_iss_parameter_supported":true}`
 	if response.Code != http.StatusOK || response.Body.String() != want {
 		t.Fatalf("status=%d body=%s", response.Code, response.Body.String())
 	}
@@ -89,12 +89,15 @@ func TestDiscoveryHandlersAdvertiseRegistrationOnlyWhenEnabled(t *testing.T) {
 func TestDiscoveryHandlersAdvertiseCIMDOnlyWhenConfigured(t *testing.T) {
 	t.Parallel()
 	for _, handler := range []http.Handler{
-		DiscoveryHandlerWithOptions("https://id.example.com", DiscoveryOptions{ClientIDMetadataDocumentSupported: true}),
-		OpenIDDiscoveryHandlerWithOptions("https://id.example.com", DiscoveryOptions{ClientIDMetadataDocumentSupported: true}),
+		DiscoveryHandlerWithOptions("https://id.example.com", DiscoveryOptions{RegistrationEnabled: true, ClientIDMetadataDocumentSupported: true}),
+		OpenIDDiscoveryHandlerWithOptions("https://id.example.com", DiscoveryOptions{RegistrationEnabled: true, ClientIDMetadataDocumentSupported: true}),
 	} {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/.well-known/metadata", nil))
-		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"client_id_metadata_document_supported":true`) {
+		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"client_id_metadata_document_supported":true`) ||
+			!strings.Contains(response.Body.String(), `"authorization_response_iss_parameter_supported":true`) ||
+			!strings.Contains(response.Body.String(), `"registration_endpoint":"https://id.example.com/oidc/register"`) ||
+			!strings.Contains(response.Body.String(), `"scopes_supported":["openid","profile","email","address","phone","goauthy.read","offline_access","groups"]`) {
 			t.Fatalf("CIMD discovery response=%d body=%s", response.Code, response.Body.String())
 		}
 	}

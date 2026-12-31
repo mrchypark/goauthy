@@ -12,8 +12,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/go-jose/go-jose/v4"
 	"github.com/mrchypark/goauthy/internal/cimd"
+	"github.com/mrchypark/goauthy/internal/oidc"
 	"github.com/ory/fosite"
 )
 
@@ -57,7 +60,7 @@ func TestCIMDResolvesOnlyAtAuthorizationAndPersistsSnapshot(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("token status=%d body=%s", response.Code, response.Body.String())
 	}
-	if resolve, lookup := resolver.calls(); resolve != 1 || lookup != 3 {
+	if resolve, lookup := resolver.calls(); resolve != 1 || lookup != 2 {
 		t.Fatalf("token unexpectedly resolved metadata: resolve=%d lookup=%d", resolve, lookup)
 	}
 	accessToken := struct {
@@ -137,9 +140,9 @@ func TestCIMDEphemeralAudienceStrategyAllowsOnlyDangerMarker(t *testing.T) {
 	}
 }
 
-func TestCIMDEphemeralClientIsAuthorizationCodeOnly(t *testing.T) {
+func TestCIMDEphemeralClientDefaultsToAuthorizationCodeOnly(t *testing.T) {
 	t.Parallel()
-	client, err := newEphemeralClient(cimd.Metadata{
+	client, err := (CIMDPolicy{}).client(cimd.Metadata{
 		ID: "https://client.example.test/metadata", RedirectURIs: []string{"https://client.example.test/callback"}, Scopes: []string{"goauthy.read"},
 		GrantTypes: []string{"authorization_code", "client_credentials", "refresh_token"},
 	})
@@ -278,4 +281,119 @@ func cloneCIMDMetadata(metadata cimd.Metadata) cimd.Metadata {
 		metadata.AllowedResources = append([]string{}, metadata.AllowedResources...)
 	}
 	return metadata
+}
+
+func TestCIMDMCPCodeAndRefresh(t *testing.T) {
+	const clientID = "https://client.example.test/metadata"
+	const redirect = "https://client.example.test/callback"
+	const root = "https://gateway.example.test"
+	const mcp = root + "/mcp"
+	const scopes = "openid profile email goauthy.read offline_access"
+	policy, err := ParseCIMDPolicy(`["https://gateway.example.test","https://gateway.example.test/mcp"]`, scopes, []string{root, mcp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := &fakeCIMDResolver{metadata: cimd.Metadata{ID: clientID, Name: "MCP", RedirectURIs: []string{redirect}, GrantTypes: []string{"authorization_code", "refresh_token"}}}
+	db := oauthTestDB(t)
+	key := oidcTestKey(t)
+	server, err := NewServerWithOIDC(t.Context(), db, randomSecret(t), testClientID, testClientSecret, testRedirectURI, []string{root, mcp}, OIDCConfig{Issuer: oidcTestIssuer, LoadSigningKey: func(context.Context) (oidc.SigningKey, error) { return key, nil }, CIMD: resolver, CIMDPolicy: policy})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedOAuthUser(t, db, "user-1")
+	sid := oidcTestSessionID(5)
+	ensureOIDCTestBrowserSession(t, server, sid)
+	verifier := strings.Repeat("v", 43)
+	q := oidcAuthorizationValues(verifier, strings.Repeat("n", 32))
+	q.Set("resource", mcp)
+	q.Set("redirect_uri", redirect)
+	q.Set("client_id", clientID)
+	q.Set("scope", scopes)
+	w := httptest.NewRecorder()
+	server.CompleteAuthorizationWithSession(w, httptest.NewRequest("GET", "/oidc/authorize?"+q.Encode(), nil), "user-1", strings.Fields(scopes), time.Now(), sid, oidcAuthMethodPwd)
+	loc, err := url.Parse(w.Header().Get("Location"))
+	if err != nil {
+		t.Fatal("invalid callback URL")
+	}
+	if loc.Query().Get("code") == "" || loc.Query().Get("iss") != oidcTestIssuer {
+		t.Fatalf("authorization status %d error %s", w.Code, loc.Query().Get("error"))
+	}
+	exchange := func(form url.Values, want int) oidcTokenResponse {
+		t.Helper()
+		form.Set("client_id", clientID)
+		r := httptest.NewRequest("POST", "/oidc/token", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		w := httptest.NewRecorder()
+		server.TokenHandler().ServeHTTP(w, r)
+		if w.Code != want {
+			var failure struct {
+				Error string `json:"error"`
+			}
+			json.Unmarshal(w.Body.Bytes(), &failure)
+			t.Fatalf("%s status %d error %s", form.Get("grant_type"), w.Code, failure.Error)
+		}
+		if want != 200 {
+			return oidcTokenResponse{}
+		}
+		var result oidcTokenResponse
+		if json.Unmarshal(w.Body.Bytes(), &result) != nil || result.RefreshToken == "" {
+			t.Fatal("missing refresh token")
+		}
+		claims, err := oidc.VerifyAccessToken(result.AccessToken, jose.JSONWebKeySet{Keys: []jose.JSONWebKey{key.PublicJWK}}, oidcTestIssuer, time.Now())
+		if err != nil || len(claims.Audience) != 2 || claims.Audience[0] != clientID || claims.Audience[1] != mcp {
+			t.Fatalf("unexpected access token audience: %v", err)
+		}
+		return result
+	}
+	resolver.cached = false
+	first := exchange(url.Values{"grant_type": {"authorization_code"}, "redirect_uri": {redirect}, "code_verifier": {verifier}, "code": {loc.Query().Get("code")}, "resource": {mcp}}, 200)
+	refresh := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {first.RefreshToken}, "resource": {mcp}}
+	next := exchange(refresh, 200)
+	if next.RefreshToken == first.RefreshToken {
+		t.Fatal("refresh did not rotate")
+	}
+	refresh.Set("refresh_token", next.RefreshToken)
+	refresh.Set("resource", root)
+	exchange(refresh, 400)
+	refresh.Del("resource")
+	server.store.cimdPolicy.resources = []string{root}
+	exchange(refresh, 400)
+	if resolve, _ := resolver.calls(); resolve != 1 {
+		t.Fatal("token exchange fetched client metadata")
+	}
+}
+
+func TestCIMDPolicyLimits(t *testing.T) {
+	const root = "https://api.example"
+	const mcp = root + "/mcp"
+	const list = `["https://api.example/mcp"]`
+	const scopes = "openid goauthy.read offline_access"
+	for _, bad := range []struct{ resources, scopes string }{
+		{list, "admin"}, {list, "openid openid"}, {list, " "}, {"null", scopes}, {`["https://api.example"]`, scopes}, {`["https://api.example/mcp","https://api.example/mcp"]`, scopes},
+	} {
+		if _, err := ParseCIMDPolicy(bad.resources, bad.scopes, []string{mcp}); err == nil {
+			t.Errorf("accepted %+v", bad)
+		}
+	}
+	policy, err := ParseCIMDPolicy(list, scopes, []string{root, mcp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta := cimd.Metadata{ID: "https://app.example/client.json", RedirectURIs: []string{"https://app.example/cb"}, Scopes: []string{"openid", "offline_access", "profile"}, AllowedResources: []string{root, mcp}}
+	client, err := policy.client(meta)
+	if err != nil || !client.GetAudience().ExactOne(mcp) || !client.GetScopes().ExactOne("openid") || client.GetGrantTypes().Has("refresh_token") {
+		t.Fatalf("unexpected client policy: %v", err)
+	}
+	meta.GrantTypes = []string{"authorization_code", "refresh_token"}
+	// The shared cache returns a non-nil empty slice for an omitted scope.
+	meta.Scopes = []string{}
+	meta.AllowedResources = []string{}
+	client, err = policy.client(meta)
+	if err != nil || len(client.GetAudience()) != 0 || !client.GetScopes().Has("goauthy.read") || !client.GetGrantTypes().Has("refresh_token") {
+		t.Fatalf("empty list or refresh grant not respected: %v", err)
+	}
+	client, err = (CIMDPolicy{}).client(meta)
+	if err != nil || client.GetScopes().Has("offline_access") || client.GetGrantTypes().Has("refresh_token") {
+		t.Fatalf("default enabled refresh: %v", err)
+	}
 }
