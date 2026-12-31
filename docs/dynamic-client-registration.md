@@ -40,6 +40,15 @@ GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES='["https://api.example.com/grant"]'
 GOAUTHY_DCR_ALLOWED_RESOURCES='["https://api.example.com/grant"]'
 ```
 
+If a gateway serves both the root resource and an MCP endpoint, list both identifiers explicitly. Keep unrelated bootstrap resources out of the DCR list.
+
+```sh
+GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES='["https://api.example.com/grant","https://gw.example.com","https://gw.example.com/mcp"]'
+GOAUTHY_DCR_ALLOWED_RESOURCES='["https://gw.example.com","https://gw.example.com/mcp"]'
+```
+
+Publish `https://gw.example.com/mcp` as the resource at `/.well-known/oauth-protected-resource/mcp`. Preserve that path at the gateway. With these settings, the JWT audience array includes the client ID and the requested resource. Requesting the MCP resource does not add the gateway root. A code or refresh token bound to the MCP resource cannot switch to the gateway root during token exchange.
+
 Leave `GOAUTHY_DCR_USER_TABLE_ID` and `GOAUTHY_DCR_RESOURCE_USER_TABLES` unset to use the global `_admin` namespace. The administrator role does not change the registered application callback. No new account table or administrator role is required.
 
 Use the exact resource identifier from the MCP server's protected resource metadata. Omit `audience` from anonymous registration. Send one `resource` on the authorization request with S256 PKCE. Code exchange and refresh may repeat that same resource. They cannot add or change it.

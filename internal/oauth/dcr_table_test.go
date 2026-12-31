@@ -149,13 +149,18 @@ func TestDCRAllowedResources(t *testing.T) {
 }
 
 func TestDCRGlobalBrowserResourceBinding(t *testing.T) {
-	const resource = "https://api.example/mcp"
+	const root = "https://api.example"
+	const resource = root + "/mcp"
 	const other = "https://other.example"
 	ctx := t.Context()
 	db := oauthTestDB(t)
 	server := oauthTestServer(t, db, randomSecret(t))
-	server.oidc = &OIDCConfig{DCRAllowedResources: []string{resource}}
-	server.allowedResources = map[string]struct{}{resource: {}, other: {}}
+	resources, err := ParseDCRAllowedResources(`["https://api.example","https://api.example/mcp"]`, []string{root, resource, other})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.oidc = &OIDCConfig{DCRAllowedResources: resources}
+	server.allowedResources = map[string]struct{}{root: {}, resource: {}, other: {}}
 	store := dcr.NewStore(db, dcr.Config{BrowserResources: server.oidc.dcrBrowserResources()})
 	server.store.dynamicClients = store
 	reg, err := store.Create(ctx, dcr.CreateRequest{ClientID: "mcp-client", RedirectURIs: []string{"https://client.example/cb"}, GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"}, Scopes: []string{"goauthy.read", "offline_access"}, TokenEndpointAuthMethod: dcr.TokenEndpointAuthNone, Name: "MCP"})
@@ -167,8 +172,10 @@ func TestDCRGlobalBrowserResourceBinding(t *testing.T) {
 		q.Set("resource", r)
 		return server.ValidateAuthorizationRequest(httptest.NewRequest("GET", "/oidc/authorize?"+q.Encode(), nil))
 	}
-	if view, err := validate(resource); err != nil || view.UserTableID != AdminUserTableID || !view.UntrustedClient {
-		t.Fatalf("global DCR authorization: %v", err)
+	for _, target := range []string{root, resource} {
+		if view, err := validate(target); err != nil || view.UserTableID != AdminUserTableID || !view.UntrustedClient {
+			t.Fatalf("global DCR authorization for %s: %v", target, err)
+		}
 	}
 	if _, err := validate(other); err == nil {
 		t.Fatal("accepted globally known but DCR-disallowed resource")
@@ -184,7 +191,7 @@ func TestDCRGlobalBrowserResourceBinding(t *testing.T) {
 		if err := server.applyTokenResourceIndicator(token, url.Values{"resource": {resource}}); err != nil {
 			t.Fatal(err)
 		}
-		for _, values := range [][]string{{other}, {resource, resource}} {
+		for _, values := range [][]string{{root}, {other}, {resource, resource}} {
 			if server.applyTokenResourceIndicator(token, url.Values{"resource": values}) == nil {
 				t.Fatal("invalid resource accepted")
 			}
