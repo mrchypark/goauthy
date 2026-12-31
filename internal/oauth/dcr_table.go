@@ -68,6 +68,23 @@ func (s *Server) authorizationTable(r fosite.AuthorizeRequester) string {
 	return clientUserTable(r.GetClient())
 }
 
+// ParseDynamicClientResources builds the validation catalog for DCR and CIMD.
+// Never pass the extended list to the bootstrap client or its Connections pin.
+func ParseDynamicClientResources(raw string, bootstrap []string) ([]string, error) {
+	if raw == "" {
+		return bootstrap, nil
+	}
+	var extra []string
+	if err := json.Unmarshal([]byte(raw), &extra); err != nil || extra == nil {
+		return nil, errors.New("GOAUTHY_DYNAMIC_CLIENT_RESOURCES must be a JSON array of additional HTTPS resource URLs")
+	}
+	catalog := append(append([]string(nil), bootstrap...), extra...)
+	if _, err := resourceAllowList(catalog); err != nil {
+		return nil, errors.New("GOAUTHY_DYNAMIC_CLIENT_RESOURCES and GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES must contain unique HTTPS resource URLs")
+	}
+	return catalog, nil
+}
+
 // ParseDCRAllowedResources distinguishes an unset policy (preserve the
 // resource mappings used by v0.8.18) from an explicit empty allowlist.
 func ParseDCRAllowedResources(raw string, allowed []string) ([]string, error) {
@@ -78,7 +95,7 @@ func parseAllowedResources(raw string, allowed []string, name string) ([]string,
 	if raw == "" {
 		return nil, nil
 	}
-	invalid := errors.New(name + " must be a JSON array of unique HTTPS URLs in GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES")
+	invalid := errors.New(name + " must be a JSON array of unique HTTPS URLs in GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES or GOAUTHY_DYNAMIC_CLIENT_RESOURCES")
 	var resources []string
 	if err := json.Unmarshal([]byte(raw), &resources); err != nil || resources == nil {
 		return nil, invalid

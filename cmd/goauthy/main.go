@@ -343,15 +343,24 @@ func run() (err error) {
 		}
 	}
 	clientID := env("GOAUTHY_BOOTSTRAP_CLIENT_ID", "goauthy-dev")
-	dcrTables, err := oauth.ParseDCRTablePolicy(os.Getenv("GOAUTHY_DCR_USER_TABLE_ID"), os.Getenv("GOAUTHY_DCR_RESOURCE_USER_TABLES"), allowedResources)
+	dynamicCatalog, err := oauth.ParseDynamicClientResources(os.Getenv("GOAUTHY_DYNAMIC_CLIENT_RESOURCES"), allowedResources)
 	if err != nil {
 		return err
 	}
-	dcrResources, err := oauth.ParseDCRAllowedResources(os.Getenv("GOAUTHY_DCR_ALLOWED_RESOURCES"), allowedResources)
+	dcrResources, err := oauth.ParseDCRAllowedResources(os.Getenv("GOAUTHY_DCR_ALLOWED_RESOURCES"), dynamicCatalog)
 	if err != nil {
 		return err
 	}
-	cimdPolicy, err := oauth.ParseCIMDPolicy(os.Getenv("GOAUTHY_CIMD_ALLOWED_RESOURCES"), os.Getenv("GOAUTHY_CIMD_ALLOWED_SCOPES"), allowedResources)
+	// Without an explicit DCR list, table mappings supply legacy audience defaults.
+	tableResources := allowedResources
+	if dcrResources != nil {
+		tableResources = dynamicCatalog
+	}
+	dcrTables, err := oauth.ParseDCRTablePolicy(os.Getenv("GOAUTHY_DCR_USER_TABLE_ID"), os.Getenv("GOAUTHY_DCR_RESOURCE_USER_TABLES"), tableResources)
+	if err != nil {
+		return err
+	}
+	cimdPolicy, err := oauth.ParseCIMDPolicy(os.Getenv("GOAUTHY_CIMD_ALLOWED_RESOURCES"), os.Getenv("GOAUTHY_CIMD_ALLOWED_SCOPES"), dynamicCatalog)
 	if err != nil {
 		return err
 	}

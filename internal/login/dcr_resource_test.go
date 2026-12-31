@@ -43,6 +43,10 @@ func testDCRAdminCallback(t *testing.T, enableCIMD bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	bootstrap := []string{root, resource}
+	if enableCIMD {
+		bootstrap = []string{root}
+	}
 	resources := []string{root, resource}
 	cfg := oauth.OIDCConfig{
 		Issuer: h.issuer, DCRAllowedResources: resources, DynamicClientScopePolicy: policy,
@@ -58,7 +62,7 @@ func testDCRAdminCallback(t *testing.T, enableCIMD bool) {
 			t.Fatal(err)
 		}
 	}
-	h.oauth, err = oauth.NewServerWithOIDC(ctx, db, []byte(strings.Repeat("x", 32)), "browser-client", "0123456789abcdef", "http://localhost/callback", resources, cfg)
+	h.oauth, err = oauth.NewServerWithOIDC(ctx, db, []byte(strings.Repeat("x", 32)), "browser-client", "0123456789abcdef", "http://localhost/callback", bootstrap, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}

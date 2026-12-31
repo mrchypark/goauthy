@@ -289,14 +289,19 @@ func TestCIMDMCPCodeAndRefresh(t *testing.T) {
 	const root = "https://gateway.example.test"
 	const mcp = root + "/mcp"
 	const scopes = "openid profile email goauthy.read offline_access"
-	policy, err := ParseCIMDPolicy(`["https://gateway.example.test","https://gateway.example.test/mcp"]`, scopes, []string{root, mcp})
+	bootstrap := []string{root}
+	catalog, err := ParseDynamicClientResources(`["https://gateway.example.test/mcp"]`, bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := ParseCIMDPolicy(`["https://gateway.example.test","https://gateway.example.test/mcp"]`, scopes, catalog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	resolver := &fakeCIMDResolver{metadata: cimd.Metadata{ID: clientID, Name: "MCP", RedirectURIs: []string{redirect}, GrantTypes: []string{"authorization_code", "refresh_token"}}}
 	db := oauthTestDB(t)
 	key := oidcTestKey(t)
-	server, err := NewServerWithOIDC(t.Context(), db, randomSecret(t), testClientID, testClientSecret, testRedirectURI, []string{root, mcp}, OIDCConfig{Issuer: oidcTestIssuer, LoadSigningKey: func(context.Context) (oidc.SigningKey, error) { return key, nil }, CIMD: resolver, CIMDPolicy: policy})
+	server, err := NewServerWithOIDC(t.Context(), db, randomSecret(t), testClientID, testClientSecret, testRedirectURI, bootstrap, OIDCConfig{Issuer: oidcTestIssuer, LoadSigningKey: func(context.Context) (oidc.SigningKey, error) { return key, nil }, CIMD: resolver, CIMDPolicy: policy})
 	if err != nil {
 		t.Fatal(err)
 	}

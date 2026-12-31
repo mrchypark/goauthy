@@ -1147,6 +1147,20 @@ func (s *Server) applyTokenResourceIndicator(request fosite.AccessRequester, for
 			}
 		}
 	}
+	// Recheck the original DCR binding even when a client omits resource
+	// during code redemption or refresh after a policy change.
+	browserGrant := request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token")
+	if browserGrant && s.oidc != nil && dcr.IsRegisteredClient(request.GetClient()) {
+		for _, target := range request.GetRequestedAudience() {
+			_, bootstrap := s.allowedResources[target]
+			if s.oidc.DCRAllowedResources == nil && bootstrap {
+				continue
+			}
+			if !s.oidc.dcrResourceAllowed(target) || !containsExact(request.GetClient().GetAudience(), target) {
+				return errInvalidTarget
+			}
+		}
+	}
 	resources, hasResource := form["resource"]
 	if len(form["audience"]) != 0 {
 		return fosite.ErrInvalidRequest.WithHint("audience is not accepted; use resource at authorization or client_credentials token requests.")
@@ -1159,7 +1173,6 @@ func (s *Server) applyTokenResourceIndicator(request fosite.AccessRequester, for
 	}
 	// MCP clients can repeat the resource already bound to their code.
 	// Fosite restores the requested audience from the original grant.
-	browserGrant := request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token")
 	if browserGrant && isEphemeralClient(request.GetClient()) && len(resources) == 1 && request.GetRequestedAudience().ExactOne(resources[0]) && containsExact(request.GetClient().GetAudience(), resources[0]) {
 		return nil
 	}
@@ -1203,29 +1216,29 @@ func (s *Server) applyResourceAudience(request fosite.Requester, resources []str
 	if !validResourceURL(resource) {
 		return errInvalidTarget.WithHint("resource must be an absolute HTTPS URL without userinfo, query, or fragment.")
 	}
-	if s.oidc != nil && s.oidc.DCRAllowedResources != nil && dcr.IsRegisteredClient(request.GetClient()) && !s.oidc.dcrResourceAllowed(resource) {
-		return errInvalidTarget.WithHint("resource is not allowed for this dynamic client.")
+	_, allowed := s.allowedResources[resource]
+	if s.oidc != nil && s.oidc.DCRAllowedResources != nil && dcr.IsRegisteredClient(request.GetClient()) {
+		if !s.oidc.dcrResourceAllowed(resource) {
+			return errInvalidTarget.WithHint("resource is not allowed for this dynamic client.")
+		}
+		// Only browser authorizations can select a dynamic-only target.
+		// Device and machine grants still require the original server list.
+		if _, browser := request.(fosite.AuthorizeRequester); browser && containsExact(request.GetClient().GetAudience(), resource) {
+			allowed = true
+		}
 	}
 	if client, ok := request.GetClient().(*clients.Client); ok && !containsExact(client.GetAudience(), resource) {
 		return errInvalidTarget.WithHint("resource is not allowed for this OAuth client.")
 	}
-	ephemeralResource := false
 	if ephemeral, ok := request.GetClient().(*ephemeralClient); ok {
 		if ephemeral.metadata.AllowedResourcesPresent || ephemeral.metadata.AllowedResources != nil {
-			if !containsExact(ephemeral.metadata.AllowedResources, resource) {
-				return errInvalidTarget.WithHint("resource is not allowed for this OAuth client.")
-			}
-			ephemeralResource = true
-		} else if !s.ephemeralDangerAllowUnvalidatedResource {
-			return errInvalidTarget.WithHint("resource is not allowed for this OAuth client.")
+			allowed = containsExact(ephemeral.metadata.AllowedResources, resource)
 		} else {
-			ephemeralResource = true
+			allowed = s.ephemeralDangerAllowUnvalidatedResource
 		}
 	}
-	if !ephemeralResource {
-		if _, allowed := s.allowedResources[resource]; !allowed {
-			return errInvalidTarget.WithHint("resource is not allowed for this OAuth client.")
-		}
+	if !allowed {
+		return errInvalidTarget.WithHint("resource is not allowed for this OAuth client.")
 	}
 	request.SetRequestedAudience(fosite.Arguments{resource})
 	request.GrantAudience(resource)

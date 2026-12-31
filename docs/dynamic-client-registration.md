@@ -33,21 +33,20 @@ For [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591#section-2) code clients, o
 
 ## MCP resources with global accounts
 
-**Existing Connections deployments** — If GoAuthy has pinned the bootstrap client for `GOAUTHY_CONNECTIONS_RESOURCE`, keep its audience list unchanged. Adding a new bootstrap resource conflicts with the stored policy and can prevent startup. Use the examples below for a new deployment or for identifiers already in the pinned list. See [issue #314](https://github.com/mrchypark/goauthy/issues/314).
+**Existing Connections deployments** — Keep `GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES` and `GOAUTHY_CONNECTIONS_RESOURCE` unchanged. If a previous rollout failed with a bootstrap revision conflict, restore the original pinned values first. Keep the database and the policy row intact.
 
-Set `GOAUTHY_DCR_ALLOWED_RESOURCES` to a JSON array of unique HTTPS resource URLs. Each URL must also appear in `GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES`. Keep the existing entries in the server allowlist. Apply the same configuration to every replica.
+Use `GOAUTHY_DYNAMIC_CLIENT_RESOURCES` to declare additional HTTPS identifiers for DCR browser flows and CIMD. This list extends the set of URLs that administrators can select. It does not grant access by itself. Keep every URL unique across both lists. Existing deployments can leave this variable unset.
 
-```sh
-GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES='["https://api.example.com/grant"]'
-GOAUTHY_DCR_ALLOWED_RESOURCES='["https://api.example.com/grant"]'
-```
-
-If a gateway serves both the root resource and an MCP endpoint, list both identifiers explicitly. Keep unrelated bootstrap resources out of the DCR list.
+For example, if the bootstrap list already contains `https://gw.example.com`, add the following settings to permit both the root and the MCP endpoint for DCR. Preserve any other DCR resources you still need.
 
 ```sh
-GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES='["https://api.example.com/grant","https://gw.example.com","https://gw.example.com/mcp"]'
+GOAUTHY_DYNAMIC_CLIENT_RESOURCES='["https://gw.example.com/mcp"]'
 GOAUTHY_DCR_ALLOWED_RESOURCES='["https://gw.example.com","https://gw.example.com/mcp"]'
 ```
+
+If neither URL is in the bootstrap list, include both in `GOAUTHY_DYNAMIC_CLIENT_RESOURCES`. If both are already there, omit the additional list. Configure all replicas alike. Upgrade the binaries before adding the new settings. Remove the new URLs from DCR, table mappings and CIMD before rolling back to an older binary.
+
+Each explicit DCR or CIMD list must contain only URLs in the combined set. To map a new dynamic resource to a service table, include it in `GOAUTHY_DCR_ALLOWED_RESOURCES` and `GOAUTHY_DCR_RESOURCE_USER_TABLES`. Additional resources do not expand bootstrap, managed, device, client credentials or token exchange audiences.
 
 Publish `https://gw.example.com/mcp` as the resource at `/.well-known/oauth-protected-resource/mcp`. Preserve that path at the gateway. With these settings, the JWT audience array includes the client ID and the requested resource. Requesting the MCP resource does not add the gateway root. A code or refresh token bound to the MCP resource cannot switch to the gateway root during token exchange.
 
@@ -63,16 +62,16 @@ An explicit `[]` disables DCR resource selection without disabling registration.
 
 CIMD is off by default. You can enable it alongside DCR. The OAuth and OpenID discovery documents advertise the same scopes and issuer identification support. They advertise `client_id_metadata_document_supported` only when the CIMD resolver is enabled. The `registration_endpoint` depends only on DCR configuration.
 
-For a public client that uses an HTTPS metadata URL as its client ID, configure every replica with the same policy. Keep existing bootstrap resources and DCR settings. This example permits the MCP resource only for CIMD clients.
+For a public client that uses an HTTPS metadata URL as its client ID, configure every replica with the same policy. Keep existing bootstrap resources and DCR settings. This example assumes the MCP URL is absent from the bootstrap list. If you already declared it in the DCR example, reuse that setting.
 
 ```sh
-GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES='["https://gw.example.com","https://gw.example.com/mcp"]'
+GOAUTHY_DYNAMIC_CLIENT_RESOURCES='["https://gw.example.com/mcp"]'
 GOAUTHY_CIMD_ENABLED=true
 GOAUTHY_CIMD_ALLOWED_RESOURCES='["https://gw.example.com/mcp"]'
 GOAUTHY_CIMD_ALLOWED_SCOPES='openid profile email goauthy.read offline_access'
 ```
 
-- Each configured resource must be a unique HTTPS URL in the bootstrap list. A document without `allowed_resources` can use the configured list. A document with its own list can use only the intersection. An explicit empty list denies all resource indicators. With no server list, the existing document policy applies. Leave the unvalidated-resource override disabled.
+- Each configured resource must be a unique HTTPS URL in the combined set. A document without `allowed_resources` can use the configured list. A document with its own list can use only the intersection. An explicit empty list denies all resource indicators. With no server list, the existing document policy applies. Leave the unvalidated-resource override disabled.
 - The example lists every supported CIMD scope. Choose the smallest set necessary. A document without `scope` inherits the configured list of permitted scopes. The client still requests scopes at authorization. Without a scope setting, GoAuthy allows only explicitly declared `openid` and `goauthy.read`.
 - Use an authorization code with PKCE S256 and a same-origin HTTPS redirect URI. GoAuthy validates optional HTTPS `client_uri` and `logo_uri` values without fetching or displaying them. The document must use a public client with no token endpoint authentication.
 - To enable refresh, include `refresh_token` alongside `authorization_code` in the document and enable `offline_access` in the server policy. The authorization must grant `offline_access`. Store the new refresh token after each rotation.
