@@ -61,6 +61,16 @@ func TestDarkLogoVariantLifecycleAndFallbackIsolation(t *testing.T) {
 		t.Fatalf("unexpected inherit brand URLs: %+v", inheritBrand)
 	}
 
+	cimdBrand, err := themes.Brand(ctx, logos, "https://antigravity.google/oauth/client-metadata.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(cimdBrand.LogoURL, "/auth/v1/branding/logo?updated=") ||
+		!strings.HasPrefix(cimdBrand.LogoDarkURL, "/auth/v1/branding/logo?variant=dark&updated=") ||
+		!strings.HasPrefix(cimdBrand.ThemeURL, "/auth/v1/branding/theme/") {
+		t.Fatalf("unexpected CIMD global fallback brand URLs: %+v", cimdBrand)
+	}
+
 	// Client with custom light logo must NOT inherit global dark logo.
 	customLightBrand, err := themes.Brand(ctx, logos, "client-custom-light")
 	if err != nil {

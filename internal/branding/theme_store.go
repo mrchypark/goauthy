@@ -46,6 +46,12 @@ func (s *ThemeStore) GetGlobal(ctx context.Context) (Theme, error) {
 }
 
 func (s *ThemeStore) get(ctx context.Context, clientID string, fallback, global, inspectLegacy bool) (Theme, error) {
+	if !global && !validClientID(clientID) {
+		if fallback {
+			return s.GetGlobal(ctx)
+		}
+		return DefaultTheme(GlobalBrandID), nil
+	}
 	query := `SELECT client_id,version,document_json FROM client_themes WHERE client_id=?`
 	args := []any{clientID}
 	if global {
@@ -414,7 +420,7 @@ func (s *ThemeStore) deleteAuthorized(ctx context.Context, clientID string, keys
 func stylesheetURLFor(clientID string, theme Theme) string {
 	digest := sha256.Sum256([]byte(theme.CSS()))
 	version := binary.BigEndian.Uint64(digest[:8]) & ((1 << 63) - 1)
-	if clientID == "" {
+	if clientID == "" || !validClientID(clientID) {
 		return "/auth/v1/branding/theme/" + strconv.FormatUint(version, 10)
 	}
 	return "/auth/v1/theme/" + url.PathEscape(clientID) + "/" + strconv.FormatUint(version, 10)

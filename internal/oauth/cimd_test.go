@@ -495,3 +495,47 @@ func TestCIMDUserInfoUsesPersistedGrantSnapshotAfterCacheEviction(t *testing.T) 
 	}
 	assertUserInfoUnauthorized(t, server, userInfoRequest(http.MethodGet, issued.AccessToken, nil))
 }
+
+func TestCIMDOmittedScopeDefaultsToEffectiveAllowedScopes(t *testing.T) {
+	t.Parallel()
+	const clientID = "https://client.example.test/metadata"
+	const redirect = "https://client.example.test/callback"
+	const root = "https://gateway.example.test"
+	const mcp = root + "/mcp"
+	const scopes = "openid profile email goauthy.read offline_access"
+	bootstrap := []string{root}
+	catalog, err := ParseDynamicClientResources(`["https://gateway.example.test/mcp"]`, bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := ParseCIMDPolicy(`["https://gateway.example.test","https://gateway.example.test/mcp"]`, scopes, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := &fakeCIMDResolver{metadata: cimd.Metadata{ID: clientID, Name: "Omitted Scope MCP", RedirectURIs: []string{redirect}, GrantTypes: []string{"authorization_code", "refresh_token"}}}
+	db := oauthTestDB(t)
+	key := oidcTestKey(t)
+	server, err := NewServerWithOIDC(t.Context(), db, randomSecret(t), testClientID, testClientSecret, testRedirectURI, bootstrap, OIDCConfig{
+		Issuer:         oidcTestIssuer,
+		LoadSigningKey: func(context.Context) (oidc.SigningKey, error) { return key, nil },
+		CIMD:           resolver,
+		CIMDPolicy:     policy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := strings.Repeat("v", 43)
+	q := oidcAuthorizationValues(verifier, strings.Repeat("n", 32))
+	q.Set("resource", mcp)
+	q.Set("redirect_uri", redirect)
+	q.Set("client_id", clientID)
+	q.Del("scope")
+
+	req, err := server.parseAuthorizationRequest(httptest.NewRequest(http.MethodGet, "/oidc/authorize?"+q.Encode(), nil))
+	if err != nil {
+		t.Fatalf("parseAuthorizationRequest without scope failed: %v", err)
+	}
+	if got := strings.Join(req.GetRequestedScopes(), " "); got != scopes {
+		t.Fatalf("defaulted scopes = %q, want %q", got, scopes)
+	}
+}

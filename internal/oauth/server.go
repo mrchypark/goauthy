@@ -1436,7 +1436,8 @@ func (s *Server) parseAuthorizationRequest(r *http.Request) (fosite.AuthorizeReq
 			r.Form.Set("scope", strings.Join(policy.Default, " "))
 		}
 	}
-	if _, provided := r.Form["scope"]; !provided {
+	_, scopeProvided := r.Form["scope"]
+	if !scopeProvided {
 		clientID := r.Form.Get("client_id")
 		managed := false
 		if s.store.managedClients != nil {
@@ -1485,6 +1486,11 @@ func (s *Server) parseAuthorizationRequest(r *http.Request) (fosite.AuthorizeReq
 			class = "savepoint_unavailable"
 		}
 		log.Printf("oauth authorization client lookup failed class=%s", class)
+	}
+	if !scopeProvided && r.Form.Get("scope") == "" && clientErr == nil {
+		if ec, ok := client.(*ephemeralClient); ok && len(ec.GetScopes()) != 0 {
+			r.Form.Set("scope", strings.Join(ec.GetScopes(), " "))
+		}
 	}
 	redirectURI := r.Form.Get("redirect_uri")
 	if redirectURI == "" {

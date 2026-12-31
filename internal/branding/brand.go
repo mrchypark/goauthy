@@ -113,22 +113,23 @@ func buildBrand(global, effective Theme, clientID string, meta brandAssetTimesta
 		Name:     name,
 		ThemeURL: stylesheetURLFor(clientID, effective),
 	}
+	useGlobal := clientID == "" || !validClientID(clientID)
 	if meta.hasLight {
-		if clientID == "" {
+		if useGlobal {
 			brand.LogoURL = "/auth/v1/branding/logo?updated=" + strconv.FormatInt(meta.lightUpdated, 10)
 		} else {
 			brand.LogoURL = "/auth/v1/clients/" + url.PathEscape(clientID) + "/logo?updated=" + strconv.FormatInt(meta.lightUpdated, 10)
 		}
 	}
 	if meta.hasDark {
-		if clientID == "" {
+		if useGlobal {
 			brand.LogoDarkURL = "/auth/v1/branding/logo?variant=dark&updated=" + strconv.FormatInt(meta.darkUpdated, 10)
 		} else {
 			brand.LogoDarkURL = "/auth/v1/clients/" + url.PathEscape(clientID) + "/logo?variant=dark&updated=" + strconv.FormatInt(meta.darkUpdated, 10)
 		}
 	}
 	if meta.hasFavicon {
-		if clientID == "" {
+		if useGlobal {
 			brand.FaviconURL = "/auth/v1/branding/favicon?updated=" + strconv.FormatInt(meta.faviconUpdated, 10)
 		} else {
 			brand.FaviconURL = "/auth/v1/clients/" + url.PathEscape(clientID) + "/favicon?updated=" + strconv.FormatInt(meta.faviconUpdated, 10)

@@ -6,7 +6,6 @@ import (
 	"github.com/mrchypark/goauthy/internal/clients"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
-	"net/url"
 	"reflect"
 	"strconv"
 	"strings"
@@ -165,14 +164,14 @@ func TestThemeStylesheetURLTracksEffectiveFallback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	clientID := "client/with?path"
+	clientID := "fallback-client"
 	first, err := store.StylesheetURL(ctx, clientID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	parts := strings.Split(first, "/")
-	if len(parts) != 6 || parts[4] != url.PathEscape(clientID) {
-		t.Fatalf("unsafe stylesheet URL %q", first)
+	if len(parts) != 6 || parts[4] != clientID {
+		t.Fatalf("unexpected stylesheet URL %q", first)
 	}
 	if _, err := strconv.ParseInt(parts[5], 10, 64); err != nil {
 		t.Fatal(err)
@@ -186,6 +185,26 @@ func TestThemeStylesheetURLTracksEffectiveFallback(t *testing.T) {
 	second, err := store.StylesheetURL(ctx, clientID)
 	if err != nil || first == second {
 		t.Fatalf("global update kept stale CSS URL: %v", err)
+	}
+	for _, invalidID := range []string{"https://client.example/oauth/client-metadata.json", "client/with?path"} {
+		urlCSS, err := store.StylesheetURL(ctx, invalidID)
+		if err != nil {
+			t.Fatalf("StylesheetURL(%q) err=%v", invalidID, err)
+		}
+		if !strings.HasPrefix(urlCSS, "/auth/v1/branding/theme/") || strings.Contains(urlCSS, "%2F") {
+			t.Fatalf("non-standard clientID %q produced unsafe stylesheet URL %q", invalidID, urlCSS)
+		}
+		// Must track global updates as well.
+		if err := store.DeleteGlobalAuthorized(ctx, keys, nil); err != nil {
+			t.Fatal(err)
+		}
+		reverted, err := store.StylesheetURL(ctx, invalidID)
+		if err != nil || reverted == urlCSS {
+			t.Fatalf("global delete kept stale CSS URL for %q: before=%q after=%q err=%v", invalidID, urlCSS, reverted, err)
+		}
+		if err := store.PutGlobalAuthorized(ctx, global, keys, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := store.DeleteGlobalAuthorized(ctx, keys, nil); err != nil {
 		t.Fatal(err)

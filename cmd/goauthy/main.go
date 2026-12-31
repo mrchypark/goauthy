@@ -1214,14 +1214,25 @@ func run() (err error) {
 		if !errors.Is(err, clients.ErrNotFound) {
 			return "", err
 		}
-		if dynamicClientStore == nil {
-			return "", nil
+		if dynamicClientStore != nil {
+			name, err := dynamicClientStore.GetClientName(ctx, id)
+			if err == nil {
+				return name, nil
+			}
+			if !errors.Is(err, fosite.ErrNotFound) {
+				return "", err
+			}
 		}
-		name, err := dynamicClientStore.GetClientName(ctx, id)
-		if errors.Is(err, fosite.ErrNotFound) {
-			return "", nil
+		if cimdResolver != nil {
+			meta, cimdErr := cimdResolver.Lookup(ctx, id)
+			if cimdErr == nil {
+				return strings.TrimSpace(meta.Name), nil
+			}
+			if !errors.Is(cimdErr, cimd.ErrNotFound) {
+				return "", cimdErr
+			}
 		}
-		return name, err
+		return "", nil
 	})
 	loginHandler.SetOnPasswordExpired(expiredRecovery)
 	if passkeyService != nil {
