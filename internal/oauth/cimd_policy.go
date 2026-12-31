@@ -17,8 +17,8 @@ type CIMDPolicy struct {
 	scopes    []string
 }
 
-func ParseCIMDPolicy(resources, scopes string, bootstrap []string) (CIMDPolicy, error) {
-	list, err := parseAllowedResources(resources, bootstrap, "GOAUTHY_CIMD_ALLOWED_RESOURCES")
+func ParseCIMDPolicy(resources, scopes string, catalog []string) (CIMDPolicy, error) {
+	list, err := parseAllowedResources(resources, catalog, "GOAUTHY_CIMD_ALLOWED_RESOURCES")
 	if err != nil {
 		return CIMDPolicy{}, err
 	}

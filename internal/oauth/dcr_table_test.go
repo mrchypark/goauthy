@@ -160,7 +160,7 @@ func TestDCRGlobalBrowserResourceBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 	server.oidc = &OIDCConfig{DCRAllowedResources: resources}
-	server.allowedResources = map[string]struct{}{root: {}, resource: {}, other: {}}
+	server.allowedResources = map[string]struct{}{root: {}, other: {}}
 	store := dcr.NewStore(db, dcr.Config{BrowserResources: server.oidc.dcrBrowserResources()})
 	server.store.dynamicClients = store
 	reg, err := store.Create(ctx, dcr.CreateRequest{ClientID: "mcp-client", RedirectURIs: []string{"https://client.example/cb"}, GrantTypes: []string{"authorization_code", "refresh_token"}, ResponseTypes: []string{"code"}, Scopes: []string{"goauthy.read", "offline_access"}, TokenEndpointAuthMethod: dcr.TokenEndpointAuthNone, Name: "MCP"})
@@ -185,6 +185,13 @@ func TestDCRGlobalBrowserResourceBinding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if err := server.validateDeviceResource(ctx, token.Client, resource); err == nil {
+		t.Fatal("device acquired dynamic-only target")
+	}
+	token.GrantTypes = fosite.Arguments{"client_credentials"}
+	if err := server.applyTokenResourceIndicator(token, url.Values{"resource": {resource}}); err == nil {
+		t.Fatal("machine acquired dynamic-only target")
+	}
 	for _, grant := range []string{"authorization_code", "refresh_token"} {
 		token.GrantTypes = fosite.Arguments{grant}
 		token.SetRequestedAudience(fosite.Arguments{resource})
@@ -196,9 +203,49 @@ func TestDCRGlobalBrowserResourceBinding(t *testing.T) {
 				t.Fatal("invalid resource accepted")
 			}
 		}
+		if err := server.applyTokenResourceIndicator(token, nil); err != nil {
+			t.Fatal(err)
+		}
+		server.oidc.DCRAllowedResources = []string{root}
+		if server.applyTokenResourceIndicator(token, nil) == nil {
+			t.Fatal("removed resource accepted when omitted at token endpoint")
+		}
+		server.oidc.DCRAllowedResources = resources
 		token.SetRequestedAudience(nil)
 		if server.applyTokenResourceIndicator(token, url.Values{"resource": {resource}}) == nil {
 			t.Fatal("added resource at token exchange")
 		}
+	}
+}
+
+func TestDynamicClientResourceCatalog(t *testing.T) {
+	const root = "https://gw.example"
+	const mcp = root + "/mcp"
+	bootstrap := []string{root}
+	for _, raw := range []string{"", "[]"} {
+		catalog, err := ParseDynamicClientResources(raw, bootstrap)
+		if err != nil || len(catalog) != 1 || catalog[0] != root {
+			t.Fatalf("legacy catalog: %v", err)
+		}
+	}
+	for _, raw := range []string{"null", "{}", `["http://gw.example"]`, `["https://gw.example"]`, `["https://gw.example/mcp","https://gw.example/mcp"]`, `["https://gw.example/mcp#x"]`, `["https://gw.example/mcp?q=1"]`} {
+		if _, err := ParseDynamicClientResources(raw, bootstrap); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
+	}
+	const extra = `["https://gw.example/mcp"]`
+	catalog, err := ParseDynamicClientResources(extra, bootstrap)
+	if err != nil || len(catalog) != 2 || catalog[1] != mcp {
+		t.Fatal("missing resource", err)
+	}
+	if _, err := ParseDCRAllowedResources(extra, bootstrap); err == nil {
+		t.Fatal("DCR resource admitted without extension")
+	}
+	if _, err := ParseCIMDPolicy(extra, "", bootstrap); err == nil {
+		t.Fatal("CIMD resource admitted without extension")
+	}
+	catalog[0] = "changed"
+	if bootstrap[0] != root {
+		t.Fatal("catalog aliases bootstrap resources")
 	}
 }
