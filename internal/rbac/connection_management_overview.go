@@ -109,6 +109,22 @@ func (h *Handler) connectionOverviewProjection(ctx context.Context, owner string
 		ID: connection.ID, CollectionID: connection.CollectionID, OwnerSubject: owner,
 		Revision: connection.Revision, Generation: connection.Generation, Name: name, Uses: projectedUses,
 	}
+	if definition.AuthMethod == "api_key" {
+		if !definition.Enabled {
+			return item, nil
+		}
+		status, err := h.saasCredentials.APIKeyStatus(ctx, owner, definition.ID, connection.ID, authority)
+		if err != nil {
+			// Keep the aggregate overview available if the collection is disabled
+			// or a bound API-key provider was disabled/deleted.
+			if errors.Is(err, saas.ErrCredentialNotFound) {
+				return item, nil
+			}
+			return connectionOverviewConnection{}, err
+		}
+		item.APIKey = &connectionOverviewAPIKey{Registered: status.Registered, Version: status.Version}
+		return item, nil
+	}
 	if definition.AuthMethod != "oauth2" {
 		return item, nil
 	}
@@ -176,7 +192,13 @@ type connectionOverviewConnection struct {
 	Generation   string                       `json:"generation,omitempty"`
 	Name         string                       `json:"name"`
 	OAuth2       *connectionOverviewOAuth2    `json:"oauth2"`
+	APIKey       *connectionOverviewAPIKey    `json:"api_key,omitempty"`
 	Uses         []connectionOverviewUseGrant `json:"uses"`
+}
+
+type connectionOverviewAPIKey struct {
+	Registered bool  `json:"registered"`
+	Version    int64 `json:"version"`
 }
 
 type connectionOverviewUseGrant struct {
