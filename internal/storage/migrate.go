@@ -438,6 +438,15 @@ func migrateSchemaV141(ctx context.Context, db Database) error {
 			expires_at_unix_ms INTEGER NOT NULL CHECK (expires_at_unix_ms > 0)
 		) STRICT`},
 		{SQL: `CREATE INDEX IF NOT EXISTS oauth_client_assertion_jtis_expiry ON oauth_client_assertion_jtis(expires_at_unix_ms)`},
+		{SQL: `CREATE TABLE IF NOT EXISTS cimd_client_documents (
+			client_id TEXT NOT NULL CHECK (length(client_id) BETWEEN 1 AND 2048),
+			policy_digest TEXT NOT NULL CHECK (length(policy_digest) = 43),
+			metadata_json TEXT NOT NULL CHECK (length(metadata_json) BETWEEN 2 AND 8192 AND json_valid(metadata_json)),
+			metadata_digest TEXT NOT NULL CHECK (length(metadata_digest) = 43),
+			fetched_at_unix_ms INTEGER NOT NULL CHECK (fetched_at_unix_ms >= 0),
+			expires_at_unix_ms INTEGER NOT NULL CHECK (expires_at_unix_ms > fetched_at_unix_ms),
+			PRIMARY KEY (client_id, policy_digest)
+		) STRICT`},
 		{SQL: `CREATE TABLE cimd_client_documents_v141 (
 			client_id TEXT NOT NULL CHECK (length(client_id) BETWEEN 1 AND 2048),
 			policy_digest TEXT NOT NULL CHECK (length(policy_digest) = 43),
@@ -450,7 +459,18 @@ func migrateSchemaV141(ctx context.Context, db Database) error {
 		{SQL: `INSERT INTO cimd_client_documents_v141(client_id,policy_digest,metadata_json,metadata_digest,fetched_at_unix_ms,expires_at_unix_ms)
 			SELECT client_id,policy_digest,metadata_json,metadata_digest,fetched_at_unix_ms,expires_at_unix_ms FROM cimd_client_documents`},
 		{SQL: `DROP TABLE cimd_client_documents`},
-		{SQL: `ALTER TABLE cimd_client_documents_v141 RENAME TO cimd_client_documents`},
+		{SQL: `CREATE TABLE cimd_client_documents (
+			client_id TEXT NOT NULL CHECK (length(client_id) BETWEEN 1 AND 2048),
+			policy_digest TEXT NOT NULL CHECK (length(policy_digest) = 43),
+			metadata_json TEXT NOT NULL CHECK (length(metadata_json) BETWEEN 2 AND 32768 AND json_valid(metadata_json)),
+			metadata_digest TEXT NOT NULL CHECK (length(metadata_digest) = 43),
+			fetched_at_unix_ms INTEGER NOT NULL CHECK (fetched_at_unix_ms >= 0),
+			expires_at_unix_ms INTEGER NOT NULL CHECK (expires_at_unix_ms > fetched_at_unix_ms),
+			PRIMARY KEY (client_id, policy_digest)
+		) STRICT`},
+		{SQL: `INSERT INTO cimd_client_documents(client_id,policy_digest,metadata_json,metadata_digest,fetched_at_unix_ms,expires_at_unix_ms)
+			SELECT client_id,policy_digest,metadata_json,metadata_digest,fetched_at_unix_ms,expires_at_unix_ms FROM cimd_client_documents_v141`},
+		{SQL: `DROP TABLE cimd_client_documents_v141`},
 		{SQL: `CREATE INDEX IF NOT EXISTS cimd_client_documents_expiry ON cimd_client_documents(expires_at_unix_ms)`},
 		{SQL: `INSERT INTO goauthy_schema_migrations(version) VALUES(141)`},
 	}})
