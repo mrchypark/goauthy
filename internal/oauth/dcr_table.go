@@ -71,10 +71,14 @@ func (s *Server) authorizationTable(r fosite.AuthorizeRequester) string {
 // ParseDCRAllowedResources distinguishes an unset policy (preserve the
 // resource mappings used by v0.8.18) from an explicit empty allowlist.
 func ParseDCRAllowedResources(raw string, allowed []string) ([]string, error) {
+	return parseAllowedResources(raw, allowed, "GOAUTHY_DCR_ALLOWED_RESOURCES")
+}
+
+func parseAllowedResources(raw string, allowed []string, name string) ([]string, error) {
 	if raw == "" {
 		return nil, nil
 	}
-	invalid := errors.New("GOAUTHY_DCR_ALLOWED_RESOURCES must be a JSON array of unique HTTPS URLs in GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES")
+	invalid := errors.New(name + " must be a JSON array of unique HTTPS URLs in GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES")
 	var resources []string
 	if err := json.Unmarshal([]byte(raw), &resources); err != nil || resources == nil {
 		return nil, invalid

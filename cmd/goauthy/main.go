@@ -351,6 +351,10 @@ func run() (err error) {
 	if err != nil {
 		return err
 	}
+	cimdPolicy, err := oauth.ParseCIMDPolicy(os.Getenv("GOAUTHY_CIMD_ALLOWED_RESOURCES"), os.Getenv("GOAUTHY_CIMD_ALLOWED_SCOPES"), allowedResources)
+	if err != nil {
+		return err
+	}
 	var registrationHandler http.Handler
 	var dynamicClientStore *dcr.Store
 	if registrationToken != "" || dcrAnonymous {
@@ -796,7 +800,7 @@ func run() (err error) {
 				prefix = *policy.RestrictGroupPrefix
 			}
 			return oauth.ClientGroupPolicy{Managed: true, Prefix: prefix, Revision: policy.Revision}, nil
-		}, BrowserSessionIdleTimeout: idleTimeout, ClientCredentialsTokenLifespan: clientCredentialsTokenLifetime, ClientCredentialsMapSub: clientCredentialsMapSub, BootstrapForceMFA: bootstrapForceMFA, ConnectionUseResource: connectionsResource, RFC8252LoopbackRedirects: loopbackRedirects, CIMD: cimdResolver,
+		}, BrowserSessionIdleTimeout: idleTimeout, ClientCredentialsTokenLifespan: clientCredentialsTokenLifetime, ClientCredentialsMapSub: clientCredentialsMapSub, BootstrapForceMFA: bootstrapForceMFA, ConnectionUseResource: connectionsResource, RFC8252LoopbackRedirects: loopbackRedirects, CIMD: cimdResolver, CIMDPolicy: cimdPolicy,
 			BackChannelLogoutURI: backchannelURI, BackChannelLogoutAllowPrivate: allowPrivateBackchannel, BackChannelLogoutAllowHTTP: allowHTTPBackchannel},
 	)
 	if err != nil {

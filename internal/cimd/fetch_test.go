@@ -181,7 +181,7 @@ func TestDecodeMetadataStrictAndOptionalDefaults(t *testing.T) {
 		[]byte(`{"client_id":"https://other.example/client.json","redirect_uris":["https://metadata.example/callback"]}`),
 		[]byte(`{"client_id":"https://metadata.example/client.json","redirect_uris":["https://other.example/callback"]}`),
 		[]byte(`{"client_id":"https://metadata.example/client.json","redirect_uris":["https://metadata.example/callback"],"grant_types":["client_credentials"]}`),
-		[]byte(`{"client_id":"https://metadata.example/client.json","redirect_uris":["https://metadata.example/callback"],"grant_types":["authorization_code","refresh_token"]}`),
+		[]byte(`{"client_id":"https://metadata.example/client.json","redirect_uris":["https://metadata.example/callback"],"grant_types":["refresh_token"]}`),
 		[]byte(`{"client_id":"https://metadata.example/client.json","redirect_uris":["https://metadata.example:8443/callback"]}`),
 		[]byte(`{"client_id":"https://metadata.example/client.json","redirect_uris":["https://metadata.example/callback"],"jwks_uri":"https://metadata.example/jwks"}`),
 	} {
@@ -303,6 +303,11 @@ func TestCacheExpiryFixedClockAndDirectives(t *testing.T) {
 		ok   bool
 	}{
 		{http.Header{}, minCacheLifetime, true},
+		{http.Header{"Cache-Control": {"public, max-age=0, s-maxage=3600, stale-while-revalidate=3600"}, "Age": {"1135"}}, 2465 * time.Second, true},
+		{http.Header{"Cache-Control": {"s-maxage=60, max-age=3600"}, "Age": {"15"}}, 45 * time.Second, true},
+		{http.Header{"Cache-Control": {"s-maxage=0, max-age=3600"}}, 0, true},
+		{http.Header{"Cache-Control": {"s-maxage=12, s-maxage=30"}}, 0, false},
+		{http.Header{"Cache-Control": {"s-maxage=-1"}}, 0, false},
 		{http.Header{"Cache-Control": {"max-age=1"}}, minCacheLifetime, true},
 		{http.Header{"Cache-Control": {"max-age=999999999999"}}, maxCacheLifetime, true},
 		{http.Header{"Cache-Control": {"max-age=" + strconv.FormatInt(int64(^uint64(0)>>1), 10)}}, maxCacheLifetime, true},
@@ -422,3 +427,18 @@ func mustTarget(t *testing.T, raw string) target {
 }
 
 func errorsIs(err, target error) bool { return err == target }
+
+func TestCIMDPublicClientDisplayURLs(t *testing.T) {
+	target := mustTarget(t, testClientID)
+	const base = `{"client_id":"https://metadata.example/client.json","redirect_uris":["https://metadata.example/callback"],"response_types":["code"],"grant_types":["authorization_code","refresh_token"],"token_endpoint_auth_method":"none",`
+	doc := base + `"client_uri":"https://metadata.example","logo_uri":"https://metadata.example/images/logo.png"}`
+	m, err := decodeMetadata([]byte(doc), target)
+	if err != nil || !containsString(m.GrantTypes, "refresh_token") || m.AllowedResourcesPresent {
+		t.Fatalf("public client metadata: %v", err)
+	}
+	for _, field := range []string{`"scope":""`, `"client_uri":null`, `"client_uri":"javascript:alert(1)"`, `"logo_uri":"http://metadata.example/img"`, `"logo_uri":"https://user@metadata.example/img"`, `"logo_uri":[]`, `"other":"https://metadata.example"`} {
+		if _, err := decodeMetadata([]byte(base+field+"}"), target); err == nil {
+			t.Errorf("accepted %s", field)
+		}
+	}
+}

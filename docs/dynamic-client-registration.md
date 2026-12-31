@@ -33,6 +33,8 @@ For [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591#section-2) code clients, o
 
 ## MCP resources with global accounts
 
+**Existing Connections deployments** — If GoAuthy has pinned the bootstrap client for `GOAUTHY_CONNECTIONS_RESOURCE`, keep its audience list unchanged. Adding a new bootstrap resource conflicts with the stored policy and can prevent startup. Use the examples below for a new deployment or for identifiers already in the pinned list. See [issue #314](https://github.com/mrchypark/goauthy/issues/314).
+
 Set `GOAUTHY_DCR_ALLOWED_RESOURCES` to a JSON array of unique HTTPS resource URLs. Each URL must also appear in `GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES`. Keep the existing entries in the server allowlist. Apply the same configuration to every replica.
 
 ```sh
@@ -56,6 +58,25 @@ Use the exact resource identifier from the MCP server's protected resource metad
 The explicit list limits DCR resource requests and accepted registration audiences. Existing and new authorization code clients with no registered audiences inherit these defaults, including clients with refresh tokens. Explicit client audiences are never expanded. Clients with other grant types do not inherit defaults. Review resource permissions before enabling this for anonymous clients.
 
 An explicit `[]` disables DCR resource selection without disabling registration. If the variable is unset, the resource-to-table mappings below continue to provide browser audience defaults. When the list is set, a table mapping alone cannot add an audience.
+
+## Client ID Metadata Documents for MCP
+
+CIMD is off by default. You can enable it alongside DCR. The OAuth and OpenID discovery documents advertise the same scopes and issuer identification support. They advertise `client_id_metadata_document_supported` only when the CIMD resolver is enabled. The `registration_endpoint` depends only on DCR configuration.
+
+For a public client that uses an HTTPS metadata URL as its client ID, configure every replica with the same policy. Keep existing bootstrap resources and DCR settings. This example permits the MCP resource only for CIMD clients.
+
+```sh
+GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES='["https://gw.example.com","https://gw.example.com/mcp"]'
+GOAUTHY_CIMD_ENABLED=true
+GOAUTHY_CIMD_ALLOWED_RESOURCES='["https://gw.example.com/mcp"]'
+GOAUTHY_CIMD_ALLOWED_SCOPES='openid profile email goauthy.read offline_access'
+```
+
+- Each configured resource must be a unique HTTPS URL in the bootstrap list. A document without `allowed_resources` can use the configured list. A document with its own list can use only the intersection. An explicit empty list denies all resource indicators. With no server list, the existing document policy applies. Leave the unvalidated-resource override disabled.
+- The example lists every supported CIMD scope. Choose the smallest set necessary. A document without `scope` inherits the configured list of permitted scopes. The client still requests scopes at authorization. Without a scope setting, GoAuthy allows only explicitly declared `openid` and `goauthy.read`.
+- Use an authorization code with PKCE S256 and a same-origin HTTPS redirect URI. GoAuthy validates optional HTTPS `client_uri` and `logo_uri` values without fetching or displaying them. The document must use a public client with no token endpoint authentication.
+- To enable refresh, include `refresh_token` alongside `authorization_code` in the document and enable `offline_access` in the server policy. The authorization must grant `offline_access`. Store the new refresh token after each rotation.
+- A token request can omit `resource` or repeat the authorized value. It cannot change the target. GoAuthy uses the stored grant snapshot and current server limits at redemption, even after the metadata cache expires. It does not fetch remote documents at the token endpoint.
 
 ## Browser login for dynamically registered clients
 

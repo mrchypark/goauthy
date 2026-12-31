@@ -58,10 +58,8 @@ func NewFetcher() *Fetcher {
 
 // NewFetcherWithPolicy constructs a fetcher with an explicit CIMD policy.
 // Unknown advertised grant values can only be ignored when the policy enables
-// it; response types and token authentication remain strict, and the
-// effective client remains public authorization-code/S256 only. Ephemeral
-// resource indicators remain deny-by-default unless the explicit danger
-// policy is enabled and the document has no allow-list.
+// it. Response types and token authentication remain strict. The OAuth
+// server applies the operator's resource and refresh limits separately.
 func NewFetcherWithPolicy(policy Policy) *Fetcher {
 	dialer := &net.Dialer{}
 	return &Fetcher{
@@ -177,6 +175,7 @@ func jsonContentType(value string) bool {
 
 func cacheExpiry(header http.Header, now time.Time) (time.Time, error) {
 	lifetime := minCacheLifetime
+	shared := false
 	cacheControl := header.Values("Cache-Control")
 	for _, value := range cacheControl {
 		for _, directive := range strings.Split(value, ",") {
@@ -185,7 +184,7 @@ func cacheExpiry(header http.Header, now time.Time) (time.Time, error) {
 			switch name {
 			case "no-store", "no-cache", "private":
 				return time.Time{}, errFetch
-			case "max-age":
+			case "max-age", "s-maxage":
 				if !hasParameter {
 					return time.Time{}, errFetch
 				}
@@ -193,11 +192,20 @@ func cacheExpiry(header http.Header, now time.Time) (time.Time, error) {
 				if err != nil || seconds < 0 {
 					return time.Time{}, errFetch
 				}
+				// Rhiza is a shared cache. RFC 9111 gives s-maxage precedence.
+				if name == "s-maxage" {
+					if shared {
+						return time.Time{}, errFetch
+					}
+					shared = true
+				} else if shared {
+					continue
+				}
 				lifetime = secondsDuration(seconds)
 			}
 		}
 	}
-	if lifetime < minCacheLifetime {
+	if !shared && lifetime < minCacheLifetime {
 		lifetime = minCacheLifetime
 	}
 	if lifetime > maxCacheLifetime {

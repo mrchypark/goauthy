@@ -119,8 +119,9 @@ type ephemeralClientRecord struct {
 	Name                    string   `json:"name,omitempty"`
 	RedirectURIs            []string `json:"redirect_uris"`
 	Scopes                  []string `json:"scopes"`
-	AllowedResources        []string `json:"allowed_resources,omitempty"`
+	AllowedResources        []string `json:"allowed_resources"`
 	AllowedResourcesPresent bool     `json:"allowed_resources_present,omitempty"`
+	InheritedResources      bool     `json:"inherited_resources,omitempty"`
 }
 
 // These values are accepted at a token endpoint but are only inputs to the

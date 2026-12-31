@@ -293,7 +293,8 @@ type OIDCConfig struct {
 	// CIMD resolves an explicitly enabled, HTTPS client_id metadata document.
 	// Resolution is limited to the authorization boundary; every other lookup
 	// is cache-only or uses the persisted OAuth request snapshot.
-	CIMD cimdResolver
+	CIMD       cimdResolver
+	CIMDPolicy CIMDPolicy
 	// CIMDDangerAllowUnvalidatedResource permits an ephemeral CIMD client
 	// without an allowed_resources list to request any valid HTTPS resource.
 	// The default is false; a document allow-list always remains exact.
@@ -317,6 +318,7 @@ type Store struct {
 	dynamicClients            *dcr.Store
 	managedClients            *clients.Store
 	cimd                      cimdResolver
+	cimdPolicy                CIMDPolicy
 	now                       func() time.Time
 	browserSessionIdleTimeout time.Duration
 	backChannelLogoutURI      string
@@ -494,6 +496,7 @@ func newServer(ctx context.Context, db storage.Database, hmacSecret []byte, clie
 	}
 	store := &Store{db: db, client: client, dynamicClients: dcr.NewStore(db, dynamicConfig), cimd: cimds, now: time.Now, browserSessionIdleTimeout: idleTimeout, backChannelLogoutURI: backChannelURI, backChannelAllowPrivate: backChannelAllowPrivate, backChannelAllowHTTP: backChannelAllowHTTP}
 	if oidcConfig != nil {
+		store.cimdPolicy = oidcConfig.CIMDPolicy
 		store.managedClients = oidcConfig.ManagedClients
 		store.bootstrapClientScopes = oidcConfig.BootstrapClientScopes
 		store.customScopeExists = oidcConfig.CustomScopeExists
@@ -656,7 +659,7 @@ func (s *Server) TokenHandler() http.Handler {
 			r = r.WithContext(browser.ContextWithPeerIP(r.Context(), peer))
 		}
 		r = r.WithContext(context.WithValue(r.Context(), passwordWriteDeadlineKey{}, http.NewResponseController(w).SetWriteDeadline))
-		request, err := s.provider.NewAccessRequest(r.Context(), r, &fosite.DefaultSession{})
+		request, err := s.provider.NewAccessRequest(s.withCIMDGrant(r.Context(), r.PostForm), r, &fosite.DefaultSession{})
 		grantType := "unknown"
 		if request != nil {
 			grants := request.GetGrantTypes()
@@ -1126,6 +1129,24 @@ func (s *Server) applyTokenResourceIndicator(request fosite.AccessRequester, for
 	if request.GetGrantTypes().ExactOne("password") || request.GetGrantTypes().ExactOne(TokenExchangeGrantType) {
 		return nil
 	}
+	// Even if the client omits resource at redemption, do not issue a
+	// token for a grant outside the current CIMD policy.
+	if client, ok := request.GetClient().(*ephemeralClient); ok {
+		for _, scope := range request.GetRequestedScopes() {
+			if !client.GetScopes().Has(scope) || !containsExact(s.store.cimdPolicy.allowedScopes(), scope) {
+				return fosite.ErrInvalidScope
+			}
+		}
+		for _, target := range request.GetRequestedAudience() {
+			allowed := s.store.cimdPolicy.resources
+			if allowed != nil && !containsExact(allowed, target) || allowed == nil && client.metadata.InheritedResources {
+				return errInvalidTarget
+			}
+			if !client.GetAudience().Has(target) && !(s.ephemeralDangerAllowUnvalidatedResource && !client.metadata.AllowedResourcesPresent) {
+				return errInvalidTarget
+			}
+		}
+	}
 	resources, hasResource := form["resource"]
 	if len(form["audience"]) != 0 {
 		return fosite.ErrInvalidRequest.WithHint("audience is not accepted; use resource at authorization or client_credentials token requests.")
@@ -1139,6 +1160,9 @@ func (s *Server) applyTokenResourceIndicator(request fosite.AccessRequester, for
 	// MCP clients can repeat the resource already bound to their code.
 	// Fosite restores the requested audience from the original grant.
 	browserGrant := request.GetGrantTypes().ExactOne("authorization_code") || request.GetGrantTypes().ExactOne("refresh_token")
+	if browserGrant && isEphemeralClient(request.GetClient()) && len(resources) == 1 && request.GetRequestedAudience().ExactOne(resources[0]) && containsExact(request.GetClient().GetAudience(), resources[0]) {
+		return nil
+	}
 	if browserGrant && s.oidc != nil && dcr.IsRegisteredClient(request.GetClient()) && len(resources) == 1 {
 		resource := resources[0]
 		if s.oidc.dcrResourceAllowed(resource) && request.GetRequestedAudience().ExactOne(resource) &&
@@ -2317,6 +2341,9 @@ func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error)
 	if s.cimd == nil || !cimdClientIDCandidate(id) {
 		return nil, fosite.ErrNotFound
 	}
+	if grant, ok := ctx.Value(cimdGrantKey{}).(cimdGrant); ok && grant.clientID == id {
+		return grant.client()
+	}
 	metadata, err := s.cimd.Lookup(ctx, id)
 	if err != nil {
 		if errors.Is(err, cimd.ErrNotFound) {
@@ -2324,7 +2351,7 @@ func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error)
 		}
 		return nil, wrapOAuthBackendFailure(err)
 	}
-	client, err = newEphemeralClient(metadata)
+	client, err = s.cimdPolicy.client(metadata)
 	if err != nil {
 		return nil, wrapOAuthBackendFailure(err)
 	}
@@ -2406,11 +2433,6 @@ type ephemeralClient struct {
 	metadata ephemeralClientRecord
 }
 
-func newEphemeralClient(metadata cimd.Metadata) (fosite.Client, error) {
-	record := ephemeralClientRecord{ID: metadata.ID, Name: metadata.Name, RedirectURIs: append([]string(nil), metadata.RedirectURIs...), Scopes: ephemeralScopes(metadata.Scopes), AllowedResources: cloneStringsPreserveNil(metadata.AllowedResources), AllowedResourcesPresent: metadata.AllowedResourcesPresent || metadata.AllowedResources != nil}
-	return newEphemeralClientRecord(record)
-}
-
 func newEphemeralClientRecord(record ephemeralClientRecord) (fosite.Client, error) {
 	if !cimdClientIDCandidate(record.ID) || len(record.RedirectURIs) == 0 {
 		return nil, errors.New("invalid ephemeral client snapshot")
@@ -2436,8 +2458,12 @@ func newEphemeralClientRecord(record ephemeralClientRecord) (fosite.Client, erro
 		}
 		redirects[redirect] = struct{}{}
 	}
+	grants := []string{"authorization_code"}
+	if containsExact(record.Scopes, "offline_access") {
+		grants = append(grants, "refresh_token")
+	}
 	return &ephemeralClient{DefaultOpenIDConnectClient: &fosite.DefaultOpenIDConnectClient{
-		DefaultClient:           &fosite.DefaultClient{ID: record.ID, RedirectURIs: append([]string(nil), record.RedirectURIs...), GrantTypes: []string{"authorization_code"}, ResponseTypes: []string{"code"}, Scopes: append([]string(nil), record.Scopes...), Audience: ephemeralAudienceList(record), Public: true},
+		DefaultClient:           &fosite.DefaultClient{ID: record.ID, RedirectURIs: append([]string(nil), record.RedirectURIs...), GrantTypes: grants, ResponseTypes: []string{"code"}, Scopes: append([]string(nil), record.Scopes...), Audience: ephemeralAudienceList(record), Public: true},
 		TokenEndpointAuthMethod: "none",
 	}, metadata: record.clone()}, nil
 }
@@ -2492,7 +2518,7 @@ func isEphemeralClient(client fosite.Client) bool {
 }
 
 func ephemeralScopes(values []string) []string {
-	allowed := map[string]struct{}{openidScope: {}, "goauthy.read": {}}
+	allowed := map[string]struct{}{openidScope: {}, "goauthy.read": {}, "profile": {}, "email": {}, "offline_access": {}}
 	result := make([]string, 0, len(values))
 	seen := make(map[string]struct{}, len(values))
 	for _, value := range values {
