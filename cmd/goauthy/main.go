@@ -1813,6 +1813,8 @@ func run() (err error) {
 	handler.HandleFunc("GET /auth/v1/connection-management/oauth2/authorize/{ticket}", rbacHandler.ConnectionManagementOAuth2Authorize)
 	handler.HandleFunc("POST /auth/v1/connection-management/connections/{collection_id}", rbacHandler.ConnectionManagementConnections)
 	handler.HandleFunc("PUT /auth/v1/connection-management/connections/{collection_id}/{connection_id}", rbacHandler.ConnectionManagementConnection)
+	handler.HandleFunc("PUT /auth/v1/connection-management/connections/{collection_id}/{connection_id}/api-key", rbacHandler.ConnectionManagementAPIKey)
+	handler.HandleFunc("DELETE /auth/v1/connection-management/connections/{collection_id}/{connection_id}/api-key", rbacHandler.ConnectionManagementAPIKey)
 	handler.HandleFunc("POST /auth/v1/connection-management/connections/{collection_id}/{connection_id}/grants", rbacHandler.ConnectionManagementGrants)
 	handler.HandleFunc("PUT /auth/v1/connection-management/connections/{collection_id}/{connection_id}/grants/{grant_id}", rbacHandler.ConnectionManagementGrants)
 	handler.HandleFunc("DELETE /auth/v1/connection-management/connections/{collection_id}/{connection_id}/grants/{grant_id}", rbacHandler.ConnectionManagementGrants)

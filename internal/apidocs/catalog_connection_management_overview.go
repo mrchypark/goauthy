@@ -21,10 +21,14 @@ func addConnectionManagementOverviewOperation(doc *openapi3.T) error {
 		"connected": openapi3.NewBoolSchema(), "state": str, "version": openapi3.NewInt64Schema().WithMin(0),
 		"provider_display_label": str, "provider_id": str, "account_id": str, "scopes": openapi3.NewArraySchema().WithMaxItems(64).WithItems(str),
 	}).WithRequired([]string{"connected", "state", "version", "provider_id", "account_id", "scopes"})
+	apiKey := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"registered": openapi3.NewBoolSchema(), "version": openapi3.NewInt64Schema().WithMin(0),
+	}).WithRequired([]string{"registered", "version"})
 	connection := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"id": str, "collection_id": str, "owner_subject": str, "revision": openapi3.NewInt64Schema().WithMin(1), "generation": str, "name": str,
-		"oauth2": oauth2.WithNullable(),
-		"uses":   openapi3.NewArraySchema().WithMaxItems(256).WithItems(useGrant),
+		"oauth2":  oauth2.WithNullable(),
+		"api_key": apiKey.WithNullable(),
+		"uses":    openapi3.NewArraySchema().WithMaxItems(256).WithItems(useGrant),
 	}).WithRequired([]string{"id", "collection_id", "owner_subject", "revision", "name", "oauth2", "uses"})
 	collection := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"id": str, "name": str, "auth_method": openapi3.NewStringSchema().WithEnum("oauth2", "api_key", "device_flow"),
@@ -47,9 +51,17 @@ func addConnectionManagementOverviewOperation(doc *openapi3.T) error {
 
 func addConnectionManagementMutationOperations(doc *openapi3.T) error {
 	str := openapi3.NewStringSchema()
+	newAPIKeyStatus := func() *openapi3.Schema {
+		return openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+			"registered": openapi3.NewBoolSchema(), "version": openapi3.NewInt64Schema().WithMin(0),
+		}).WithRequired([]string{"registered", "version"})
+	}
+	apiKeyInput := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
+		"api_key": openapi3.NewStringSchema().WithMinLength(1).WithMaxLength(2048), "version": openapi3.NewInt64Schema().WithMin(0), "connector_digest": str,
+	}).WithRequired([]string{"api_key", "version"})
 	connection := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"id": str, "collection_id": str, "owner_subject": str, "revision": openapi3.NewInt64Schema().WithMin(1), "generation": str, "name": str,
-		"oauth2": openapi3.NewObjectSchema().WithNullable(), "uses": openapi3.NewArraySchema().WithMaxItems(256).WithItems(openapi3.NewObjectSchema()),
+		"oauth2": openapi3.NewObjectSchema().WithNullable(), "api_key": newAPIKeyStatus().WithNullable(), "uses": openapi3.NewArraySchema().WithMaxItems(256).WithItems(openapi3.NewObjectSchema()),
 	}).WithRequired([]string{"id", "collection_id", "owner_subject", "revision", "name", "oauth2", "uses"})
 	connectionInput := openapi3.NewObjectSchema().WithoutAdditionalProperties().WithProperties(map[string]*openapi3.Schema{
 		"definition_revision": openapi3.NewInt64Schema().WithMin(1), "name": openapi3.NewStringSchema().WithMinLength(1).WithMaxLength(256),
@@ -94,10 +106,13 @@ func addConnectionManagementMutationOperations(doc *openapi3.T) error {
 	}
 	connections := "/auth/v1/connection-management/connections/{collection_id}"
 	connectionByID := connections + "/{connection_id}"
+	apiKeyPath := connectionByID + "/api-key"
 	grants := connectionByID + "/grants"
 	grantByID := grants + "/{grant_id}"
 	add(connections, http.MethodPost, "createManagedConnection", connectionInput, connection, http.StatusCreated, false)
 	add(connectionByID, http.MethodPut, "updateManagedConnection", connectionInput, connection, http.StatusOK, true)
+	add(apiKeyPath, http.MethodPut, "putManagedConnectionAPIKey", apiKeyInput, newAPIKeyStatus(), http.StatusOK, false)
+	add(apiKeyPath, http.MethodDelete, "revokeManagedConnectionAPIKey", nil, newAPIKeyStatus(), http.StatusOK, true)
 	add(grants, http.MethodPost, "createManagedConnectionGrant", grantInput, grant, http.StatusCreated, false)
 	add(grantByID, http.MethodPut, "updateManagedConnectionGrant", grantUpdate, grant, http.StatusOK, true)
 	add(grantByID, http.MethodDelete, "revokeManagedConnectionGrant", nil, nil, http.StatusNoContent, true)
