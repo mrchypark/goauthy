@@ -33,6 +33,8 @@ For [RFC 7591](https://www.rfc-editor.org/rfc/rfc7591#section-2) code clients, o
 
 ## MCP resources with global accounts
 
+**Existing Connections deployments** — If GoAuthy has pinned the bootstrap client for `GOAUTHY_CONNECTIONS_RESOURCE`, keep its audience list unchanged. Adding a new bootstrap resource conflicts with the stored policy and can prevent startup. Use the examples below for a new deployment or for identifiers already in the pinned list. See [issue #314](https://github.com/mrchypark/goauthy/issues/314).
+
 Set `GOAUTHY_DCR_ALLOWED_RESOURCES` to a JSON array of unique HTTPS resource URLs. Each URL must also appear in `GOAUTHY_BOOTSTRAP_ALLOWED_RESOURCES`. Keep the existing entries in the server allowlist. Apply the same configuration to every replica.
 
 ```sh

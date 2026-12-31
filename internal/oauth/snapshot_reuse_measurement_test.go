@@ -129,7 +129,7 @@ func snapshotReuseOracle(t *testing.T, r fosite.Requester, mutate func()) {
 func TestSnapshotReuseProjectionMutations(t *testing.T) {
 	// The inventory prevents silently adding a persisted field without revisiting
 	// this experiment. Client descriptors have their own field inventories below.
-	if reflect.TypeOf(requestRecord{}).NumField() != 14 || reflect.TypeOf(managedClientRecord{}).NumField() != 9 || reflect.TypeOf(ephemeralClientRecord{}).NumField() != 6 {
+	if reflect.TypeOf(requestRecord{}).NumField() != 14 || reflect.TypeOf(managedClientRecord{}).NumField() != 9 || reflect.TypeOf(ephemeralClientRecord{}).NumField() != 7 {
 		t.Fatal("persisted projection changed; update equivalence inventory")
 	}
 	mutations := map[string]func(*fosite.Request){
@@ -166,9 +166,9 @@ func TestSnapshotReuseProjectionMutations(t *testing.T) {
 		})
 	}
 	for _, category := range []string{"managed", "ephemeral"} {
-		count := 9
+		count := reflect.TypeOf(managedClientRecord{}).NumField()
 		if category == "ephemeral" {
-			count = 6
+			count = reflect.TypeOf(ephemeralClientRecord{}).NumField()
 		}
 		for i := 0; i < count; i++ {
 			t.Run(fmt.Sprintf("%s-field-%d", category, i), func(t *testing.T) {
