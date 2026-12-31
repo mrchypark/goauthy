@@ -402,3 +402,96 @@ func TestCIMDPolicyLimits(t *testing.T) {
 		t.Fatalf("default enabled refresh: %v", err)
 	}
 }
+
+func TestCIMDUserInfoUsesPersistedGrantSnapshotAfterCacheEviction(t *testing.T) {
+	t.Parallel()
+	const clientID = "https://client.example.test/metadata"
+	const redirect = "https://client.example.test/callback"
+	const root = "https://gateway.example.test"
+	const mcp = root + "/mcp"
+	const scopes = "openid profile email goauthy.read offline_access"
+	bootstrap := []string{root}
+	catalog, err := ParseDynamicClientResources(`["https://gateway.example.test/mcp"]`, bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy, err := ParseCIMDPolicy(`["https://gateway.example.test","https://gateway.example.test/mcp"]`, scopes, catalog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolver := &fakeCIMDResolver{metadata: cimd.Metadata{ID: clientID, Name: "MCP", RedirectURIs: []string{redirect}, GrantTypes: []string{"authorization_code", "refresh_token"}}}
+	db := oauthTestDB(t)
+	key := oidcTestKey(t)
+	server, err := NewServerWithOIDC(t.Context(), db, randomSecret(t), testClientID, testClientSecret, testRedirectURI, bootstrap, OIDCConfig{
+		Issuer:          oidcTestIssuer,
+		LoadSigningKey:  func(context.Context) (oidc.SigningKey, error) { return key, nil },
+		ValidateSubject: func(context.Context, string) error { return nil },
+		CIMD:            resolver,
+		CIMDPolicy:      policy,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedOAuthUser(t, db, "user-1")
+	sid := oidcTestSessionID(6)
+	ensureOIDCTestBrowserSession(t, server, sid)
+	verifier := strings.Repeat("v", 43)
+	q := oidcAuthorizationValues(verifier, strings.Repeat("n", 32))
+	q.Set("resource", mcp)
+	q.Set("redirect_uri", redirect)
+	q.Set("client_id", clientID)
+	q.Set("scope", scopes)
+	authRes := httptest.NewRecorder()
+	server.CompleteAuthorizationWithSession(authRes, httptest.NewRequest(http.MethodGet, "/oidc/authorize?"+q.Encode(), nil), "user-1", strings.Fields(scopes), time.Now(), sid, oidcAuthMethodPwd)
+	loc, err := url.Parse(authRes.Header().Get("Location"))
+	if err != nil || loc.Query().Get("code") == "" {
+		t.Fatalf("authorization status=%d location=%q err=%v", authRes.Code, authRes.Header().Get("Location"), err)
+	}
+	tokenForm := url.Values{
+		"grant_type":    {"authorization_code"},
+		"client_id":     {clientID},
+		"redirect_uri":  {redirect},
+		"code_verifier": {verifier},
+		"code":          {loc.Query().Get("code")},
+		"resource":      {mcp},
+	}
+	tokenReq := httptest.NewRequest(http.MethodPost, "/oidc/token", strings.NewReader(tokenForm.Encode()))
+	tokenReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	tokenRes := httptest.NewRecorder()
+	server.TokenHandler().ServeHTTP(tokenRes, tokenReq)
+	if tokenRes.Code != http.StatusOK {
+		t.Fatalf("token status=%d body=%s", tokenRes.Code, tokenRes.Body.String())
+	}
+	var issued oidcTokenResponse
+	if err := json.Unmarshal(tokenRes.Body.Bytes(), &issued); err != nil || issued.AccessToken == "" {
+		t.Fatalf("decode token err=%v", err)
+	}
+
+	// Simulate cache eviction/expiry after authorization and reset call counters.
+	resolver.mu.Lock()
+	resolver.cached = false
+	resolver.resolve = 0
+	resolver.lookup = 0
+	resolver.mu.Unlock()
+
+	userInfoRes := httptest.NewRecorder()
+	server.UserInfoHandler().ServeHTTP(userInfoRes, userInfoRequest(http.MethodGet, issued.AccessToken, nil))
+	var claims map[string]any
+	if err := json.Unmarshal(userInfoRes.Body.Bytes(), &claims); err != nil || userInfoRes.Code != http.StatusOK || claims["sub"] != "user-1" {
+		t.Fatalf("userinfo after cache eviction status=%d claims=%v err=%v", userInfoRes.Code, claims, err)
+	}
+	if resolve, lookup := resolver.calls(); resolve != 0 || lookup != 0 {
+		t.Fatalf("userinfo unexpectedly consulted CIMD resolver: resolve=%d lookup=%d", resolve, lookup)
+	}
+
+	// Disabling CIMD must fail closed for existing ephemeral clients.
+	server.store.cimd = nil
+	assertUserInfoUnauthorized(t, server, userInfoRequest(http.MethodGet, issued.AccessToken, nil))
+
+	// Re-enabling CIMD and revoking the access token must reject it.
+	server.store.cimd = resolver
+	if err := server.store.DeleteAccessTokenSession(context.Background(), server.accessTokens.AccessTokenSignature(context.Background(), issued.AccessToken)); err != nil {
+		t.Fatal(err)
+	}
+	assertUserInfoUnauthorized(t, server, userInfoRequest(http.MethodGet, issued.AccessToken, nil))
+}

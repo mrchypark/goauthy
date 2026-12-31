@@ -87,6 +87,12 @@ func (s *Server) UserInfoHandler() http.Handler {
 		wg.Add(5)
 		go func() {
 			defer wg.Done()
+			if _, ok := request.GetClient().(*ephemeralClient); ok {
+				if s.store.cimd == nil {
+					clientErr = fosite.ErrNotFound
+				}
+				return
+			}
 			_, clientErr = s.store.GetClient(r.Context(), request.GetClient().GetID())
 		}()
 		go func() {
