@@ -23,8 +23,8 @@ const (
 
 var errInvalidMetadata = errors.New("invalid client metadata document")
 
-// Metadata is the deliberately narrow public-client subset accepted from a
-// Client ID Metadata Document. Its slices are copied before leaving Fetch.
+// Metadata is the validated client subset accepted from a Client ID Metadata
+// Document. Its slices are copied before leaving Fetch.
 type Metadata struct {
 	ID           string
 	Name         string
@@ -33,8 +33,12 @@ type Metadata struct {
 	GrantTypes   []string
 	// AllowedResources is the optional per-client RFC 8707 allow-list. A
 	// non-nil empty slice means the document explicitly denies all resources.
-	AllowedResources        []string
-	AllowedResourcesPresent bool
+	AllowedResources            []string
+	AllowedResourcesPresent     bool
+	TokenEndpointAuthMethod     string
+	TokenEndpointAuthSigningAlg string
+	JWKSURI                     string
+	JWKSJSON                    string
 }
 
 var knownGrantTypes = map[string]struct{}{
@@ -146,13 +150,13 @@ func decodeMetadataWithPolicy(raw []byte, client target, policy Policy) (Metadat
 	}
 	for key := range fields {
 		switch key {
-		case "client_uri", "logo_uri":
-			// Validate display URLs without fetching, storing or rendering them.
+		case "client_uri", "logo_uri", "client_ip_ranges_uri":
+			// Validate display/informational URLs without fetching, storing or rendering them.
 			value, ok := jsonString(fields, key, true)
 			if _, err := parseTarget(value); !ok || err != nil {
 				return Metadata{}, errInvalidMetadata
 			}
-		case "client_id", "client_name", "redirect_uris", "scope", "grant_types", "response_types", "token_endpoint_auth_method", "allowed_resources":
+		case "client_id", "client_name", "redirect_uris", "scope", "grant_types", "response_types", "token_endpoint_auth_method", "token_endpoint_auth_methods_supported", "token_endpoint_auth_signing_alg", "jwks_uri", "allowed_resources":
 		default:
 			return Metadata{}, errInvalidMetadata
 		}
@@ -185,8 +189,42 @@ func decodeMetadataWithPolicy(raw []byte, client target, policy Policy) (Metadat
 	}
 	method, ok := jsonString(fields, "token_endpoint_auth_method", false)
 	methodPresent := hasField(fields, "token_endpoint_auth_method")
-	if !ok || methodPresent && (method == "" || !validFlowValue(method) || method != "none") {
+	if !ok || methodPresent && (method == "" || !validFlowValue(method) || (method != "none" && method != "private_key_jwt")) {
 		return Metadata{}, errInvalidMetadata
+	}
+	authMethodsSupported, ok := jsonStrings(fields, "token_endpoint_auth_methods_supported", false)
+	if !ok || hasField(fields, "token_endpoint_auth_methods_supported") && (len(authMethodsSupported) == 0 || !validFlowValues(authMethodsSupported)) {
+		return Metadata{}, errInvalidMetadata
+	}
+	signingAlg, ok := jsonString(fields, "token_endpoint_auth_signing_alg", false)
+	signingAlgPresent := hasField(fields, "token_endpoint_auth_signing_alg")
+	if !ok {
+		return Metadata{}, errInvalidMetadata
+	}
+	jwksURI, ok := jsonString(fields, "jwks_uri", false)
+	jwksURIPresent := hasField(fields, "jwks_uri")
+	if !ok {
+		return Metadata{}, errInvalidMetadata
+	}
+	if method == "private_key_jwt" {
+		if !jwksURIPresent || !signingAlgPresent || !SupportedClientAuthSigningAlg(signingAlg) {
+			return Metadata{}, errInvalidMetadata
+		}
+		jwksTarget, err := parseTarget(jwksURI)
+		if err != nil || jwksTarget.host != client.host || effectivePort(jwksTarget.port) != effectivePort(client.port) {
+			return Metadata{}, errInvalidMetadata
+		}
+		if len(authMethodsSupported) > 0 && !containsString(authMethodsSupported, "private_key_jwt") {
+			return Metadata{}, errInvalidMetadata
+		}
+	} else {
+		if jwksURIPresent || signingAlgPresent {
+			return Metadata{}, errInvalidMetadata
+		}
+		if len(authMethodsSupported) > 0 && !containsString(authMethodsSupported, "none") {
+			return Metadata{}, errInvalidMetadata
+		}
+		method = ""
 	}
 	scope, ok := jsonString(fields, "scope", false)
 	if !ok {
@@ -206,7 +244,18 @@ func decodeMetadataWithPolicy(raw []byte, client target, policy Policy) (Metadat
 	if allowedResources != nil {
 		allowedResources = append([]string{}, allowedResources...)
 	}
-	return Metadata{ID: id, Name: name, RedirectURIs: append([]string(nil), redirects...), Scopes: append([]string(nil), scopes...), GrantTypes: append([]string(nil), grants...), AllowedResources: allowedResources, AllowedResourcesPresent: hasField(fields, "allowed_resources")}, nil
+	return Metadata{
+		ID:                          id,
+		Name:                        name,
+		RedirectURIs:                append([]string(nil), redirects...),
+		Scopes:                      append([]string(nil), scopes...),
+		GrantTypes:                  append([]string(nil), grants...),
+		AllowedResources:            allowedResources,
+		AllowedResourcesPresent:     hasField(fields, "allowed_resources"),
+		TokenEndpointAuthMethod:     method,
+		TokenEndpointAuthSigningAlg: signingAlg,
+		JWKSURI:                     jwksURI,
+	}, nil
 }
 
 func hasField(fields map[string]json.RawMessage, key string) bool {

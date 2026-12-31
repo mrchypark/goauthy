@@ -320,6 +320,17 @@ func TestMigrationV113PreservesExistingClients(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := Ready(ctx, db); err == nil {
+		t.Fatal("v140 state must not satisfy current readiness")
+	}
+	if err := migrateSchemaV13(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := migrateSchemaV141(ctx, db); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := Ready(ctx, db); err != nil {
 		t.Fatal(err)
 	}

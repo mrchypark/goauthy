@@ -115,13 +115,16 @@ type managedClientRecord struct {
 // stores only the client ID by default; retaining this record prevents a token
 // redemption or resource request from refetching a mutable remote document.
 type ephemeralClientRecord struct {
-	ID                      string   `json:"id"`
-	Name                    string   `json:"name,omitempty"`
-	RedirectURIs            []string `json:"redirect_uris"`
-	Scopes                  []string `json:"scopes"`
-	AllowedResources        []string `json:"allowed_resources"`
-	AllowedResourcesPresent bool     `json:"allowed_resources_present,omitempty"`
-	InheritedResources      bool     `json:"inherited_resources,omitempty"`
+	ID                          string   `json:"id"`
+	Name                        string   `json:"name,omitempty"`
+	RedirectURIs                []string `json:"redirect_uris"`
+	Scopes                      []string `json:"scopes"`
+	AllowedResources            []string `json:"allowed_resources"`
+	AllowedResourcesPresent     bool     `json:"allowed_resources_present,omitempty"`
+	InheritedResources          bool     `json:"inherited_resources,omitempty"`
+	TokenEndpointAuthMethod     string   `json:"token_endpoint_auth_method,omitempty"`
+	TokenEndpointAuthSigningAlg string   `json:"token_endpoint_auth_signing_alg,omitempty"`
+	JWKSJSON                    string   `json:"jwks_json,omitempty"`
 }
 
 // These values are accepted at a token endpoint but are only inputs to the

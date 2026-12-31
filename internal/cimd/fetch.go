@@ -72,7 +72,8 @@ func NewFetcherWithPolicy(policy Policy) *Fetcher {
 	}
 }
 
-// Fetch returns a fully validated public authorization-code client document
+// Fetch returns a fully validated authorization-code client document (including
+// its sanitized public JWKS when token_endpoint_auth_method is private_key_jwt)
 // and its cache expiry. An expiry is always returned for a successful fetch.
 func (f *Fetcher) Fetch(ctx context.Context, rawClientID string) (Metadata, time.Time, error) {
 	if f == nil || f.now == nil || f.lookup == nil || f.dial == nil {
@@ -85,39 +86,66 @@ func (f *Fetcher) Fetch(ctx context.Context, rawClientID string) (Metadata, time
 	now := f.now().UTC()
 	requestCtx, cancel := context.WithTimeout(ctx, fetchTimeout)
 	defer cancel()
-	address, err := f.resolve(requestCtx, target)
+	body, expires, err := f.fetchJSON(requestCtx, target, maxDocumentBytes, now, false)
 	if err != nil {
 		return Metadata{}, time.Time{}, err
-	}
-	transport := f.transport(target, address)
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, target.raw, nil)
-	if err != nil {
-		return Metadata{}, time.Time{}, errFetch
-	}
-	req.Header.Set("Accept", "application/json")
-	resp, err := client.Do(req)
-	if err != nil {
-		return Metadata{}, time.Time{}, errFetch
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !jsonContentType(resp.Header.Get("Content-Type")) || resp.ContentLength > maxDocumentBytes {
-		return Metadata{}, time.Time{}, errFetch
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxDocumentBytes+1))
-	if err != nil || len(body) > maxDocumentBytes {
-		return Metadata{}, time.Time{}, errFetch
 	}
 	metadata, err := decodeMetadataWithPolicy(body, target, f.policy)
 	if err != nil {
 		return Metadata{}, time.Time{}, err
 	}
-	expires, err := cacheExpiry(resp.Header, now)
-	if err != nil {
-		return Metadata{}, time.Time{}, err
+	if metadata.TokenEndpointAuthMethod == "private_key_jwt" {
+		jwksTarget, err := parseTarget(metadata.JWKSURI)
+		if err != nil {
+			return Metadata{}, time.Time{}, errInvalidMetadata
+		}
+		jwksBody, jwksExpires, err := f.fetchJSON(requestCtx, jwksTarget, maxJWKSBytes, now, true)
+		if err != nil {
+			return Metadata{}, time.Time{}, err
+		}
+		_, canonicalJWKS, err := ParsePublicJWKS(jwksBody, metadata.TokenEndpointAuthSigningAlg)
+		if err != nil {
+			return Metadata{}, time.Time{}, err
+		}
+		metadata.JWKSJSON = canonicalJWKS
+		metadata.JWKSURI = ""
+		if jwksExpires.Before(expires) {
+			expires = jwksExpires
+		}
 	}
 	return copyMetadata(metadata), expires, nil
+}
+
+func (f *Fetcher) fetchJSON(ctx context.Context, target target, maxBytes int64, now time.Time, allowRevalidateCache bool) ([]byte, time.Time, error) {
+	address, err := f.resolve(ctx, target)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	transport := f.transport(target, address)
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target.raw, nil)
+	if err != nil {
+		return nil, time.Time{}, errFetch
+	}
+	req.Header.Set("Accept", "application/json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, time.Time{}, errFetch
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !jsonContentType(resp.Header.Get("Content-Type")) || resp.ContentLength > maxBytes {
+		return nil, time.Time{}, errFetch
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil || int64(len(body)) > maxBytes {
+		return nil, time.Time{}, errFetch
+	}
+	expires, err := cacheExpiryWithPolicy(resp.Header, now, allowRevalidateCache)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	return body, expires, nil
 }
 
 func copyMetadata(value Metadata) Metadata {
@@ -174,16 +202,26 @@ func jsonContentType(value string) bool {
 }
 
 func cacheExpiry(header http.Header, now time.Time) (time.Time, error) {
+	return cacheExpiryWithPolicy(header, now, false)
+}
+
+func cacheExpiryWithPolicy(header http.Header, now time.Time, allowRevalidate bool) (time.Time, error) {
 	lifetime := minCacheLifetime
 	shared := false
+	clampMin := false
 	cacheControl := header.Values("Cache-Control")
 	for _, value := range cacheControl {
 		for _, directive := range strings.Split(value, ",") {
 			name, parameter, hasParameter := strings.Cut(strings.TrimSpace(directive), "=")
 			name = strings.ToLower(strings.TrimSpace(name))
 			switch name {
-			case "no-store", "no-cache", "private":
+			case "no-store":
 				return time.Time{}, errFetch
+			case "no-cache", "private":
+				if !allowRevalidate {
+					return time.Time{}, errFetch
+				}
+				clampMin = true
 			case "max-age", "s-maxage":
 				if !hasParameter {
 					return time.Time{}, errFetch
@@ -204,6 +242,10 @@ func cacheExpiry(header http.Header, now time.Time) (time.Time, error) {
 				lifetime = secondsDuration(seconds)
 			}
 		}
+	}
+	if clampMin {
+		lifetime = minCacheLifetime
+		shared = false
 	}
 	if !shared && lifetime < minCacheLifetime {
 		lifetime = minCacheLifetime

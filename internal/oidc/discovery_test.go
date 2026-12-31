@@ -95,6 +95,10 @@ func TestDiscoveryHandlersAdvertiseCIMDOnlyWhenConfigured(t *testing.T) {
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/.well-known/metadata", nil))
 		if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"client_id_metadata_document_supported":true`) ||
+			!strings.Contains(response.Body.String(), `"token_endpoint_auth_methods_supported":["none","client_secret_basic","client_secret_post","private_key_jwt"]`) ||
+			!strings.Contains(response.Body.String(), `"token_endpoint_auth_signing_alg_values_supported":["RS256","RS384","RS512","ES256","ES384","ES512","PS256","PS384","PS512"]`) ||
+			!strings.Contains(response.Body.String(), `"revocation_endpoint_auth_methods_supported":["client_secret_basic"]`) ||
+			!strings.Contains(response.Body.String(), `"introspection_endpoint_auth_methods_supported":["client_secret_basic"]`) ||
 			!strings.Contains(response.Body.String(), `"authorization_response_iss_parameter_supported":true`) ||
 			!strings.Contains(response.Body.String(), `"registration_endpoint":"https://id.example.com/oidc/register"`) ||
 			!strings.Contains(response.Body.String(), `"scopes_supported":["openid","profile","email","address","phone","goauthy.read","offline_access","groups"]`) {

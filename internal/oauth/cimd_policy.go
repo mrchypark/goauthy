@@ -2,6 +2,8 @@ package oauth
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/url"
 	"strings"
@@ -63,9 +65,12 @@ func (p CIMDPolicy) client(m cimd.Metadata) (fosite.Client, error) {
 	}
 	record := ephemeralClientRecord{
 		ID: m.ID, Name: m.Name, RedirectURIs: m.RedirectURIs, Scopes: m.Scopes,
-		AllowedResources:        m.AllowedResources,
-		AllowedResourcesPresent: m.AllowedResourcesPresent || m.AllowedResources != nil,
-		InheritedResources:      inherit && p.resources != nil,
+		AllowedResources:            m.AllowedResources,
+		AllowedResourcesPresent:     m.AllowedResourcesPresent || m.AllowedResources != nil,
+		InheritedResources:          inherit && p.resources != nil,
+		TokenEndpointAuthMethod:     m.TokenEndpointAuthMethod,
+		TokenEndpointAuthSigningAlg: m.TokenEndpointAuthSigningAlg,
+		JWKSJSON:                    m.JWKSJSON,
 	}
 	return newEphemeralClientRecord(record)
 }
@@ -80,7 +85,13 @@ type cimdGrant struct {
 }
 
 func (s *Server) withCIMDGrant(ctx context.Context, form url.Values) context.Context {
+	if len(form["client_id"]) > 1 || len(form["client_assertion_type"]) > 1 || len(form["client_assertion"]) > 1 {
+		return ctx
+	}
 	id, ok := exactlyOne(form, "client_id")
+	if !ok && len(form["client_id"]) == 0 && form.Get("client_assertion_type") == "urn:ietf:params:oauth:client-assertion-type:jwt-bearer" {
+		id, ok = unverifiedAssertionSubject(form.Get("client_assertion"))
+	}
 	if !ok || s.store.cimd == nil || !cimdClientIDCandidate(id) {
 		return ctx
 	}
@@ -109,6 +120,27 @@ func (s *Server) withCIMDGrant(ctx context.Context, form url.Values) context.Con
 		return ctx
 	}
 	return context.WithValue(ctx, cimdGrantKey{}, g)
+}
+
+func unverifiedAssertionSubject(raw string) (string, bool) {
+	if raw == "" || len(raw) > 16384 {
+		return "", false
+	}
+	parts := strings.Split(raw, ".")
+	if len(parts) != 3 || parts[1] == "" {
+		return "", false
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return "", false
+	}
+	var claims struct {
+		Sub string `json:"sub"`
+	}
+	if err := json.Unmarshal(payload, &claims); err != nil || claims.Sub == "" {
+		return "", false
+	}
+	return claims.Sub, true
 }
 
 func (g cimdGrant) client() (fosite.Client, error) {
