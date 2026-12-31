@@ -458,18 +458,16 @@ func (s *ClientLogoStore) brandAssetMetadata(ctx context.Context, clientID strin
 	if s == nil || storage.IsNilDatabase(s.db) {
 		return meta, nil
 	}
+	useGlobal := clientID == "" || !validClientID(clientID)
 	var sqlQuery string
 	var args []any
-	if clientID == "" {
+	if useGlobal {
 		sqlQuery = `SELECT
 			(SELECT updated FROM global_brand_logos WHERE client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1),
 			(SELECT updated FROM brand_dark_logos WHERE scope='global' AND client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1),
 			(SELECT updated FROM global_brand_logos WHERE client_id=? AND res='favicon' LIMIT 1)`
 		args = []any{GlobalBrandID, GlobalBrandID, GlobalBrandID}
 	} else {
-		if !validClientID(clientID) {
-			return meta, nil
-		}
 		clientLight := `SELECT updated FROM client_logos WHERE client_id=? AND res IN ('small','svg') ORDER BY CASE WHEN res='small' THEN 0 ELSE 1 END LIMIT 1`
 		if clientID == GlobalBrandID {
 			clientLight = `SELECT updated FROM (` + clientLight + `) WHERE EXISTS(SELECT 1 FROM branding_legacy_resolution WHERE singleton=1)`
@@ -494,7 +492,7 @@ func (s *ClientLogoStore) brandAssetMetadata(ctx context.Context, clientID strin
 		return meta, nil
 	}
 	row := result.Rows[0]
-	if clientID == "" {
+	if useGlobal {
 		if v, ok := row[0].(int64); ok {
 			meta.lightUpdated, meta.hasLight = v, true
 		}
