@@ -20,7 +20,7 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/minio/minio-go/v7 v7.4.1
 	github.com/mrchypark/elysdui v0.27.0
-	github.com/mrchypark/rhiza v0.55.2
+	github.com/mrchypark/rhiza v0.57.0
 	github.com/ncruces/go-sqlite3 v0.39.1
 	github.com/ory/fosite v0.49.0
 	github.com/oschwald/maxminddb-golang v1.13.1

@@ -49,7 +49,7 @@ digest_ref="${tag%:*}@$digest"
 kiri_images tag "$tag" "$digest_ref"
 kiri_images label "$digest_ref" io.cri-containerd.image=managed
 export GOAUTHY_E2E_GUARD_IMAGE="$digest_ref"
-operator="ghcr.io/mrchypark/rhiza-operator:$(go list -m -f '{{.Version}}' github.com/mrchypark/rhiza)"
+operator="${GOAUTHY_E2E_OPERATOR_REPO_TAG:-ghcr.io/mrchypark/rhiza-operator:v0.1.8}"
 opdigest=$(kiri_images ls | awk -v name="$operator" '$1==name {print $3}')
 if [ -z "$opdigest" ]; then
   kiri_images pull "$operator"

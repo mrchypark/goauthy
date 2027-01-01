@@ -649,7 +649,7 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	if os.Getenv("GOAUTHY_E2E_USE_EXISTING_CRDS") == "1" {
 		install = append(install, "--skip-crds")
 	}
-	const pinnedRhizaOperatorImage = "ghcr.io/mrchypark/rhiza-operator@sha256:22d67207b08f823ea8af599318515c547615377d8687cbb5cdfdd555dfd5be1f"
+	const pinnedRhizaOperatorImage = "ghcr.io/mrchypark/rhiza-operator@sha256:0925789631914b6eb31e2230c8fc27026bf34d0bdf28edaa0385de3811c687db"
 	opImg := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_OPERATOR_IMAGE"))
 	if k.guarded {
 		if opImg != "" {
@@ -665,7 +665,7 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 				install = append(install, "--set-string", "image.repository="+repo, "--set-string", "image.tag="+tag)
 			}
 		} else {
-			install = append(install, "--set-string", "image.tag=v0.49.1@sha256:22d67207b08f823ea8af599318515c547615377d8687cbb5cdfdd555dfd5be1f")
+			install = append(install, "--set-string", "image.tag=v0.1.8@sha256:0925789631914b6eb31e2230c8fc27026bf34d0bdf28edaa0385de3811c687db")
 		}
 	}
 	runCmdOut(k.t, 150*time.Second, k.root, "helm", install...)
