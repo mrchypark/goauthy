@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -69,26 +71,28 @@ func TestAccountLifecycleUIAcrossPods(t *testing.T) {
 	auth := newAccountPasskeyAuthenticator(t, ctx)
 	var dialog atomic.Value
 	dialog.Store("")
-	chromedp.ListenTarget(auth.ctx, func(ev interface{}) {
+	chromedp.Listen(auth.ctx, func(ev interface{}) {
 		if d, ok := ev.(*page.EventJavascriptDialogOpening); ok {
 			accept := d.Message == dialog.Load().(string)
-			go func() { _ = chromedp.Run(auth.ctx, page.HandleJavaScriptDialog(accept)) }()
+			go func() {
+				_ = chromedp.Do(auth.ctx, testbrowser.Command(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: accept}))
+			}()
 		}
 	})
 	setPasskeyBrowserCookies(t, auth.ctx, primary, ordinary.Jar.Cookies(mustE2EURL(t, primary+"/account/")))
-	if err := chromedp.Run(auth.ctx, chromedp.Navigate(primary+"/account"), chromedp.WaitVisible(`#passkey-add`), chromedp.Poll(`document.querySelector('#passkeys-list')?.textContent?.includes('No passkeys registered.')`, nil)); err != nil {
+	if err := chromedp.Do(auth.ctx, chromedp.Navigate(primary+"/account"), chromedp.WaitVisible(`#passkey-add`), chromedp.Poll[chromedp.Void](`document.querySelector('#passkeys-list')?.textContent?.includes('No passkeys registered.')`)); err != nil {
 		t.Fatalf("dashboard load: %v", err)
 	}
-	if err := chromedp.Run(auth.ctx, chromedp.Poll(`document.querySelector('#passwordless-convert')?.disabled === true`, nil)); err != nil {
+	if err := chromedp.Do(auth.ctx, chromedp.Poll[chromedp.Void](`document.querySelector('#passwordless-convert')?.disabled === true`)); err != nil {
 		t.Fatalf("password session conversion button enabled: %v", err)
 	}
 	addPasskeyUI(t, auth.ctx, "Lifecycle key", password, "Passkey added.")
 	assertPasskeyNames(t, ordinary, nodes, user.ID, []string{"Lifecycle key"})
 	// A UV registration atomically promotes this password session to MFA.
 	assertAccountConversionAvailable(t, ordinary, primary, user.ID)
-	if err := chromedp.Run(auth.ctx, chromedp.Poll(`document.querySelector('#passwordless-convert')?.disabled === false`, nil)); err != nil {
+	if err := chromedp.Do(auth.ctx, chromedp.Poll[chromedp.Void](`document.querySelector('#passwordless-convert')?.disabled === false`)); err != nil {
 		var diagnostic string
-		_ = chromedp.Run(auth.ctx, chromedp.Evaluate(`JSON.stringify({path:location.pathname,features:globalThis.accountDashboard?.state.account?.features,keys:globalThis.accountDashboard?.state.passkeys?.length,loaded:globalThis.accountDashboard?.state.passkeysLoaded,busy:globalThis.accountDashboard?.state.passkeyBusy,status:document.querySelector('#passkey-status')?.textContent})`, &diagnostic))
+		_ = chromedp.Do(auth.ctx, testbrowser.Evaluate(`JSON.stringify({path:location.pathname,features:globalThis.accountDashboard?.state.account?.features,keys:globalThis.accountDashboard?.state.passkeys?.length,loaded:globalThis.accountDashboard?.state.passkeysLoaded,busy:globalThis.accountDashboard?.state.passkeyBusy,status:document.querySelector('#passkey-status')?.textContent})`, &diagnostic))
 		t.Logf("MFA control state: %s", diagnostic)
 		t.Fatalf("MFA account controls: %v", err)
 	}
@@ -96,14 +100,14 @@ func TestAccountLifecycleUIAcrossPods(t *testing.T) {
 	// Conversion and restoration are real dashboard mutations; the page keeps
 	// the existing browser session while each WebAuthn proof is completed.
 	dialog.Store("Turn off password sign-in for this account?")
-	if err := chromedp.Run(auth.ctx, chromedp.Click(`#passwordless-convert`), chromedp.Poll(`document.querySelector('#passwordless-status')?.textContent === 'Password sign-in disabled.'`, nil)); err != nil {
+	if err := chromedp.Do(auth.ctx, chromedp.Click(`#passwordless-convert`), chromedp.Poll[chromedp.Void](`document.querySelector('#passwordless-status')?.textContent === 'Password sign-in disabled.'`)); err != nil {
 		t.Fatalf("passwordless conversion: %v", err)
 	}
 	assertPasswordLogin(t, primary, secondary, email, "old-password-after-convert", password, http.StatusUnauthorized)
 	for _, node := range nodes {
 		assertAccountFeatures(t, ordinary, node, user.ID, false)
 	}
-	if err := chromedp.Run(auth.ctx, chromedp.WaitVisible(`#password-restore-form`), chromedp.SetValue(`#password-restore-new`, "Account-Lifecycle-Restored-2B"), chromedp.SetValue(`#password-restore-confirm`, "Account-Lifecycle-Restored-2B"), chromedp.Click(`#password-restore-submit`), chromedp.Poll(`document.querySelector('#password-restore-status')?.textContent === 'Password sign-in restored.'`, nil)); err != nil {
+	if err := chromedp.Do(auth.ctx, chromedp.WaitVisible(`#password-restore-form`), chromedp.SetValue(`#password-restore-new`, "Account-Lifecycle-Restored-2B"), chromedp.SetValue(`#password-restore-confirm`, "Account-Lifecycle-Restored-2B"), chromedp.Click(`#password-restore-submit`), chromedp.Poll[chromedp.Void](`document.querySelector('#password-restore-status')?.textContent === 'Password sign-in restored.'`)); err != nil {
 		t.Fatalf("password restore: %v", err)
 	}
 	assertPasswordLogin(t, primary, secondary, email, "restored-password", "Account-Lifecycle-Restored-2B", http.StatusFound)
@@ -112,7 +116,7 @@ func TestAccountLifecycleUIAcrossPods(t *testing.T) {
 	}
 
 	dialog.Store("Delete your account permanently?")
-	if err := chromedp.Run(auth.ctx, chromedp.SetValue(`#self-delete-confirm`, email), chromedp.Click(`#self-delete-button`), chromedp.Poll(`document.querySelector('#account-deleted') != null`, nil)); err != nil {
+	if err := chromedp.Do(auth.ctx, chromedp.SetValue(`#self-delete-confirm`, email), chromedp.Click(`#self-delete-button`), chromedp.Poll[chromedp.Void](`document.querySelector('#account-deleted') != null`)); err != nil {
 		t.Fatalf("self delete: %v", err)
 	}
 	deleted = true

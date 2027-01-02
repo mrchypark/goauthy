@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -80,27 +82,27 @@ func createOAuth2GrantUI(t *testing.T, owner *http.Client, base string, cookie *
 		b, _ := json.Marshal(selector(name))
 		return "document.querySelector(" + string(b) + ")"
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/account"), connectionUIReady(),
 		chromedp.SetValue("#connections-collection", collection),
-		chromedp.Evaluate(`document.querySelector('#connections-collection').dispatchEvent(new Event('change', {bubbles:true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#connections-collection').dispatchEvent(new Event('change', {bubbles:true}))`),
 		connectionUIReady(), chromedp.Click(selector("connection-grants")),
-		chromedp.Poll(js("grant-review")+`?.disabled === false`, nil),
-		chromedp.Poll(js("grant-create")+`?.disabled === true && `+js("grant-review")+`?.checked === false`, nil),
-		chromedp.Poll(`(() => { const text = document.querySelector('[data-grant-panel="`+connection+`"]')?.textContent || ''; return text.includes(`+quoteJS(metadata.Provider)+`) && text.includes(`+quoteJS(metadata.Account)+`) && `+scopesJS(metadata.Scopes)+` && text.includes('access token') && text.includes('refresh token'); })()`, nil),
+		chromedp.Poll[chromedp.Void](js("grant-review")+`?.disabled === false`),
+		chromedp.Poll[chromedp.Void](js("grant-create")+`?.disabled === true && `+js("grant-review")+`?.checked === false`),
+		chromedp.Poll[chromedp.Void](`(() => { const text = document.querySelector('[data-grant-panel="`+connection+`"]')?.textContent || ''; return text.includes(`+quoteJS(metadata.Provider)+`) && text.includes(`+quoteJS(metadata.Account)+`) && `+scopesJS(metadata.Scopes)+` && text.includes('access token') && text.includes('refresh token'); })()`),
 		chromedp.SetValue(selector("grant-consumer"), consumer),
 		chromedp.SetValue(selector("grant-purpose"), "oauth-browser-consent"),
-		chromedp.Evaluate(`(() => { const el = `+js("grant-expiry")+`; const date = new Date(Date.now()+3600000); date.setMinutes(date.getMinutes()-date.getTimezoneOffset()); el.value = date.toISOString().slice(0,16); el.dispatchEvent(new Event('input',{bubbles:true})); })()`, nil),
+		chromedp.Evaluate[chromedp.Void](`(() => { const el = `+js("grant-expiry")+`; const date = new Date(Date.now()+3600000); date.setMinutes(date.getMinutes()-date.getTimezoneOffset()); el.value = date.toISOString().slice(0,16); el.dispatchEvent(new Event('input',{bubbles:true})); })()`),
 	); err != nil {
 		t.Fatalf("open OAuth2 grant consent: %v", err)
 	}
 	var expiry int64
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`new Date(`+js("grant-expiry")+`.value).getTime()`, &expiry)); err != nil || expiry <= 0 {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`new Date(`+js("grant-expiry")+`.value).getTime()`, &expiry)); err != nil || expiry <= 0 {
 		t.Fatalf("read OAuth2 grant expiry: %v", err)
 	}
 	if path := os.Getenv("GOAUTHY_E2E_OAUTH2_GRANT_SCREENSHOT"); path != "" {
 		var screenshot []byte
-		if err := chromedp.Run(ctx, chromedp.FullScreenshot(&screenshot, 90)); err != nil {
+		if err := chromedp.Do(ctx, testbrowser.Save(&screenshot, chromedp.FullScreenshot(90))); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, screenshot, 0600); err != nil {
@@ -108,21 +110,21 @@ func createOAuth2GrantUI(t *testing.T, owner *http.Client, base string, cookie *
 		}
 	}
 	if allowRefresh {
-		if err := chromedp.Run(ctx, chromedp.Click(selector("grant-refresh"))); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(selector("grant-refresh"))); err != nil {
 			t.Fatalf("select refresh consent: %v", err)
 		}
 	}
 	assertUnchanged("review")
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(selector("grant-review")),
 		chromedp.SetValue(selector("grant-purpose"), "changed-purpose"),
-		chromedp.Evaluate(js("grant-purpose")+`.dispatchEvent(new Event('input',{bubbles:true}))`, nil),
-		chromedp.Poll(js("grant-review")+`?.checked === false && `+js("grant-create")+`?.disabled === true`, nil),
+		chromedp.Evaluate[chromedp.Void](js("grant-purpose")+`.dispatchEvent(new Event('input',{bubbles:true}))`),
+		chromedp.Poll[chromedp.Void](js("grant-review")+`?.checked === false && `+js("grant-create")+`?.disabled === true`),
 		chromedp.SetValue(selector("grant-purpose"), "oauth-browser-consent"),
 		chromedp.Click(selector("grant-review")),
-		chromedp.Poll(js("grant-create")+`?.disabled === false`, nil),
+		chromedp.Poll[chromedp.Void](js("grant-create")+`?.disabled === false`),
 		chromedp.Click(selector("grant-create")),
-		chromedp.Poll(js("grant-status")+`?.textContent?.includes('created')`, nil),
+		chromedp.Poll[chromedp.Void](js("grant-status")+`?.textContent?.includes('created')`),
 	); err != nil {
 		t.Fatalf("approve OAuth2 grant consent: %v", err)
 	}

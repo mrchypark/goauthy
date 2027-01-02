@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -76,7 +78,7 @@ func TestElyBrandingBrowser(t *testing.T) {
 	var mu sync.Mutex
 	var failures []string
 	seen := map[string]bool{}
-	chromedp.ListenTarget(ctx, func(event any) {
+	chromedp.Listen(ctx, func(event any) {
 		if response, ok := event.(*network.EventResponseReceived); ok && strings.HasPrefix(response.Response.URL, server.URL) {
 			mu.Lock()
 			defer mu.Unlock()
@@ -93,15 +95,13 @@ func TestElyBrandingBrowser(t *testing.T) {
 				Complete, Controls, Preview, Overflow bool
 				Language, Heading                     string
 			}
-			err := chromedp.Run(ctx,
-				network.Enable(),
-				network.SetExtraHTTPHeaders(network.Headers{"Accept-Language": "ko"}),
+			err := chromedp.Do(ctx,
+				testbrowser.Command(network.Enable, network.EnableParams{}),
+				testbrowser.Command(network.SetExtraHTTPHeaders, network.SetExtraHTTPHeadersParams{Headers: network.Headers{"Accept-Language": "ko"}}),
 				chromedp.EmulateViewport(width, 1000),
 				chromedp.Navigate(server.URL+"/tenant/auth/v1/admin/branding"),
 				chromedp.WaitVisible("[data-theme-copy=title]"),
-				chromedp.Poll(`document.querySelector('#theme-preview-frame')?.contentDocument?.querySelector('#theme-sample-button') && document.querySelector('#theme-logo-image')?.complete && document.fonts.status === 'loaded'`, nil),
-				chromedp.Evaluate(`(()=>{const visible=s=>{const e=document.querySelector(s),r=e?.getBoundingClientRect();return !!r&&r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'};const frame=document.querySelector('#theme-preview-frame');return {Complete:document.readyState==='complete'&&!!document.querySelector('script[src$="/admin/app.js"]')&&!!document.querySelector('#theme-logo-status'),Controls:['#theme-save','#theme-reload','#theme-reset','[data-theme-copy=title]','[data-language-select]'].every(visible),Preview:!!frame.contentDocument.querySelector('#theme-sample-button'),Overflow:document.documentElement.scrollWidth>innerWidth+1,Language:document.documentElement.lang,Heading:document.querySelector('#app h1')?.textContent}})()`, &state),
-				chromedp.FullScreenshot(&screenshot, 90),
+				chromedp.Poll[chromedp.Void](`document.querySelector('#theme-preview-frame')?.contentDocument?.querySelector('#theme-sample-button') && document.querySelector('#theme-logo-image')?.complete && document.fonts.status === 'loaded'`), testbrowser.Evaluate(`(()=>{const visible=s=>{const e=document.querySelector(s),r=e?.getBoundingClientRect();return !!r&&r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden'};const frame=document.querySelector('#theme-preview-frame');return {Complete:document.readyState==='complete'&&!!document.querySelector('script[src$="/admin/app.js"]')&&!!document.querySelector('#theme-logo-status'),Controls:['#theme-save','#theme-reload','#theme-reset','[data-theme-copy=title]','[data-language-select]'].every(visible),Preview:!!frame.contentDocument.querySelector('#theme-sample-button'),Overflow:document.documentElement.scrollWidth>innerWidth+1,Language:document.documentElement.lang,Heading:document.querySelector('#app h1')?.textContent}})()`, &state), testbrowser.Save(&screenshot, chromedp.FullScreenshot(90)),
 			)
 			if err != nil {
 				t.Fatal(err)
@@ -116,7 +116,7 @@ func TestElyBrandingBrowser(t *testing.T) {
 			}
 			if width == 375 {
 				var expanded bool
-				if err := chromedp.Run(ctx, chromedp.Click("#admin-menu-toggle"), chromedp.Evaluate(`document.querySelector('#admin-menu-toggle').getAttribute('aria-expanded')==='true'&&document.querySelector('#admin-navigation').getBoundingClientRect().width>0&&document.documentElement.scrollWidth<=innerWidth+1`, &expanded)); err != nil || !expanded {
+				if err := chromedp.Do(ctx, chromedp.Click("#admin-menu-toggle"), testbrowser.Evaluate(`document.querySelector('#admin-menu-toggle').getAttribute('aria-expanded')==='true'&&document.querySelector('#admin-navigation').getBoundingClientRect().width>0&&document.documentElement.scrollWidth<=innerWidth+1`, &expanded)); err != nil || !expanded {
 					t.Fatalf("mobile menu unavailable or overflowing: expanded=%v err=%v", expanded, err)
 				}
 			}

@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"context"
 	"net/http"
 	"net/url"
@@ -40,21 +42,21 @@ func TestAdminAPIKeyUIAcrossPods(t *testing.T) {
 	var dialogExpected, dialogPrompt atomic.Value
 	dialogExpected.Store("")
 	dialogPrompt.Store("")
-	chromedp.ListenTarget(browser, func(ev interface{}) {
+	chromedp.Listen(browser, func(ev interface{}) {
 		if dialog, ok := ev.(*page.EventJavascriptDialogOpening); ok {
 			want := dialogExpected.Load().(string)
 			accept := want != "" && dialog.Message == want
-			action := page.HandleJavaScriptDialog(accept)
+			params := page.HandleJavaScriptDialogParams{Accept: accept}
 			if dialog.Type == page.DialogTypePrompt && accept {
-				action = action.WithPromptText(dialogPrompt.Load().(string))
+				params.PromptText = dialogPrompt.Load().(string)
 			}
-			go func() { _ = chromedp.Run(browser, action) }()
+			go func() { _ = chromedp.Do(browser, testbrowser.Command(page.HandleJavaScriptDialog, params)) }()
 		}
 	})
 
-	if err := chromedp.Run(browser,
+	if err := chromedp.Do(browser,
 		englishUILocale(primary),
-		network.SetCookie(cookie.Name, cookie.Value).WithDomain(parsed.Hostname()).WithPath("/").WithSecure(parsed.Scheme == "https"),
+		testbrowser.Command(network.SetCookie, network.SetCookieParams{Secure: new(parsed.Scheme == "https"), Path: "/", Domain: parsed.Hostname(), Name: cookie.Name, Value: cookie.Value}),
 		chromedp.Navigate(primary+"/auth/v1/admin/api-keys"),
 		apiKeyUIListReady(),
 	); err != nil {
@@ -64,20 +66,20 @@ func TestAdminAPIKeyUIAcrossPods(t *testing.T) {
 	name := "fixedtestkey"
 	dialogExpected.Store("API key name")
 	dialogPrompt.Store(name)
-	if err := chromedp.Run(browser,
+	if err := chromedp.Do(browser,
 		chromedp.Click("#new-key"),
 		chromedp.WaitVisible("#key-form"),
 		chromedp.SetValue("#key-name", name),
 		chromedp.Click(`[data-group="Events"][data-right="read"]`),
 		// The credential self-test endpoint also requires ApiKeys:read.
 		chromedp.Click(`[data-group="ApiKeys"][data-right="read"]`),
-		chromedp.Click("#key-form button", chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector('#result')?.textContent?.startsWith('Secret (copy now): ')`, nil),
+		chromedp.Click(chromedp.CSS("#key-form button")),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#result')?.textContent?.startsWith('Secret (copy now): ')`),
 	); err != nil {
 		t.Fatalf("create API key UI: %v", err)
 	}
 	var secretText string
-	if err := chromedp.Run(browser, chromedp.TextContent("#result", &secretText)); err != nil {
+	if err := chromedp.Do(browser, testbrowser.Save(&secretText, chromedp.TextContent("#result"))); err != nil {
 		t.Fatalf("read one-time API-key secret: %v", err)
 	}
 	secret := strings.TrimPrefix(secretText, "Secret (copy now): ")
@@ -87,32 +89,32 @@ func TestAdminAPIKeyUIAcrossPods(t *testing.T) {
 	apiKeyTestAcrossNodes(t, nodes, name, secret, http.StatusOK, "created key")
 	apiKeyStatusAcrossNodes(t, nodes, http.MethodGet, "/auth/v1/events", secret, http.StatusOK, "Events read before edit")
 
-	if err := chromedp.Run(browser,
+	if err := chromedp.Do(browser,
 		chromedp.Navigate(primary+"/auth/v1/admin/api-keys"),
 		apiKeyUIListReady(),
-		chromedp.Click(`[data-edit-key="`+name+`"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`[data-edit-key="`+name+`"]`)),
 		chromedp.WaitVisible("#key-form"),
 		chromedp.Click(`[data-group="Events"][data-right="read"]`),
 		chromedp.Click(`[data-group="Clients"][data-right="read"]`),
-		chromedp.Click("#key-form button", chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector('#result')?.textContent === 'Saved'`, nil),
+		chromedp.Click(chromedp.CSS("#key-form button")),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#result')?.textContent === 'Saved'`),
 	); err != nil {
 		t.Fatalf("edit API-key rights UI: %v", err)
 	}
 	apiKeyStatusAcrossNodes(t, nodes, http.MethodGet, "/auth/v1/events", secret, http.StatusForbidden, "Events read after edit")
 	apiKeyStatusAcrossNodes(t, nodes, http.MethodGet, "/auth/v1/clients/goauthy-dev/scopes", secret, http.StatusOK, "Clients read after edit")
 
-	if err := chromedp.Run(browser, chromedp.Navigate(primary+"/auth/v1/admin/api-keys"), apiKeyUIListReady()); err != nil {
+	if err := chromedp.Do(browser, chromedp.Navigate(primary+"/auth/v1/admin/api-keys"), apiKeyUIListReady()); err != nil {
 		t.Fatalf("reload API-key admin UI: %v", err)
 	}
 	rotateSelector := `[data-rotate="` + name + `"]`
-	if err := chromedp.Run(browser,
-		chromedp.Click(rotateSelector, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector('#secret')?.textContent?.startsWith('Rotated secret (copy now): ')`, nil),
+	if err := chromedp.Do(browser,
+		chromedp.Click(chromedp.CSS(rotateSelector)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#secret')?.textContent?.startsWith('Rotated secret (copy now): ')`),
 	); err != nil {
 		t.Fatalf("rotate API key UI: %v", err)
 	}
-	if err := chromedp.Run(browser, chromedp.TextContent("#secret", &secretText)); err != nil {
+	if err := chromedp.Do(browser, testbrowser.Save(&secretText, chromedp.TextContent("#secret"))); err != nil {
 		t.Fatalf("read rotated API-key secret: %v", err)
 	}
 	rotated := strings.TrimPrefix(secretText, "Rotated secret (copy now): ")
@@ -124,8 +126,8 @@ func TestAdminAPIKeyUIAcrossPods(t *testing.T) {
 
 	dialogExpected.Store("Delete API key permanently?")
 	removeSelector := `[data-remove="` + name + `"]`
-	if err := chromedp.Run(browser,
-		chromedp.Click(removeSelector, chromedp.ByQuery),
+	if err := chromedp.Do(browser,
+		chromedp.Click(chromedp.CSS(removeSelector)),
 		chromedp.WaitNotPresent(removeSelector),
 		apiKeyUIListReady(),
 	); err != nil {
@@ -134,11 +136,11 @@ func TestAdminAPIKeyUIAcrossPods(t *testing.T) {
 	apiKeyTestAcrossNodes(t, nodes, name, rotated, http.StatusUnauthorized, "deleted key")
 }
 
-func apiKeyUIListReady() chromedp.Tasks {
-	return chromedp.Tasks{
+func apiKeyUIListReady() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
 		chromedp.WaitVisible("#table"),
-		chromedp.Poll(`document.querySelector('#status')?.textContent !== 'Loading…' && document.querySelector('#status')?.textContent?.length > 0`, nil),
-	}
+		chromedp.Poll[chromedp.Void](`document.querySelector('#status')?.textContent !== 'Loading…' && document.querySelector('#status')?.textContent?.length > 0`),
+	)
 }
 
 func apiKeyTestAcrossNodes(t *testing.T, nodes []string, name, secret string, want int, label string) {

@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"context"
 	"io"
 	"net/http"
@@ -52,7 +54,7 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 	var callbackSeen bool
 	var callbackMu sync.Mutex
 	var loginPostCount atomic.Int32
-	chromedp.ListenTarget(browser, func(event any) {
+	chromedp.Listen(browser, func(event any) {
 		switch request := event.(type) {
 		case *network.EventRequestWillBeSent:
 			parsed, err := url.Parse(request.Request.URL)
@@ -81,9 +83,9 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 	// Allocate Chrome on the journey context, not a short-lived stage context.
 	// Keep this desktop journey independent of the host's headless viewport;
 	// the branded sign-in page and its controls extend below a small viewport.
-	if err := chromedp.Run(browser,
-		network.Enable(),
-		network.SetExtraHTTPHeaders(network.Headers{"Accept-Language": "en"}),
+	if err := chromedp.Do(browser,
+		testbrowser.Command(network.Enable, network.EnableParams{}),
+		testbrowser.Command(network.SetExtraHTTPHeaders, network.SetExtraHTTPHeadersParams{Headers: network.Headers{"Accept-Language": "en"}}),
 		chromedp.EmulateViewport(1280, 1000),
 	); err != nil {
 		t.Fatal("stage browser-start failed")
@@ -94,17 +96,17 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 	stage = "app-start"
 	if err := runLoginJourney(browser, 15*time.Second,
 		chromedp.Navigate(app+"/"),
-		chromedp.WaitVisible(`a[href="/login"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/login"]`)),
 	); err != nil {
 		t.Fatalf("stage app-start failed: %v", err)
 	}
 	var signedOut string
-	if err := runLoginJourney(browser, 10*time.Second, chromedp.Text(`[data-slot="badge"]`, &signedOut, chromedp.ByQuery)); err != nil || signedOut != "Signed out" {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Save(&signedOut, chromedp.Text(chromedp.CSS(`[data-slot="badge"]`)))); err != nil || signedOut != "Signed out" {
 		t.Fatal("stage initial-signed-out failed")
 	}
 
 	loginFormDeadline := time.Now().Add(15 * time.Second)
-	runLoginFormStep := func(name string, action chromedp.Action) {
+	runLoginFormStep := func(name string, action chromedp.Action[chromedp.Void]) {
 		stage = "login-form-" + name
 		remaining := time.Until(loginFormDeadline)
 		if remaining <= 0 {
@@ -114,27 +116,27 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 			t.Fatalf("stage %s failed: %v", stage, err)
 		}
 	}
-	runLoginFormStep("click-link", chromedp.Click(`a[href="/login"]`, chromedp.ByQuery))
-	runLoginFormStep("wait-username", chromedp.WaitVisible(`input[name="username"]`, chromedp.ByQuery))
-	runLoginFormStep("wait-password", chromedp.WaitVisible(`input[name="password"]`, chromedp.ByQuery))
-	runLoginFormStep("wait-client-context", chromedp.WaitVisible(`#login-client-context`, chromedp.ByQuery))
-	runLoginFormStep("wait-submit", chromedp.WaitVisible(`#login-submit`, chromedp.ByQuery))
-	runLoginFormStep("wait-document-and-i18n", chromedp.Poll(`document.readyState === 'complete' && !!globalThis.GoAuthyI18n`, nil))
+	runLoginFormStep("click-link", chromedp.Click(chromedp.CSS(`a[href="/login"]`)))
+	runLoginFormStep("wait-username", chromedp.WaitVisible(chromedp.CSS(`input[name="username"]`)))
+	runLoginFormStep("wait-password", chromedp.WaitVisible(chromedp.CSS(`input[name="password"]`)))
+	runLoginFormStep("wait-client-context", chromedp.WaitVisible(chromedp.CSS(`#login-client-context`)))
+	runLoginFormStep("wait-submit", chromedp.WaitVisible(chromedp.CSS(`#login-submit`)))
+	runLoginFormStep("wait-document-and-i18n", chromedp.Poll[chromedp.Void](`document.readyState === 'complete' && !!globalThis.GoAuthyI18n`))
 	var before loginJourneyPresentation
-	if err := runLoginJourney(browser, 10*time.Second, chromedp.Evaluate(loginJourneyPresentationJS, &before)); err != nil || before.Brand != "Login Journey Brand" || before.Heading == "" || before.Context != "Service sign-in · Continue to login-journey-demo" || before.PanelRadius != "19px" || before.Interaction == "" || !hasLoginJourneyThemeLink(before.ThemeLinks) {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Evaluate(loginJourneyPresentationJS, &before)); err != nil || before.Brand != "Login Journey Brand" || before.Heading == "" || before.Context != "Service sign-in · Continue to login-journey-demo" || before.PanelRadius != "19px" || before.Interaction == "" || !hasLoginJourneyThemeLink(before.ThemeLinks) {
 		t.Fatal("stage login-brand failed")
 	}
 
 	stage = "bad-password"
 	if err := runLoginJourney(browser, 10*time.Second,
-		chromedp.SendKeys(`input[name="username"]`, username, chromedp.ByQuery),
-		chromedp.SendKeys(`input[name="password"]`, "Definitely-Wrong-Login-9!", chromedp.ByQuery),
+		chromedp.SendKeys(chromedp.CSS(`input[name="username"]`), username),
+		chromedp.SendKeys(chromedp.CSS(`input[name="password"]`), "Definitely-Wrong-Login-9!"),
 	); err != nil {
 		t.Fatal("stage bad-password-input failed")
 	}
 	// Check the duplicate-submit guard before the real native POST can unload this document.
 	var submitGuards loginJourneySubmitGuards
-	if err := runLoginJourney(browser, 5*time.Second, chromedp.Evaluate(`(() => {
+	if err := runLoginJourney(browser, 5*time.Second, testbrowser.Evaluate(`(() => {
 		const form = document.querySelector('#login-form');
 		const button = document.querySelector('#login-submit');
 		const progress = document.querySelector('[data-login-progress]');
@@ -150,42 +152,33 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 	})()`, &submitGuards)); err != nil || !submitGuards.FirstBusy || !submitGuards.SecondPrevented || !submitGuards.PageshowReset {
 		t.Fatal("stage pending-submit-guard failed")
 	}
-	if err := runLoginJourney(browser, 10*time.Second, chromedp.Click(`#login-submit`, chromedp.ByQuery)); err != nil {
+	if err := runLoginJourney(browser, 10*time.Second, chromedp.Click(chromedp.CSS(`#login-submit`))); err != nil {
 		t.Fatal("stage bad-password-submit failed")
 	}
-	if err := runLoginJourney(browser, 20*time.Second, chromedp.WaitVisible(`#login-error`, chromedp.ByQuery)); err != nil {
+	if err := runLoginJourney(browser, 20*time.Second, chromedp.WaitVisible(chromedp.CSS(`#login-error`))); err != nil {
 		t.Fatal("stage bad-password-response failed")
 	}
 	if got := loginPostCount.Load(); got != 1 {
 		t.Fatalf("stage duplicate-login-post-count failed: observed %d /auth/login POSTs, want 1", got)
 	}
 	var enteredUsername, clearedPassword, interaction string
-	if err := runLoginJourney(browser, 10*time.Second,
-		chromedp.Value(`input[name="username"]`, &enteredUsername, chromedp.ByQuery),
-		chromedp.Value(`input[name="password"]`, &clearedPassword, chromedp.ByQuery),
-		chromedp.Value(`input[name="interaction"]`, &interaction, chromedp.ByQuery),
-	); err != nil || enteredUsername != username || clearedPassword != "" || interaction == "" {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Save(&enteredUsername, chromedp.Value(chromedp.CSS(`input[name="username"]`))), testbrowser.Save(&clearedPassword, chromedp.Value(chromedp.CSS(`input[name="password"]`))), testbrowser.Save(&interaction, chromedp.Value(chromedp.CSS(`input[name="interaction"]`)))); err != nil || enteredUsername != username || clearedPassword != "" || interaction == "" {
 		t.Fatal("stage retry-context-preserved failed")
 	}
 	if interaction != before.Interaction {
 		t.Fatal("stage login-interaction-preserved failed")
 	}
 	var after loginJourneyPresentation
-	if err := runLoginJourney(browser, 10*time.Second, chromedp.Evaluate(loginJourneyPresentationJS, &after)); err != nil || !sameLoginJourneyPresentation(before, after) {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Evaluate(loginJourneyPresentationJS, &after)); err != nil || !sameLoginJourneyPresentation(before, after) {
 		t.Fatal("stage branded-context-preserved failed")
 	}
 	var errorTitle, errorDetail, errorRole, iconHidden string
-	if err := runLoginJourney(browser, 10*time.Second,
-		chromedp.Text(`#login-error .auth-error-title`, &errorTitle, chromedp.ByQuery),
-		chromedp.Text(`#login-error .auth-error-detail`, &errorDetail, chromedp.ByQuery),
-		chromedp.AttributeValue(`#login-error`, "role", &errorRole, nil, chromedp.ByQuery),
-		chromedp.AttributeValue(`#login-error .auth-error-icon`, "aria-hidden", &iconHidden, nil, chromedp.ByQuery),
-	); err != nil || errorTitle != "Login failed" || errorDetail != "Check your email/username or password" || errorRole != "alert" || iconHidden != "true" {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Save(&errorTitle, chromedp.Text(chromedp.CSS(`#login-error .auth-error-title`))), testbrowser.Save(&errorDetail, chromedp.Text(chromedp.CSS(`#login-error .auth-error-detail`))), testbrowser.Attribute(chromedp.CSS(`#login-error`), "role", &errorRole), testbrowser.Attribute(chromedp.CSS(`#login-error .auth-error-icon`), "aria-hidden", &iconHidden)); err != nil || errorTitle != "Login failed" || errorDetail != "Check your email/username or password" || errorRole != "alert" || iconHidden != "true" {
 		t.Fatal("stage branded-login-error failed")
 	}
 	stage = "login-progress-status-color"
 	var progressStatusColorOK bool
-	if err := runLoginJourney(browser, 5*time.Second, chromedp.Evaluate(`(() => {
+	if err := runLoginJourney(browser, 5*time.Second, testbrowser.Evaluate(`(() => {
 		const progress = document.querySelector('p[data-login-progress]');
 		const title = document.querySelector('#login-error .auth-error-title');
 		return !!progress && !!title && progress.getAttribute('role') === 'status' &&
@@ -196,15 +189,15 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 
 	stage = "correct-password-retry"
 	if err := runLoginJourney(browser, 20*time.Second,
-		chromedp.Clear(`input[name="password"]`, chromedp.ByQuery),
-		chromedp.SendKeys(`input[name="password"]`, password, chromedp.ByQuery),
-		chromedp.Click(`#login-submit`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#account-subject`, chromedp.ByQuery),
+		chromedp.Clear(chromedp.CSS(`input[name="password"]`)),
+		chromedp.SendKeys(chromedp.CSS(`input[name="password"]`), password),
+		chromedp.Click(chromedp.CSS(`#login-submit`)),
+		chromedp.WaitVisible(chromedp.CSS(`#account-subject`)),
 	); err != nil {
 		t.Fatal("stage correct-password-retry failed")
 	}
 	var subject string
-	if err := runLoginJourney(browser, 10*time.Second, chromedp.Text(`#account-subject`, &subject, chromedp.ByQuery)); err != nil || subject != wantSubject {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Save(&subject, chromedp.Text(chromedp.CSS(`#account-subject`)))); err != nil || subject != wantSubject {
 		t.Fatal("stage app-return-identity failed")
 	}
 	callbackMu.Lock()
@@ -220,20 +213,20 @@ func TestLoginFailureRetryAppReturnAndLogout(t *testing.T) {
 	}
 	if err := runLoginJourney(browser, 20*time.Second,
 		chromedp.Navigate(app+"/"),
-		chromedp.WaitVisible(`#account-subject`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#account-subject`)),
 	); err != nil {
 		t.Fatal("stage admin-role-and-app-session failed")
 	}
 
 	stage = "app-logout"
 	if err := runLoginJourney(browser, 20*time.Second,
-		chromedp.Click(`form[action="/logout"] button[type="submit"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`a[href="/login"]`, chromedp.ByQuery),
+		chromedp.Click(chromedp.CSS(`form[action="/logout"] button[type="submit"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/login"]`)),
 	); err != nil {
 		t.Fatal("stage app-logout failed")
 	}
 	stage = "app-reload-signed-out"
-	if err := runLoginJourney(browser, 15*time.Second, chromedp.Reload(), chromedp.WaitVisible(`a[href="/login"]`, chromedp.ByQuery), chromedp.Text(`[data-slot="badge"]`, &signedOut, chromedp.ByQuery)); err != nil || signedOut != "Signed out" {
+	if err := runLoginJourney(browser, 15*time.Second, chromedp.Reload(), chromedp.WaitVisible(chromedp.CSS(`a[href="/login"]`)), testbrowser.Save(&signedOut, chromedp.Text(chromedp.CSS(`[data-slot="badge"]`)))); err != nil || signedOut != "Signed out" {
 		t.Fatal("stage app-reload-signed-out failed")
 	}
 	stage = "identity-provider-session-retained"
@@ -341,18 +334,17 @@ func seedLoginJourneyTheme(t *testing.T, issuer, username, password, clientID, r
 	putThemeUI(t, client, issuer, rbacMutationHeaders(csrf), clientID, theme)
 }
 
-func runLoginJourney(ctx context.Context, timeout time.Duration, actions ...chromedp.Action) error {
+func runLoginJourney(ctx context.Context, timeout time.Duration, actions ...chromedp.Action[chromedp.Void]) error {
 	stage, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	return chromedp.Run(stage, actions...)
+	return chromedp.Do(stage, actions...)
 }
 
 func openAdminDashboardThroughVisibleLogin(ctx context.Context, issuer string) error {
 	var loginLinkVisible bool
 	if err := runLoginJourney(ctx, 15*time.Second,
 		chromedp.Navigate(issuer+"/auth/v1/admin/dashboard"),
-		chromedp.WaitVisible(`#overview-identity, #app .ui-stat-card, a[href="/account/login"]`, chromedp.ByQuery),
-		chromedp.Evaluate(`(() => {
+		chromedp.WaitVisible(chromedp.CSS(`#overview-identity, #app .ui-stat-card, a[href="/account/login"]`)), testbrowser.Evaluate(`(() => {
 			const link = document.querySelector('a[href="/account/login"]');
 			return !!link && link.getClientRects().length > 0 && getComputedStyle(link).visibility !== 'hidden';
 		})()`, &loginLinkVisible),
@@ -360,11 +352,11 @@ func openAdminDashboardThroughVisibleLogin(ctx context.Context, issuer string) e
 		return err
 	}
 	if loginLinkVisible {
-		if err := runLoginJourney(ctx, 15*time.Second, chromedp.Click(`a[href="/account/login"]`, chromedp.ByQuery)); err != nil {
+		if err := runLoginJourney(ctx, 15*time.Second, chromedp.Click(chromedp.CSS(`a[href="/account/login"]`))); err != nil {
 			return err
 		}
 	}
-	return runLoginJourney(ctx, 15*time.Second, chromedp.WaitVisible(`#overview-identity, #app .ui-stat-card`, chromedp.ByQuery))
+	return runLoginJourney(ctx, 15*time.Second, chromedp.WaitVisible(chromedp.CSS(`#overview-identity, #app .ui-stat-card`)))
 }
 
 func writeLoginJourneyFailureArtifact(ctx context.Context, directory, stage string) {
@@ -378,7 +370,7 @@ func writeLoginJourneyFailureArtifact(ctx context.Context, directory, stage stri
 		return
 	}
 	var screenshot []byte
-	mask := chromedp.Evaluate(`document.querySelectorAll('input,textarea,[contenteditable="true"]').forEach((node) => {
+	mask := chromedp.Evaluate[chromedp.Void](`document.querySelectorAll('input,textarea,[contenteditable="true"]').forEach((node) => {
 		node.value = '';
 		node.textContent = '';
 		node.style.visibility = 'hidden';
@@ -386,10 +378,10 @@ func writeLoginJourneyFailureArtifact(ctx context.Context, directory, stage stri
 	for (const selector of ['#account-subject', '#account-email', '#overview-identity']) {
 		const node = document.querySelector(selector);
 		if (node) node.textContent = '[redacted synthetic identity]';
-	}`, nil)
+	}`)
 	stageCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if chromedp.Run(stageCtx, mask, chromedp.CaptureScreenshot(&screenshot)) == nil && len(screenshot) != 0 {
+	if chromedp.Do(stageCtx, mask, testbrowser.Save(&screenshot, chromedp.CaptureScreenshot())) == nil && len(screenshot) != 0 {
 		_ = os.WriteFile(filepath.Join(directory, "failure.png"), screenshot, 0o600)
 	}
 }

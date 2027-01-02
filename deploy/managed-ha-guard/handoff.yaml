@@ -1,0 +1,143 @@
+# Create once in the guarded namespace after binding the client Service.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: goauthy-client-handoff
+data:
+  serviceUID: SERVICE_UID
+  sourceUID: SOURCE_UID
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: goauthy-handoff
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: goauthy-handoff-control
+rules:
+  - apiGroups: [""]
+    resources: [configmaps]
+    resourceNames: [goauthy-client-handoff]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: goauthy-handoff-control
+subjects:
+  - {kind: ServiceAccount, name: goauthy-handoff}
+  - {kind: ServiceAccount, name: rhiza-operator}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: goauthy-handoff-control
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: goauthy-handoff
+rules:
+  - apiGroups: [""]
+    resources: [services]
+    resourceNames: [goauthy-client]
+    verbs: [get]
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: goauthy-handoff
+subjects:
+  - {kind: ServiceAccount, name: goauthy-handoff}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: goauthy-handoff
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: goauthy-handoff
+spec:
+  podSelector:
+    matchLabels: {app: goauthy-handoff}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: {}
+      ports: [{port: 8080, protocol: TCP}]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app.kubernetes.io/name: goauthy}
+      ports: [{port: 8080, protocol: TCP}]
+    - ports: [{port: 443, protocol: TCP}, {port: 6443, protocol: TCP}]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: goauthy-handoff
+spec:
+  selector: {app: goauthy-handoff}
+  ports: [{name: http, port: 8080}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: goauthy-handoff
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: goauthy-handoff}
+  template:
+    metadata:
+      labels: {app: goauthy-handoff}
+    spec:
+      serviceAccountName: goauthy-handoff
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gateway
+          command: ["/usr/local/bin/rhiza-ha-init"]
+          # The operator image contains only the identity initializer.
+          image: HANDOFF_IMAGE
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          env:
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef: {fieldPath: metadata.namespace}
+          args:
+            - serve-handoff-gateway
+            - --listen=0.0.0.0:8080
+            - --admin-listen=0.0.0.0:8081
+            - --service=goauthy-client
+            - --service-uid=SERVICE_UID
+            - --source-uid=SOURCE_UID
+            - --read-post-paths=
+            - --wait=180s
+            - --max-pending=128
+          readinessProbe:
+            httpGet: {path: /readyz, port: 8081}
+            periodSeconds: 2
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: goauthy-from-handoff
+spec:
+  podSelector:
+    matchLabels: {app.kubernetes.io/name: goauthy}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: goauthy-handoff}
+      ports: [{port: 8080, protocol: TCP}]

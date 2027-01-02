@@ -1,8 +1,12 @@
 package browser
 
 import (
+	"github.com/chromedp/cdproto/cdp"
+
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"context"
-	"encoding/base64"
+
 	"net/url"
 	"os"
 	"strings"
@@ -50,11 +54,11 @@ func TestAccountErrorFeedbackUI(t *testing.T) {
 	}()
 	// Keep Chrome allocation on the long-lived browser context; a short-lived
 	// stage context here can cancel the process as soon as setup returns.
-	if err := chromedp.Run(browser,
+	if err := chromedp.Do(browser,
 		chromedp.EmulateViewport(1280, 1000),
-		network.Enable(),
+		testbrowser.Command(network.Enable, network.EnableParams{}),
 		englishUILocale(issuer),
-		network.SetExtraHTTPHeaders(network.Headers{"Accept-Language": "en"}),
+		testbrowser.Command(network.SetExtraHTTPHeaders, network.SetExtraHTTPHeadersParams{Headers: network.Headers{"Accept-Language": "en"}}),
 	); err != nil {
 		t.Fatal("start account error UI browser")
 	}
@@ -64,39 +68,39 @@ func TestAccountErrorFeedbackUI(t *testing.T) {
 	stage = "app-start"
 	if err := runLoginJourney(browser, 15*time.Second,
 		chromedp.Navigate(app+"/"),
-		chromedp.WaitVisible(`a[href="/login"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/login"]`)),
 	); err != nil {
 		t.Fatalf("app start: %v", err)
 	}
 	stage = "login-form"
 	if err := runLoginJourney(browser, 15*time.Second,
-		chromedp.Click(`a[href="/login"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`input[name="username"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`input[name="password"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#login-client-context`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#login-submit`, chromedp.ByQuery),
-		chromedp.Poll(`document.readyState === 'complete' && !!globalThis.GoAuthyI18n`, nil),
+		chromedp.Click(chromedp.CSS(`a[href="/login"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`input[name="username"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`input[name="password"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#login-client-context`)),
+		chromedp.WaitVisible(chromedp.CSS(`#login-submit`)),
+		chromedp.Poll[chromedp.Void](`document.readyState === 'complete' && !!globalThis.GoAuthyI18n`),
 	); err != nil {
 		t.Fatalf("login form: %v", err)
 	}
 	stage = "native-oidc-submit"
 	if err := runLoginJourney(browser, 15*time.Second,
-		chromedp.SetValue(`input[name="username"]`, username, chromedp.ByQuery),
-		chromedp.SetValue(`input[name="password"]`, password, chromedp.ByQuery),
-		chromedp.ScrollIntoView(`#login-submit`, chromedp.ByQuery),
-		chromedp.Click(`#login-submit`, chromedp.ByQuery),
+		chromedp.SetValue(chromedp.CSS(`input[name="username"]`), username),
+		chromedp.SetValue(chromedp.CSS(`input[name="password"]`), password),
+		chromedp.ScrollIntoView(chromedp.CSS(`#login-submit`)),
+		chromedp.Click(chromedp.CSS(`#login-submit`)),
 	); err != nil {
 		t.Fatalf("native OIDC submit: %v", err)
 	}
 	stage = "native-oidc-return"
 	if err := runLoginJourney(browser, 20*time.Second,
-		chromedp.WaitVisible(`#account-subject`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#account-subject`)),
 	); err != nil {
 		t.Fatalf("native OIDC app login: %v", err)
 	}
 	stage = "verify-native-oidc-subject"
 	var subject string
-	if err := runLoginJourney(browser, 10*time.Second, chromedp.Text(`#account-subject`, &subject, chromedp.ByQuery)); err != nil || subject != wantSubject {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Save(&subject, chromedp.Text(chromedp.CSS(`#account-subject`)))); err != nil || subject != wantSubject {
 		t.Fatalf("native OIDC app subject=%q, want configured synthetic subject", subject)
 	}
 	stage = "admin-dashboard-visible-login"
@@ -105,19 +109,16 @@ func TestAccountErrorFeedbackUI(t *testing.T) {
 	}
 	stage = "open-account-through-normal-link"
 	if err := runLoginJourney(browser, 15*time.Second,
-		chromedp.WaitVisible(`a[href="/account"]`, chromedp.ByQuery),
-		chromedp.Click(`a[href="/account"]`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#profile`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#profile-name`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`a[href="/account"]`)),
+		chromedp.Click(chromedp.CSS(`a[href="/account"]`)),
+		chromedp.WaitVisible(chromedp.CSS(`#profile`)),
+		chromedp.WaitVisible(chromedp.CSS(`#profile-name`)),
 	); err != nil {
 		t.Fatalf("open account through normal issuer link: %v", err)
 	}
 	var initialProfileName, initialProfileContent string
 	stage = "verify-loaded-profile"
-	if err := runLoginJourney(browser, 10*time.Second,
-		chromedp.Text(`#profile-name`, &initialProfileName, chromedp.ByQuery),
-		chromedp.Text(`#profile-content`, &initialProfileContent, chromedp.ByQuery),
-	); err != nil || strings.TrimSpace(initialProfileName) == "" || !strings.Contains(initialProfileContent, initialProfileName) {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Save(&initialProfileName, chromedp.Text(chromedp.CSS(`#profile-name`))), testbrowser.Save(&initialProfileContent, chromedp.Text(chromedp.CSS(`#profile-content`)))); err != nil || strings.TrimSpace(initialProfileName) == "" || !strings.Contains(initialProfileContent, initialProfileName) {
 		t.Fatalf("account profile heading/content not loaded: heading-empty=%t", strings.TrimSpace(initialProfileName) == "")
 	}
 
@@ -127,14 +128,7 @@ func TestAccountErrorFeedbackUI(t *testing.T) {
 		var bold bool
 		selector := "#" + id
 		stage = "read-feedback-" + id
-		if err := runLoginJourney(browser, 10*time.Second,
-			chromedp.AttributeValue(selector, "role", &role, nil, chromedp.ByQuery),
-			chromedp.AttributeValue(selector, "aria-live", &live, nil, chromedp.ByQuery),
-			chromedp.AttributeValue(selector+" .status-icon", "aria-hidden", &iconHidden, nil, chromedp.ByQuery),
-			chromedp.Text(selector+" strong", &title, chromedp.ByQuery),
-			chromedp.Text(selector+" .status-detail", &detail, chromedp.ByQuery),
-			chromedp.Evaluate(`(() => { const e = document.querySelector('`+selector+` strong'); return !!e && parseInt(getComputedStyle(e).fontWeight, 10) >= 600; })()`, &bold),
-		); err != nil {
+		if err := runLoginJourney(browser, 10*time.Second, testbrowser.Attribute(chromedp.CSS(selector), "role", &role), testbrowser.Attribute(chromedp.CSS(selector), "aria-live", &live), testbrowser.Attribute(chromedp.CSS(selector+" .status-icon"), "aria-hidden", &iconHidden), testbrowser.Save(&title, chromedp.Text(chromedp.CSS(selector+" strong"))), testbrowser.Save(&detail, chromedp.Text(chromedp.CSS(selector+" .status-detail"))), testbrowser.Evaluate(`(() => { const e = document.querySelector('`+selector+` strong'); return !!e && parseInt(getComputedStyle(e).fontWeight, 10) >= 600; })()`, &bold)); err != nil {
 			t.Fatalf("read %s error feedback: %v", id, err)
 		}
 		if role != "alert" || live != "assertive" || iconHidden != "true" || title != wantTitle || detail == "" || !bold {
@@ -146,46 +140,40 @@ func TestAccountErrorFeedbackUI(t *testing.T) {
 	const candidate = "Account-Error-Candidate-2B"
 	stage = "submit-password-mismatch"
 	if err := runLoginJourney(browser, 20*time.Second,
-		chromedp.WaitVisible(`#password-form`, chromedp.ByQuery),
-		chromedp.ScrollIntoView(`#password-form button[type="submit"]`, chromedp.ByQuery),
-		chromedp.SetValue(`#password-current`, badCurrent, chromedp.ByQuery),
-		chromedp.SetValue(`#password-new`, candidate, chromedp.ByQuery),
-		chromedp.SetValue(`#password-confirm`, candidate, chromedp.ByQuery),
-		chromedp.Click(`#password-form button[type="submit"]`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector('#password-status')?.getAttribute('role') === 'alert'`, nil),
+		chromedp.WaitVisible(chromedp.CSS(`#password-form`)),
+		chromedp.ScrollIntoView(chromedp.CSS(`#password-form button[type="submit"]`)),
+		chromedp.SetValue(chromedp.CSS(`#password-current`), badCurrent),
+		chromedp.SetValue(chromedp.CSS(`#password-new`), candidate),
+		chromedp.SetValue(chromedp.CSS(`#password-confirm`), candidate),
+		chromedp.Click(chromedp.CSS(`#password-form button[type="submit"]`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#password-status')?.getAttribute('role') === 'alert'`),
 	); err != nil {
 		t.Fatalf("submit password mismatch: %v", err)
 	}
 	assertErrorFeedback("password-status", "Please check this message.")
 	var currentValue, newValue, confirmValue, profileText, profileNameAfter string
 	stage = "verify-password-form-preserved"
-	if err := runLoginJourney(browser, 10*time.Second,
-		chromedp.Value(`#password-current`, &currentValue, chromedp.ByQuery),
-		chromedp.Value(`#password-new`, &newValue, chromedp.ByQuery),
-		chromedp.Value(`#password-confirm`, &confirmValue, chromedp.ByQuery),
-		chromedp.Text(`#profile-content`, &profileText, chromedp.ByQuery),
-		chromedp.Text(`#profile-name`, &profileNameAfter, chromedp.ByQuery),
-	); err != nil || currentValue != badCurrent || newValue != candidate || confirmValue != candidate || profileText != initialProfileContent || profileNameAfter != initialProfileName {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Save(&currentValue, chromedp.Value(chromedp.CSS(`#password-current`))), testbrowser.Save(&newValue, chromedp.Value(chromedp.CSS(`#password-new`))), testbrowser.Save(&confirmValue, chromedp.Value(chromedp.CSS(`#password-confirm`))), testbrowser.Save(&profileText, chromedp.Text(chromedp.CSS(`#profile-content`))), testbrowser.Save(&profileNameAfter, chromedp.Text(chromedp.CSS(`#profile-name`)))); err != nil || currentValue != badCurrent || newValue != candidate || confirmValue != candidate || profileText != initialProfileContent || profileNameAfter != initialProfileName {
 		t.Fatal("rejected password change cleared form values or changed the loaded profile")
 	}
 
 	// This controlled CDP response exercises only the browser's profile-load
 	// error rendering; it is not evidence of a real backend failure.
 	fulfilled := make(chan error, 1)
-	chromedp.ListenTarget(browser, func(event any) {
+	chromedp.Listen(browser, func(event any) {
 		paused, ok := event.(*fetch.EventRequestPaused)
 		if !ok {
 			return
 		}
 		requestURL, err := url.Parse(paused.Request.URL)
 		if err != nil || requestURL.Scheme != issuerURL.Scheme || requestURL.Host != issuerURL.Host || requestURL.Path != "/account/data" || requestURL.RawQuery != "" {
-			go func() { _ = chromedp.Run(browser, fetch.ContinueRequest(paused.RequestID)) }()
+			go func() {
+				_ = chromedp.Do(browser, testbrowser.Command(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: paused.RequestID}))
+			}()
 			return
 		}
 		go func() {
-			err := chromedp.Run(browser, fetch.FulfillRequest(paused.RequestID, 503).
-				WithResponseHeaders([]*fetch.HeaderEntry{{Name: "Content-Type", Value: "application/json"}}).
-				WithBody(base64.StdEncoding.EncodeToString([]byte(`{"error":"controlled UI fixture failure"}`))))
+			err := chromedp.Do(browser, testbrowser.Command(fetch.FulfillRequest, fetch.FulfillRequestParams{Body: []byte(`{"error":"controlled UI fixture failure"}`), ResponseHeaders: []*fetch.HeaderEntry{{Name: "Content-Type", Value: "application/json"}}, RequestID: paused.RequestID, ResponseCode: 503}))
 			select {
 			case fulfilled <- err:
 			default:
@@ -195,9 +183,9 @@ func TestAccountErrorFeedbackUI(t *testing.T) {
 	pattern := issuerURL.Scheme + "://" + issuerURL.Host + "/account/data"
 	stage = "controlled-profile-503-reload"
 	if err := runLoginJourney(browser, 20*time.Second,
-		fetch.Enable().WithPatterns([]*fetch.RequestPattern{{URLPattern: pattern, RequestStage: fetch.RequestStageRequest}}),
+		testbrowser.Command(fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{{URLPattern: pattern, RequestStage: fetch.RequestStageRequest}}}),
 		chromedp.Reload(),
-		chromedp.Poll(`document.querySelector('#profile-status')?.getAttribute('role') === 'alert'`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#profile-status')?.getAttribute('role') === 'alert'`),
 	); err != nil {
 		t.Fatalf("reload account with controlled profile 503: %v", err)
 	}
@@ -214,11 +202,7 @@ func TestAccountErrorFeedbackUI(t *testing.T) {
 	var profileAfterFailure string
 	var passwordSectionHidden bool
 	stage = "verify-profile-load-failure-cleared-data"
-	if err := runLoginJourney(browser, 10*time.Second,
-		chromedp.Text(`#profile-content`, &profileAfterFailure, chromedp.ByQuery),
-		chromedp.Evaluate(`document.querySelector('#password-section')?.hidden === true`, &passwordSectionHidden),
-		fetch.Disable(),
-	); err != nil || strings.TrimSpace(profileAfterFailure) != "" || !passwordSectionHidden {
+	if err := runLoginJourney(browser, 10*time.Second, testbrowser.Save(&profileAfterFailure, chromedp.Text(chromedp.CSS(`#profile-content`))), testbrowser.Evaluate(`document.querySelector('#password-section')?.hidden === true`, &passwordSectionHidden), testbrowser.Command(fetch.Disable, cdp.Empty{})); err != nil || strings.TrimSpace(profileAfterFailure) != "" || !passwordSectionHidden {
 		t.Fatal("profile-load failure left stale profile data or password controls visible")
 	}
 }

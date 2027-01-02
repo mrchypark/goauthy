@@ -100,7 +100,7 @@ prepare_guard_image() {
   guard_tag="docker.io/library/goauthy-guard-$nonce:local"
   docker_kiri tag "$GOAUTHY_E2E_IMAGE" "$guard_tag"
   docker_kiri save "$guard_tag" | docker_kiri exec -i "$GOAUTHY_E2E_KIRI_CONTAINER" ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images import - >/dev/null
-  hash=$(kiri_images ls | awk -v tag="$guard_tag" '$1 == tag {print $3}')
+  hash=$(kiri_images ls "name==$guard_tag" | awk -v tag="$guard_tag" '$1 == tag {print $3}')
   guard_ref="${guard_tag%:*}@$hash"
   kiri_images tag "$guard_tag" "$guard_ref"
   kiri_images label "$guard_ref" io.cri-containerd.image=managed
@@ -189,9 +189,9 @@ run_json_zero_skip() {
 	rm -f "$json_out"
 	set +e
 	if [ -n "$pattern" ]; then
-		go test -json -tags=e2e -mod=readonly -count=1 -v "$pkg" -run "$pattern" -timeout "$timeout" >"$json_out"
+		go test -json -tags=e2e,s3,gcs -mod=readonly -count=1 -v "$pkg" -run "$pattern" -timeout "$timeout" >"$json_out"
 	else
-		go test -json -tags=e2e -mod=readonly -count=1 -v "$pkg" -timeout "$timeout" >"$json_out"
+		go test -json -tags=e2e,s3,gcs -mod=readonly -count=1 -v "$pkg" -timeout "$timeout" >"$json_out"
 	fi
 	rc=$?
 	set -e
@@ -212,7 +212,7 @@ run_json_zero_skip() {
 
 run_compile() {
 	echo "=== compile check: ./e2e/managedha/... ==="
-	go test -tags=e2e -mod=readonly -c -o /dev/null ./e2e/managedha/...
+	go test -tags=e2e,s3,gcs -mod=readonly -c -o /dev/null ./e2e/managedha/...
 }
 
 run_non_kiri() {
@@ -296,7 +296,7 @@ run_kiri_k8s() {
 
 	if [ "$suite_owns_image" = true ] || ! docker_kiri image inspect "$GOAUTHY_E2E_IMAGE" >/dev/null 2>&1; then
 		echo "Building container image $GOAUTHY_E2E_IMAGE"
-		docker_kiri buildx build --load --tag "$GOAUTHY_E2E_IMAGE" "$root"
+		docker_kiri buildx build --build-arg GOAUTHY_BUILD_TAGS=s3 --load --tag "$GOAUTHY_E2E_IMAGE" "$root"
 	fi
 
 	prepare_guard_image

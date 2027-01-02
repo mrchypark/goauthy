@@ -40,11 +40,11 @@ func TestAccountBrowserLayoutAndKeyboard(t *testing.T) {
 	ctx := testbrowser.Start(t)
 	for _, viewport := range []struct{ width, height int64 }{{1280, 800}, {390, 844}, {320, 640}} {
 		var valid bool
-		if err := chromedp.Run(ctx, chromedp.EmulateViewport(viewport.width, viewport.height), chromedp.Navigate(server.URL+"/account"), chromedp.WaitVisible(`#preferred-username`), chromedp.Evaluate(`document.documentElement.scrollWidth <= innerWidth && !!document.querySelector('#username-form button[data-slot=button]') && getComputedStyle(document.querySelector('#username-form button')).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(document.querySelector('[data-language-select]')).backgroundImage !== 'none'`, &valid)); err != nil || !valid {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(viewport.width, viewport.height), chromedp.Navigate(server.URL+"/account"), chromedp.WaitVisible(`#preferred-username`), testbrowser.Evaluate(`document.documentElement.scrollWidth <= innerWidth && !!document.querySelector('#username-form button[data-slot=button]') && getComputedStyle(document.querySelector('#username-form button')).backgroundColor !== 'rgba(0, 0, 0, 0)' && getComputedStyle(document.querySelector('[data-language-select]')).backgroundImage !== 'none'`, &valid)); err != nil || !valid {
 			t.Fatalf("viewport %dx%d: valid=%v err=%v", viewport.width, viewport.height, valid, err)
 		}
 		var offset float64
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, testbrowser.Evaluate(`(() => {
             const center = selector => {
                 const rect = document.querySelector(selector).getBoundingClientRect();
                 return rect.top + rect.height / 2;
@@ -53,10 +53,9 @@ func TestAccountBrowserLayoutAndKeyboard(t *testing.T) {
         })()`, &offset)); err != nil || offset > 0.5 {
 			t.Fatalf("viewport %dx%d: topbar center offset=%vpx err=%v", viewport.width, viewport.height, offset, err)
 		}
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Click(`[data-connection-grants]:enabled`),
-			chromedp.WaitVisible(`[data-grant-panel] .connection-key-settings`),
-			chromedp.Evaluate(`(() => {
+			chromedp.WaitVisible(`[data-grant-panel] .connection-key-settings`), testbrowser.Evaluate(`(() => {
 				const row = document.querySelector('#connections-list > .connection-row');
 				const bounds = row.getBoundingClientRect();
 				const edit = row.querySelector('[data-connection-edit]').getBoundingClientRect();
@@ -73,11 +72,11 @@ func TestAccountBrowserLayoutAndKeyboard(t *testing.T) {
 		}
 	}
 	var focused bool
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL+"/account"), input.DispatchKeyEvent(input.KeyDown).WithKey("Tab").WithCode("Tab"), input.DispatchKeyEvent(input.KeyUp).WithKey("Tab").WithCode("Tab"), chromedp.Evaluate(`document.activeElement.matches('.skip-link') && getComputedStyle(document.activeElement).top !== '-100px'`, &focused)); err != nil || !focused {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+"/account"), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyDown}), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyUp}), testbrowser.Evaluate(`document.activeElement.matches('.skip-link') && getComputedStyle(document.activeElement).top !== '-100px'`, &focused)); err != nil || !focused {
 		t.Fatalf("skip link focus=%v err=%v", focused, err)
 	}
 	var submitFocused bool
-	if err := chromedp.Run(ctx, chromedp.Focus(`#preferred-username`), input.DispatchKeyEvent(input.KeyDown).WithKey("Tab").WithCode("Tab"), input.DispatchKeyEvent(input.KeyUp).WithKey("Tab").WithCode("Tab"), chromedp.Evaluate(`document.activeElement.matches('#username-form button[type=submit]')`, &submitFocused)); err != nil || !submitFocused {
+	if err := chromedp.Do(ctx, chromedp.Focus(`#preferred-username`), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyDown}), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyUp}), testbrowser.Evaluate(`document.activeElement.matches('#username-form button[type=submit]')`, &submitFocused)); err != nil || !submitFocused {
 		t.Fatalf("username submit focus=%v err=%v", submitFocused, err)
 	}
 }

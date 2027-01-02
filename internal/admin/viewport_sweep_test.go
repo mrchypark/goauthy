@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -94,7 +96,7 @@ func TestAdminAllScreensResizeAndTheme(t *testing.T) {
 	defer cancel()
 
 	var jsErrors []string
-	chromedp.ListenTarget(ctx, func(ev any) {
+	chromedp.Listen(ctx, func(ev any) {
 		if ex, ok := ev.(*runtime.EventExceptionThrown); ok {
 			jsErrors = append(jsErrors, ex.ExceptionDetails.Text)
 		}
@@ -117,8 +119,8 @@ func TestAdminAllScreensResizeAndTheme(t *testing.T) {
 	for _, mode := range []string{"light", "dark"} {
 		for _, route := range routes {
 			t.Run(fmt.Sprintf("%s%s", mode, route), func(t *testing.T) {
-				if err := chromedp.Run(ctx,
-					emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: mode}}),
+				if err := chromedp.Do(ctx,
+					testbrowser.Command(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: mode}}}),
 					chromedp.EmulateViewport(1440, 900),
 					chromedp.Navigate(server.URL+route),
 					chromedp.WaitVisible("#app h1"),
@@ -132,9 +134,8 @@ func TestAdminAllScreensResizeAndTheme(t *testing.T) {
 						SymbolColor string `json:"symbolColor"`
 						NavVisible  bool   `json:"navVisible"`
 					}
-					err := chromedp.Run(ctx,
-						chromedp.EmulateViewport(vp.w, vp.h),
-						chromedp.Evaluate(`(() => {
+					err := chromedp.Do(ctx,
+						chromedp.EmulateViewport(vp.w, vp.h), testbrowser.Evaluate(`(() => {
 							const overflow = document.documentElement.scrollWidth > window.innerWidth + 1;
 							const selects = [...document.querySelectorAll('select')];
 							const badSelects = selects.filter(s => {
@@ -165,10 +166,8 @@ func TestAdminAllScreensResizeAndTheme(t *testing.T) {
 					}
 					if vp.w == 375 {
 						var toggled bool
-						if err := chromedp.Run(ctx,
-							chromedp.Click("#admin-menu-toggle"),
-							chromedp.Evaluate(`document.querySelector('#admin-menu-toggle').getAttribute('aria-expanded') === 'true' && getComputedStyle(document.querySelector('#admin-navigation')).display !== 'none' && document.documentElement.scrollWidth <= window.innerWidth + 1`, &toggled),
-							chromedp.Click("#admin-menu-toggle"),
+						if err := chromedp.Do(ctx,
+							chromedp.Click("#admin-menu-toggle"), testbrowser.Evaluate(`document.querySelector('#admin-menu-toggle').getAttribute('aria-expanded') === 'true' && getComputedStyle(document.querySelector('#admin-navigation')).display !== 'none' && document.documentElement.scrollWidth <= window.innerWidth + 1`, &toggled), chromedp.Click("#admin-menu-toggle"),
 						); err != nil || !toggled {
 							t.Fatalf("%s %s mobile toggle failed: toggled=%v err=%v", mode, route, toggled, err)
 						}

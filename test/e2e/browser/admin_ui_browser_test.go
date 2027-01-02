@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"context"
 	"encoding/json"
 	"io"
@@ -38,52 +40,54 @@ func TestAdminUIBrowserAcrossPods(t *testing.T) {
 	defer cancelBrowser()
 	var expectedDialog atomic.Value
 	expectedDialog.Store("")
-	chromedp.ListenTarget(browserCtx, func(ev interface{}) {
+	chromedp.Listen(browserCtx, func(ev interface{}) {
 		if dialog, ok := ev.(*page.EventJavascriptDialogOpening); ok {
 			accept := dialog.Message == expectedDialog.Load().(string) && dialog.Message != ""
-			go func() { _ = chromedp.Run(browserCtx, page.HandleJavaScriptDialog(accept)) }()
+			go func() {
+				_ = chromedp.Do(browserCtx, testbrowser.Command(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: accept}))
+			}()
 		}
 	})
-	if err := chromedp.Run(browserCtx, englishUILocale(primary), chromedp.Navigate(primary)); err != nil {
+	if err := chromedp.Do(browserCtx, englishUILocale(primary), chromedp.Navigate(primary)); err != nil {
 		t.Fatalf("Chromium unavailable: %v", err)
 	}
-	if err := chromedp.Run(browserCtx, network.SetCookie(cookie.Name, cookie.Value).WithDomain(parsed.Hostname()).WithPath("/").WithSecure(parsed.Scheme == "https")); err != nil {
+	if err := chromedp.Do(browserCtx, testbrowser.Command(network.SetCookie, network.SetCookieParams{Secure: new(parsed.Scheme == "https"), Path: "/", Domain: parsed.Hostname(), Name: cookie.Name, Value: cookie.Value})); err != nil {
 		t.Fatal(err)
 	}
 	roleName := "ui-browser-role-" + strings.ToLower(strings.ReplaceAll(username, "@", "-"))
 	groupName := roleName + "-group"
 	for _, tc := range []struct{ kind, name string }{{"roles", roleName}, {"groups", groupName}} {
 		base := primary + "/auth/v1/admin/" + tc.kind
-		if err := chromedp.Run(browserCtx, chromedp.Navigate(base), chromedp.WaitVisible(`a[data-slot="button"]`), chromedp.Click(`a[data-slot="button"]`, chromedp.ByQuery), chromedp.WaitVisible("#entity"), chromedp.SendKeys("#name", tc.name), chromedp.Click("#entity button", chromedp.ByQuery), adminUIListReady()); err != nil {
+		if err := chromedp.Do(browserCtx, chromedp.Navigate(base), chromedp.WaitVisible(`a[data-slot="button"]`), chromedp.Click(chromedp.CSS(`a[data-slot="button"]`)), chromedp.WaitVisible("#entity"), chromedp.SendKeys("#name", tc.name), chromedp.Click(chromedp.CSS("#entity button")), adminUIListReady()); err != nil {
 			t.Fatalf("%s create UI: %v", tc.kind, err)
 		}
 		entity := rbacAssertListed(t, client, primary, tc.kind, rbacEntity{Name: tc.name})
-		if err := chromedp.Run(browserCtx, chromedp.Navigate(base), adminUIListReady()); err != nil {
+		if err := chromedp.Do(browserCtx, chromedp.Navigate(base), adminUIListReady()); err != nil {
 			t.Fatal(err)
 		}
 		var html string
 		selector := `a[href="/auth/v1/admin/` + tc.kind + `/` + entity.ID + `"]`
-		if err := chromedp.Run(browserCtx, chromedp.WaitVisible(selector), chromedp.OuterHTML("#table", &html)); err != nil || !strings.Contains(html, tc.name) {
+		if err := chromedp.Do(browserCtx, chromedp.WaitVisible(selector), testbrowser.Save(&html, chromedp.OuterHTML("#table"))); err != nil || !strings.Contains(html, tc.name) {
 			t.Fatalf("%s not persisted html=%q err=%v", tc.kind, html, err)
 		}
 		updated := tc.name + "-updated"
-		if err := chromedp.Run(browserCtx, chromedp.Click(selector), chromedp.WaitVisible("#entity"), chromedp.SetValue("#name", updated), chromedp.Click("#entity button", chromedp.ByQuery), adminUIListReady()); err != nil {
+		if err := chromedp.Do(browserCtx, chromedp.Click(selector), chromedp.WaitVisible("#entity"), chromedp.SetValue("#name", updated), chromedp.Click(chromedp.CSS("#entity button")), adminUIListReady()); err != nil {
 			t.Fatalf("%s edit UI: %v", tc.kind, err)
 		}
 		rbacAssertListed(t, client, primary, tc.kind, rbacEntity{Name: updated})
 		expectedDialog.Store("Delete " + strings.TrimSuffix(tc.kind, "s") + " permanently?")
-		if err := chromedp.Run(browserCtx, chromedp.Navigate(base), adminUIListReady(), chromedp.Click(`a[href="/auth/v1/admin/`+tc.kind+`/`+entity.ID+`"]`), chromedp.WaitVisible("#entity"), chromedp.Click("#delete", chromedp.ByQuery), adminUIListReady(), chromedp.WaitNotPresent(`a[href="/auth/v1/admin/`+tc.kind+`/`+entity.ID+`"]`)); err != nil {
+		if err := chromedp.Do(browserCtx, chromedp.Navigate(base), adminUIListReady(), chromedp.Click(`a[href="/auth/v1/admin/`+tc.kind+`/`+entity.ID+`"]`), chromedp.WaitVisible("#entity"), chromedp.Click(chromedp.CSS("#delete")), adminUIListReady(), chromedp.WaitNotPresent(`a[href="/auth/v1/admin/`+tc.kind+`/`+entity.ID+`"]`)); err != nil {
 			t.Fatalf("%s delete UI: %v", tc.kind, err)
 		}
 		rbacAssertAbsent(t, client, primary, tc.kind, updated)
 	}
 	userEmail := "ui-browser-user-" + strings.ToLower(strings.ReplaceAll(username, "@", "-")) + "@goauthy.e2e"
-	if err := chromedp.Run(browserCtx, chromedp.Navigate(primary+"/auth/v1/admin/users"), chromedp.WaitVisible(`a[data-slot="button"]`), chromedp.Click(`a[data-slot="button"]`, chromedp.ByQuery), chromedp.WaitVisible("#user"), chromedp.SendKeys("#email", userEmail), chromedp.SendKeys("#given", "Initial"), chromedp.SetValue("#language", "fr"), chromedp.SendKeys("#preferred", "ui-created-member"), chromedp.SendKeys("#timezone", "Asia/Seoul"), chromedp.SendKeys("#expiry", "4102444800"), chromedp.Click("#user button", chromedp.ByQuery), adminUIListReady()); err != nil {
+	if err := chromedp.Do(browserCtx, chromedp.Navigate(primary+"/auth/v1/admin/users"), chromedp.WaitVisible(`a[data-slot="button"]`), chromedp.Click(chromedp.CSS(`a[data-slot="button"]`)), chromedp.WaitVisible("#user"), chromedp.SendKeys("#email", userEmail), chromedp.SendKeys("#given", "Initial"), chromedp.SetValue("#language", "fr"), chromedp.SendKeys("#preferred", "ui-created-member"), chromedp.SendKeys("#timezone", "Asia/Seoul"), chromedp.SendKeys("#expiry", "4102444800"), chromedp.Click(chromedp.CSS("#user button")), adminUIListReady()); err != nil {
 		t.Fatalf("user create UI: %v", err)
 	}
 	userID := findAdminUser(t, client, primary, userEmail)
 	selector := `a[href="/auth/v1/admin/users/` + userID + `"]`
-	if err := chromedp.Run(browserCtx, chromedp.WaitVisible(selector), chromedp.Click(selector), chromedp.WaitVisible("#user"), chromedp.SetValue("#given", "Browser"), chromedp.Click("#user button", chromedp.ByQuery), adminUIListReady()); err != nil {
+	if err := chromedp.Do(browserCtx, chromedp.WaitVisible(selector), chromedp.Click(selector), chromedp.WaitVisible("#user"), chromedp.SetValue("#given", "Browser"), chromedp.Click(chromedp.CSS("#user button")), adminUIListReady()); err != nil {
 		t.Fatalf("user edit UI: %v", err)
 	}
 	response := do(t, client, http.MethodGet, primary+"/auth/v1/users/"+userID, nil, nil)
@@ -102,7 +106,7 @@ func TestAdminUIBrowserAcrossPods(t *testing.T) {
 		t.Fatal("UI creation fields were lost during creation or editing")
 	}
 	expectedDialog.Store("Delete subject " + userID + " permanently?")
-	if err := chromedp.Run(browserCtx, chromedp.Click(selector), chromedp.WaitVisible("#user"), chromedp.Click("#user-delete", chromedp.ByQuery), adminUIListReady(), chromedp.WaitNotPresent(selector)); err != nil {
+	if err := chromedp.Do(browserCtx, chromedp.Click(selector), chromedp.WaitVisible("#user"), chromedp.Click(chromedp.CSS("#user-delete")), adminUIListReady(), chromedp.WaitNotPresent(selector)); err != nil {
 		t.Fatalf("user delete UI: %v", err)
 	}
 	response = do(t, client, http.MethodGet, primary+"/auth/v1/users/"+userID, nil, nil)
@@ -111,7 +115,7 @@ func TestAdminUIBrowserAcrossPods(t *testing.T) {
 		t.Fatalf("deleted user status=%d", response.StatusCode)
 	}
 	// A second node must accept the same issuer-bound cookie after the UI work.
-	if err := chromedp.Run(browserCtx, chromedp.Navigate(secondary+"/auth/v1/admin/users"), adminUIListReady()); err != nil {
+	if err := chromedp.Do(browserCtx, chromedp.Navigate(secondary+"/auth/v1/admin/users"), adminUIListReady()); err != nil {
 		t.Fatalf("secondary admin UI: %v", err)
 	}
 }
@@ -138,6 +142,6 @@ func findAdminUser(t *testing.T, client *http.Client, base, email string) string
 
 // A list container appears before its fetch finishes. Wait for populated status,
 // so empty-list assertions cannot pass against a still-loading page.
-func adminUIListReady() chromedp.Tasks {
-	return chromedp.Tasks{chromedp.WaitVisible("#table"), chromedp.Poll(`document.querySelector("#status")?.textContent !== "Loading…" && document.querySelector("#status")?.textContent?.length > 0`, nil)}
+func adminUIListReady() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(chromedp.WaitVisible("#table"), chromedp.Poll[chromedp.Void](`document.querySelector("#status")?.textContent !== "Loading…" && document.querySelector("#status")?.textContent?.length > 0`))
 }

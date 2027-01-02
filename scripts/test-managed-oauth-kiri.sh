@@ -43,17 +43,17 @@ PY
   docker --context kiri buildx build --build-arg GOAUTHY_BUILD_TAGS=s3 --load --tag "$tag" .
 )
 docker --context kiri save "$tag" | docker --context kiri exec -i kiri-k8s ctr -a /run/k3s/containerd/containerd.sock -n k8s.io images import - >/dev/null
-digest=$(kiri_images ls | awk -v name="$tag" '$1==name {print $3}')
+digest=$(kiri_images ls "name==$tag" | awk -v name="$tag" '$1==name {print $3}')
 test -n "$digest"
 digest_ref="${tag%:*}@$digest"
 kiri_images tag "$tag" "$digest_ref"
 kiri_images label "$digest_ref" io.cri-containerd.image=managed
 export GOAUTHY_E2E_GUARD_IMAGE="$digest_ref"
-operator="${GOAUTHY_E2E_OPERATOR_REPO_TAG:-ghcr.io/mrchypark/rhiza-operator:v0.1.8}"
-opdigest=$(kiri_images ls | awk -v name="$operator" '$1==name {print $3}')
+operator="${GOAUTHY_E2E_OPERATOR_REPO_TAG:-ghcr.io/mrchypark/rhiza-operator:v0.1.13}"
+opdigest=$(kiri_images ls "name==$operator" | awk -v name="$operator" '$1==name {print $3}')
 if [ -z "$opdigest" ]; then
   kiri_images pull "$operator"
-  opdigest=$(kiri_images ls | awk -v name="$operator" '$1==name {print $3}')
+  opdigest=$(kiri_images ls "name==$operator" | awk -v name="$operator" '$1==name {print $3}')
 fi
 test -n "$opdigest"
 export GOAUTHY_E2E_OPERATOR_IMAGE="$operator@$opdigest"

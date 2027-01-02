@@ -27,7 +27,7 @@ func TestLoginBrowserLayoutAndKeyboard(t *testing.T) {
 	ctx := testbrowser.Start(t)
 	for _, viewport := range []struct{ width, height int64 }{{1280, 800}, {390, 844}, {320, 640}} {
 		var valid bool
-		if err := chromedp.Run(ctx, chromedp.EmulateViewport(viewport.width, viewport.height), chromedp.Navigate(server.URL+"/account/login"), chromedp.WaitVisible(`input[name=username]`), chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, chromedp.EmulateViewport(viewport.width, viewport.height), chromedp.Navigate(server.URL+"/account/login"), chromedp.WaitVisible(`input[name=username]`), testbrowser.Evaluate(`(() => {
 			const sel = document.querySelector('[data-language-select]');
 			const st = sel ? getComputedStyle(sel) : null;
 			return document.documentElement.scrollWidth <= innerWidth &&
@@ -43,8 +43,8 @@ func TestLoginBrowserLayoutAndKeyboard(t *testing.T) {
 	// Live viewport resizing without page reload across light and dark modes
 	// must never restore native select arrows or lose chevron spacing.
 	for _, scheme := range []string{"light", "dark"} {
-		if err := chromedp.Run(ctx,
-			emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}}),
+		if err := chromedp.Do(ctx,
+			testbrowser.Command(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}}}),
 			chromedp.Navigate(server.URL+"/account/login"),
 			chromedp.WaitVisible(`input[name=username]`),
 		); err != nil {
@@ -52,7 +52,7 @@ func TestLoginBrowserLayoutAndKeyboard(t *testing.T) {
 		}
 		for _, viewport := range []struct{ width, height int64 }{{320, 640}, {390, 844}, {480, 800}, {540, 800}, {640, 800}, {800, 800}, {1024, 768}, {1280, 800}, {480, 800}} {
 			var valid bool
-			if err := chromedp.Run(ctx, chromedp.EmulateViewport(viewport.width, viewport.height), chromedp.Evaluate(`(() => {
+			if err := chromedp.Do(ctx, chromedp.EmulateViewport(viewport.width, viewport.height), testbrowser.Evaluate(`(() => {
 				const sel = document.querySelector('[data-language-select]');
 				const st = sel ? getComputedStyle(sel) : null;
 				return !!sel && st.appearance === 'none' && st.webkitAppearance === 'none' &&
@@ -63,11 +63,11 @@ func TestLoginBrowserLayoutAndKeyboard(t *testing.T) {
 		}
 	}
 	var focused bool
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL+"/account/login"), input.DispatchKeyEvent(input.KeyDown).WithKey("Tab").WithCode("Tab"), input.DispatchKeyEvent(input.KeyUp).WithKey("Tab").WithCode("Tab"), chromedp.Evaluate(`document.activeElement.matches('select, a, input, button') && document.activeElement !== document.body`, &focused)); err != nil || !focused {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+"/account/login"), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyDown}), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyUp}), testbrowser.Evaluate(`document.activeElement.matches('select, a, input, button') && document.activeElement !== document.body`, &focused)); err != nil || !focused {
 		t.Fatalf("keyboard focus=%v err=%v", focused, err)
 	}
 	var passwordFocused, submitFocused bool
-	if err := chromedp.Run(ctx, chromedp.Focus(`input[name=username]`), input.DispatchKeyEvent(input.KeyDown).WithKey("Tab").WithCode("Tab"), input.DispatchKeyEvent(input.KeyUp).WithKey("Tab").WithCode("Tab"), chromedp.Evaluate(`document.activeElement.matches('input[name=password]')`, &passwordFocused), input.DispatchKeyEvent(input.KeyDown).WithKey("Tab").WithCode("Tab"), input.DispatchKeyEvent(input.KeyUp).WithKey("Tab").WithCode("Tab"), chromedp.Evaluate(`document.activeElement.matches('#login-form button[type=submit]')`, &submitFocused)); err != nil || !passwordFocused || !submitFocused {
+	if err := chromedp.Do(ctx, chromedp.Focus(`input[name=username]`), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyDown}), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyUp}), testbrowser.Evaluate(`document.activeElement.matches('input[name=password]')`, &passwordFocused), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyDown}), testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyUp}), testbrowser.Evaluate(`document.activeElement.matches('#login-form button[type=submit]')`, &submitFocused)); err != nil || !passwordFocused || !submitFocused {
 		t.Fatalf("keyboard password=%v submit=%v err=%v", passwordFocused, submitFocused, err)
 	}
 }

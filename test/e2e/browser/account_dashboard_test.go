@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -103,34 +105,34 @@ func TestAccountDashboardAcrossPods(t *testing.T) {
 	defer cancelAlloc()
 	pageCtx, cancelPage := chromedp.NewContext(alloc)
 	defer cancelPage()
-	if err := chromedp.Run(pageCtx,
+	if err := chromedp.Do(pageCtx,
 		englishUILocale(primary),
 		chromedp.Navigate(primary),
-		network.SetCookie(cookie.Name, cookie.Value).WithDomain(parsed.Hostname()).WithPath("/").WithSecure(parsed.Scheme == "https"),
+		testbrowser.Command(network.SetCookie, network.SetCookieParams{Secure: new(parsed.Scheme == "https"), Path: "/", Domain: parsed.Hostname(), Name: cookie.Name, Value: cookie.Value}),
 		chromedp.Navigate(primary+"/account"), chromedp.WaitVisible("#profile"),
-		chromedp.Poll(`document.querySelector('#profile')?.textContent?.includes('Dashboard Member') && document.querySelector('#profile')?.textContent?.includes('`+email+`')`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#profile')?.textContent?.includes('Dashboard Member') && document.querySelector('#profile')?.textContent?.includes('`+email+`')`),
 	); err != nil {
 		t.Fatalf("dashboard Chromium profile: %v", err)
 	}
-	if err := chromedp.Run(pageCtx, chromedp.Navigate(secondary+"/account"), chromedp.WaitVisible("#profile"), chromedp.Poll(`document.querySelector('#profile')?.textContent?.includes('Dashboard Member')`, nil)); err != nil {
+	if err := chromedp.Do(pageCtx, chromedp.Navigate(secondary+"/account"), chromedp.WaitVisible("#profile"), chromedp.Poll[chromedp.Void](`document.querySelector('#profile')?.textContent?.includes('Dashboard Member')`)); err != nil {
 		t.Fatalf("secondary dashboard profile: %v", err)
 	}
-	if err := chromedp.Run(pageCtx,
+	if err := chromedp.Do(pageCtx,
 		chromedp.Navigate(primary+"/account"), chromedp.WaitVisible(`#username-form`),
-		chromedp.Poll(`document.querySelector('#profile')?.textContent?.includes('Dashboard Member')`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#profile')?.textContent?.includes('Dashboard Member')`),
 		chromedp.SetValue(`#preferred-username`, "dashboard-member"), chromedp.Click(`#username-form button[type="submit"]`),
-		chromedp.Poll(`document.querySelector('#username-status')?.textContent === 'Username saved.'`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#username-status')?.textContent === 'Username saved.'`),
 	); err != nil {
 		t.Fatalf("preferred username form: %v", err)
 	}
 	for _, node := range adminUpdateNodes(primary, secondary, os.Getenv("GOAUTHY_E2E_TERTIARY_URL")) {
 		assertPreferredUsername(t, ordinary, node, "dashboard-member")
 	}
-	if err := chromedp.Run(pageCtx,
+	if err := chromedp.Do(pageCtx,
 		chromedp.WaitVisible(`#attribute-dashboard_detail`),
 		chromedp.SetValue(`#attribute-dashboard_detail`, "Seoul"),
 		chromedp.Click(`#attributes-form button[type="submit"]`),
-		chromedp.Poll(`document.querySelector('#attributes-status')?.textContent === 'Details saved.'`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#attributes-status')?.textContent === 'Details saved.'`),
 	); err != nil {
 		t.Fatalf("editable attribute form: %v", err)
 	}
@@ -140,7 +142,7 @@ func TestAccountDashboardAcrossPods(t *testing.T) {
 
 	// The shipped password form is exercised through its real controls. A
 	// successful self-change intentionally preserves the current session.
-	if err := chromedp.Run(pageCtx, chromedp.Navigate(primary+"/account"), chromedp.WaitVisible(`#password-form`), chromedp.Poll(`document.querySelector('#profile')?.textContent?.includes('Dashboard Member')`, nil), chromedp.SetValue(`#password-current`, password), chromedp.SetValue(`#password-new`, "Account-Dashboard-Updated-2B"), chromedp.SetValue(`#password-confirm`, "Account-Dashboard-Updated-2B"), chromedp.Click(`#password-form button[type="submit"]`), chromedp.Poll(`document.querySelector('#password-status')?.textContent === 'Password changed. Use the new password the next time you sign in.'`, nil)); err != nil {
+	if err := chromedp.Do(pageCtx, chromedp.Navigate(primary+"/account"), chromedp.WaitVisible(`#password-form`), chromedp.Poll[chromedp.Void](`document.querySelector('#profile')?.textContent?.includes('Dashboard Member')`), chromedp.SetValue(`#password-current`, password), chromedp.SetValue(`#password-new`, "Account-Dashboard-Updated-2B"), chromedp.SetValue(`#password-confirm`, "Account-Dashboard-Updated-2B"), chromedp.Click(`#password-form button[type="submit"]`), chromedp.Poll[chromedp.Void](`document.querySelector('#password-status')?.textContent === 'Password changed. Use the new password the next time you sign in.'`)); err != nil {
 		t.Fatalf("password form: %v", err)
 	}
 	for _, node := range adminUpdateNodes(primary, secondary, os.Getenv("GOAUTHY_E2E_TERTIARY_URL")) {

@@ -127,7 +127,7 @@ func buildHostGoauthyBinary(t testing.TB) string {
 		out := filepath.Join(base, "goauthy-host")
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		cmd := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", out, "./cmd/goauthy")
+		cmd := exec.CommandContext(ctx, "go", "build", "-tags=s3,gcs", "-mod=readonly", "-o", out, "./cmd/goauthy")
 		cmd.Dir = root
 		if output, err := cmd.CombinedOutput(); err != nil {
 			hostBuildErr = fmt.Errorf("build ./cmd/goauthy: %w\n%s", err, output)
@@ -160,7 +160,7 @@ func buildLinuxManagedBinaries(t testing.TB) (string, string) {
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
 
-		cmd1 := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", goauthyOut, "./cmd/goauthy")
+		cmd1 := exec.CommandContext(ctx, "go", "build", "-tags=s3,gcs", "-mod=readonly", "-o", goauthyOut, "./cmd/goauthy")
 		cmd1.Dir = root
 		cmd1.Env = env
 		if out, err := cmd1.CombinedOutput(); err != nil {
@@ -168,7 +168,7 @@ func buildLinuxManagedBinaries(t testing.TB) (string, string) {
 			return
 		}
 
-		cmd2 := exec.CommandContext(ctx, "go", "build", "-mod=readonly", "-o", initOut, "github.com/mrchypark/rhiza/cmd/rhiza-ha-init")
+		cmd2 := exec.CommandContext(ctx, "go", "build", "-tags=s3,gcs", "-mod=readonly", "-o", initOut, "github.com/mrchypark/rhiza/cmd/rhiza-ha-init")
 		cmd2.Dir = root
 		cmd2.Env = env
 		if out, err := cmd2.CombinedOutput(); err != nil {
@@ -2259,7 +2259,7 @@ func runGoTestJSON(t *testing.T, pkg, runPattern string, timeout time.Duration) 
 	root := repoRoot(t)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout+30*time.Second)
 	defer cancel()
-	args := []string{"test", "-json", "-mod=readonly", "-count=1", pkg}
+	args := []string{"test", "-json", "-tags=s3,gcs", "-mod=readonly", "-count=1", pkg}
 	if runPattern != "" {
 		args = append(args, "-run", runPattern)
 	}

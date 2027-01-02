@@ -36,6 +36,8 @@ spec:
             matchLabels:
               app.kubernetes.io/name: goauthy
       ports:
+        - protocol: TCP
+          port: 8080
         - protocol: UDP
           port: 8444
     - to:

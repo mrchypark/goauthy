@@ -4,6 +4,10 @@
 package passkey
 
 import (
+	"github.com/chromedp/cdproto/cdp"
+
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -89,8 +93,8 @@ func TestPasskeyVirtualAuthenticatorAcrossPods(t *testing.T) {
 		t.Fatalf("password modification token after registration status=%d, want 400", status)
 	}
 	mfaStart := beginMFAProof(t, client, secondary, subject, csrf)
-	if err := chromedp.Run(browserCtx, chromedp.ActionFunc(func(c context.Context) error {
-		return cdpwebauthn.SetResponseOverrideBits(auth.id).WithIsBadUV(true).Do(c)
+	if err := chromedp.Do(browserCtx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(c, testbrowser.Command(cdpwebauthn.SetResponseOverrideBits, cdpwebauthn.SetResponseOverrideBitsParams{IsBadUV: new(true), AuthenticatorID: auth.id}))
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -98,8 +102,8 @@ func TestPasskeyVirtualAuthenticatorAcrossPods(t *testing.T) {
 	if status, _ := finishMFAProof(t, client, tertiary, subject, csrf, mfaStart.Code, badMFAAssertion); status != http.StatusBadRequest {
 		t.Fatalf("MFA bad-UV finish status=%d, want 400", status)
 	}
-	if err := chromedp.Run(browserCtx, chromedp.ActionFunc(func(c context.Context) error {
-		return cdpwebauthn.SetResponseOverrideBits(auth.id).WithIsBadUV(false).Do(c)
+	if err := chromedp.Do(browserCtx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(c, testbrowser.Command(cdpwebauthn.SetResponseOverrideBits, cdpwebauthn.SetResponseOverrideBitsParams{IsBadUV: new(false), AuthenticatorID: auth.id}))
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -171,8 +175,8 @@ func TestPasskeyVirtualAuthenticatorAcrossPods(t *testing.T) {
 	// remains usable after reverse conversion.
 	noUV := passwordlessClient(t, client, secondary)
 	noUVStart := beginLogin(t, noUV, secondary, "passkey-no-uv")
-	if err := chromedp.Run(browserCtx, chromedp.ActionFunc(func(c context.Context) error {
-		return cdpwebauthn.SetResponseOverrideBits(auth.id).WithIsBadUV(true).Do(c)
+	if err := chromedp.Do(browserCtx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(c, testbrowser.Command(cdpwebauthn.SetResponseOverrideBits, cdpwebauthn.SetResponseOverrideBitsParams{IsBadUV: new(true), AuthenticatorID: auth.id}))
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -180,8 +184,8 @@ func TestPasskeyVirtualAuthenticatorAcrossPods(t *testing.T) {
 	if status := finishLogin(t, noUV, secondary, noUVStart.Code, noUVAssertion); status != http.StatusUnauthorized {
 		t.Fatalf("UV-less assertion status=%d, want 401", status)
 	}
-	if err := chromedp.Run(browserCtx, chromedp.ActionFunc(func(c context.Context) error {
-		return cdpwebauthn.SetResponseOverrideBits(auth.id).WithIsBadUV(false).Do(c)
+	if err := chromedp.Do(browserCtx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(c, testbrowser.Command(cdpwebauthn.SetResponseOverrideBits, cdpwebauthn.SetResponseOverrideBitsParams{IsBadUV: new(false), AuthenticatorID: auth.id}))
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +199,7 @@ func TestPasskeyVirtualAuthenticatorAcrossPods(t *testing.T) {
 	}
 	after := auth.credentials(t)
 	if len(after) != 1 || after[0].SignCount <= before {
-		t.Fatalf("assertion did not advance authenticator counter: before=%d after=%+v", before, after)
+		t.Fatalf("assertion did not advance authenticator counter: before=%v after=%+v", before, after)
 	}
 
 	// Pod C sees the shared session/ceremony state and rejects the exact replay.
@@ -229,8 +233,8 @@ func assertForcedMFABootstrapClient(t *testing.T, browserCtx context.Context, au
 	stepUp := browserClient(t)
 	interaction := beginDynamicAuthorization(t, stepUp, primary, clientID, redirectURI, "forced-mfa-bad", "")
 	badStart := passwordForcedMFA(t, stepUp, secondary, interaction, username, password)
-	if err := chromedp.Run(browserCtx, chromedp.ActionFunc(func(c context.Context) error {
-		return cdpwebauthn.SetResponseOverrideBits(auth.id).WithIsBadUV(true).Do(c)
+	if err := chromedp.Do(browserCtx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(c, testbrowser.Command(cdpwebauthn.SetResponseOverrideBits, cdpwebauthn.SetResponseOverrideBitsParams{IsBadUV: new(true), AuthenticatorID: auth.id}))
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -241,8 +245,8 @@ func assertForcedMFABootstrapClient(t *testing.T, browserCtx context.Context, au
 	} else {
 		response.Body.Close()
 	}
-	if err := chromedp.Run(browserCtx, chromedp.ActionFunc(func(c context.Context) error {
-		return cdpwebauthn.SetResponseOverrideBits(auth.id).WithIsBadUV(false).Do(c)
+	if err := chromedp.Do(browserCtx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(c, testbrowser.Command(cdpwebauthn.SetResponseOverrideBits, cdpwebauthn.SetResponseOverrideBitsParams{IsBadUV: new(false), AuthenticatorID: auth.id}))
 	})); err != nil {
 		t.Fatal(err)
 	}
@@ -281,20 +285,20 @@ func assertForcedMFABootstrapClient(t *testing.T, browserCtx context.Context, au
 // native form POST to webauthn_finish which redirects to the registered
 // callback.  A network.EventRequestWillBeSent listener captures that
 // redirect and asserts non-empty code, exact state, and no error.
-func assertBrowserPasskeyButtonLogin(t *testing.T, browserCtx context.Context, base, username, state string, wantAfterCounter int64, auth *virtualAuthenticator) {
+func assertBrowserPasskeyButtonLogin(t *testing.T, browserCtx context.Context, base, username, state string, wantAfterCounter float64, auth *virtualAuthenticator) {
 	t.Helper()
 	// Clear all Chrome cookies so the login is a fresh credential ceremony.
-	if err := chromedp.Run(browserCtx, network.ClearBrowserCookies()); err != nil {
+	if err := chromedp.Do(browserCtx, testbrowser.Command(network.ClearBrowserCookies, cdp.Empty{})); err != nil {
 		t.Fatal(err)
 	}
 	// Verify no cookies remain for the origin.
-	if err := chromedp.Run(browserCtx, chromedp.ActionFunc(func(c context.Context) error {
-		cookies, err := network.GetCookies().WithURLs([]string{base + "/"}).Do(c)
+	if err := chromedp.Do(browserCtx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		result, err := chromedp.Call(c, network.GetCookies, network.GetCookiesParams{URLs: []string{base + "/"}})
 		if err != nil {
 			return err
 		}
-		if len(cookies) != 0 {
-			return fmt.Errorf("cookies remain after clear: %d", len(cookies))
+		if len(result.Cookies) != 0 {
+			return fmt.Errorf("cookies remain after clear: %d", len(result.Cookies))
 		}
 		return nil
 	})); err != nil {
@@ -307,7 +311,7 @@ func assertBrowserPasskeyButtonLogin(t *testing.T, browserCtx context.Context, b
 		location *url.URL
 	}
 	redirect := make(chan redirectResult, 1)
-	chromedp.ListenTarget(browserCtx, func(ev interface{}) {
+	chromedp.Listen(browserCtx, func(ev interface{}) {
 		req, ok := ev.(*network.EventRequestWillBeSent)
 		if !ok {
 			return
@@ -327,7 +331,7 @@ func assertBrowserPasskeyButtonLogin(t *testing.T, browserCtx context.Context, b
 
 	ctx, cancel := context.WithTimeout(browserCtx, 15*time.Second)
 	defer cancel()
-	if err := chromedp.Run(ctx, chromedp.Navigate(authorizeURL)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(authorizeURL)); err != nil {
 		t.Fatalf("passkey button login: navigate: %v", err)
 	}
 
@@ -344,13 +348,13 @@ func assertBrowserPasskeyButtonLogin(t *testing.T, browserCtx context.Context, b
 	default:
 	}
 
-	if err := chromedp.Run(ctx, chromedp.WaitVisible(`input[name="username"]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.WaitVisible(chromedp.CSS(`input[name="username"]`))); err != nil {
 		t.Fatalf("passkey button login form: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.SetValue(`input[name="username"]`, username, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.SetValue(chromedp.CSS(`input[name="username"]`), username)); err != nil {
 		t.Fatalf("passkey button login form: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#passkey-btn`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`#passkey-btn`))); err != nil {
 		t.Fatalf("passkey button login form: %v", err)
 	}
 
@@ -375,7 +379,7 @@ func assertBrowserPasskeyButtonLogin(t *testing.T, browserCtx context.Context, b
 	// The virtual authenticator counter must have advanced.
 	after := auth.credentials(t)
 	if len(after) != 1 || after[0].SignCount <= wantAfterCounter {
-		t.Fatalf("passkey button login: counter did not advance: before=%d after=%+v", wantAfterCounter, after)
+		t.Fatalf("passkey button login: counter did not advance: before=%v after=%+v", wantAfterCounter, after)
 	}
 }
 
@@ -719,13 +723,14 @@ func newVirtualAuthenticator(t *testing.T, parent context.Context) *virtualAuthe
 	ctx, cancel := chromedp.NewContext(alloc)
 	a := &virtualAuthenticator{ctx: ctx, cancel: cancel, cancelAlloc: cancelAlloc}
 	t.Cleanup(func() { cancel(); cancelAlloc() })
-	if err := chromedp.Run(ctx); err != nil {
+	if err := chromedp.Do(ctx); err != nil {
 		t.Fatalf("Chrome unavailable for explicitly enabled passkey E2E: %v", err)
 	}
 	var product string
-	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(c context.Context) error {
+	if err := chromedp.Do(ctx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
 		var err error
-		_, product, _, _, _, err = browser.GetVersion().Do(c)
+		result, err := chromedp.Call(c, browser.GetVersion, cdp.Empty{})
+		product = result.Product
 		return err
 	})); err != nil {
 		t.Fatal(err)
@@ -733,12 +738,13 @@ func newVirtualAuthenticator(t *testing.T, parent context.Context) *virtualAuthe
 	// Exercise the required CDP capabilities below; a hard-coded major version
 	// silently skipped otherwise compatible browsers after an automatic update.
 	t.Logf("passkey virtual authenticator browser: %s", product)
-	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(c context.Context) error {
-		if err := cdpwebauthn.Enable().Do(c); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		if err := chromedp.Do(c, testbrowser.Command(cdpwebauthn.Enable, cdpwebauthn.EnableParams{})); err != nil {
 			return err
 		}
 		var err error
-		a.id, err = cdpwebauthn.AddVirtualAuthenticator(&cdpwebauthn.VirtualAuthenticatorOptions{Protocol: cdpwebauthn.AuthenticatorProtocolCtap2, Ctap2version: cdpwebauthn.Ctap2versionCtap21, Transport: cdpwebauthn.AuthenticatorTransportInternal, HasResidentKey: true, HasUserVerification: true, IsUserVerified: true, AutomaticPresenceSimulation: true}).Do(c)
+		result, err := chromedp.Call(c, cdpwebauthn.AddVirtualAuthenticator, cdpwebauthn.AddVirtualAuthenticatorParams{Options: &cdpwebauthn.VirtualAuthenticatorOptions{Protocol: cdpwebauthn.AuthenticatorProtocolCtap2, Ctap2version: cdpwebauthn.Ctap2versionCtap21, Transport: cdpwebauthn.AuthenticatorTransportInternal, HasResidentKey: true, HasUserVerification: true, IsUserVerified: true, AutomaticPresenceSimulation: true}})
+		a.id = result.AuthenticatorID
 		return err
 	})); err != nil {
 		t.Fatal(err)
@@ -746,16 +752,19 @@ func newVirtualAuthenticator(t *testing.T, parent context.Context) *virtualAuthe
 	return a
 }
 func (a *virtualAuthenticator) close() {
-	_ = chromedp.Run(a.ctx, chromedp.ActionFunc(func(c context.Context) error { return cdpwebauthn.Disable().Do(c) }))
+	_ = chromedp.Do(a.ctx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		return chromedp.Do(c, testbrowser.Command(cdpwebauthn.Disable, cdp.Empty{}))
+	}))
 	a.cancel()
 	a.cancelAlloc()
 }
 func (a *virtualAuthenticator) credentials(t *testing.T) []*cdpwebauthn.Credential {
 	t.Helper()
 	var credentials []*cdpwebauthn.Credential
-	if err := chromedp.Run(a.ctx, chromedp.ActionFunc(func(c context.Context) error {
+	if err := chromedp.Do(a.ctx, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
 		var err error
-		credentials, err = cdpwebauthn.GetCredentials(a.id).Do(c)
+		result, err := chromedp.Call(c, cdpwebauthn.GetCredentials, cdpwebauthn.GetCredentialsParams{AuthenticatorID: a.id})
+		credentials = result.Credentials
 		return err
 	})); err != nil {
 		t.Fatal(err)
@@ -765,13 +774,13 @@ func (a *virtualAuthenticator) credentials(t *testing.T) []*cdpwebauthn.Credenti
 
 func setChromeCookies(t *testing.T, ctx context.Context, base string, cookies []*http.Cookie) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Navigate(base)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base)); err != nil {
 		t.Fatal(err)
 	}
 	for _, cookie := range cookies {
 		c := cookie
-		if err := chromedp.Run(ctx, chromedp.ActionFunc(func(x context.Context) error {
-			return network.SetCookie(c.Name, c.Value).WithURL(base + c.Path).WithHTTPOnly(c.HttpOnly).WithSecure(c.Secure).Do(x)
+		if err := chromedp.Do(ctx, chromedp.Func(func(x context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(x, testbrowser.Command(network.SetCookie, network.SetCookieParams{Secure: new(c.Secure), HTTPOnly: new(c.HttpOnly), URL: base + c.Path, Name: c.Name, Value: c.Value}))
 		})); err != nil {
 			t.Fatal(err)
 		}
@@ -790,7 +799,7 @@ func replaceRPID(raw json.RawMessage, rpID string) json.RawMessage {
 }
 func assertCreateRejected(t *testing.T, ctx context.Context, origin string, options json.RawMessage) {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Navigate(origin)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(origin)); err != nil {
 		t.Fatal(err)
 	}
 	var result map[string]string
@@ -804,7 +813,7 @@ func assertCreateRejected(t *testing.T, ctx context.Context, origin string, opti
 }
 func webauthnCreate(t *testing.T, ctx context.Context, base string, options json.RawMessage) json.RawMessage {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Navigate(base)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base)); err != nil {
 		t.Fatal(err)
 	}
 	var result map[string]json.RawMessage
@@ -818,7 +827,7 @@ func webauthnCreate(t *testing.T, ctx context.Context, base string, options json
 }
 func webauthnGet(t *testing.T, ctx context.Context, base string, options json.RawMessage) json.RawMessage {
 	t.Helper()
-	if err := chromedp.Run(ctx, chromedp.Navigate(base)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base)); err != nil {
 		t.Fatal(err)
 	}
 	var result map[string]json.RawMessage
@@ -832,18 +841,18 @@ func webauthnGet(t *testing.T, ctx context.Context, base string, options json.Ra
 }
 func evaluatePromise(ctx context.Context, expression string, result any) error {
 	var raw *runtime.RemoteObject
-	action := chromedp.ActionFunc(func(c context.Context) error {
-		value, exception, err := runtime.Evaluate(expression).WithAwaitPromise(true).WithReturnByValue(true).Do(c)
+	action := chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		out, err := chromedp.Call(c, runtime.Evaluate, runtime.EvaluateParams{ReturnByValue: new(true), AwaitPromise: new(true), Expression: expression})
 		if err != nil {
 			return err
 		}
-		if exception != nil {
+		if exception := out.ExceptionDetails; exception != nil {
 			return fmt.Errorf("browser exception: %s", exception.Text)
 		}
-		raw = value
+		raw = out.Result
 		return nil
 	})
-	if err := chromedp.Run(ctx, action); err != nil {
+	if err := chromedp.Do(ctx, action); err != nil {
 		return err
 	}
 	return json.Unmarshal(raw.Value, result)

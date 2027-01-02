@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"context"
 	"html/template"
 	"net/http"
@@ -48,11 +50,10 @@ func TestBrandColorsUnderStrictCSP(t *testing.T) {
 		{"dark", "rgb(0, 0, 255)", "rgb(255, 255, 255)", "rgb(255, 0, 255)", "rgb(0, 0, 0)"},
 	} {
 		var colors []string
-		err := chromedp.Run(ctx,
-			emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: tc.mode}}),
+		err := chromedp.Do(ctx,
+			testbrowser.Command(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: tc.mode}}}),
 			chromedp.Navigate(server.URL+"/tenant/"),
-			chromedp.WaitVisible("#save"),
-			chromedp.Evaluate(`(()=>{const save=getComputedStyle(document.querySelector('#save')), remove=getComputedStyle(document.querySelector('#remove'));return [save.backgroundColor,save.color,remove.color,remove.borderTopColor,getComputedStyle(document.body).backgroundColor,save.borderTopLeftRadius]})()`, &colors),
+			chromedp.WaitVisible("#save"), testbrowser.Evaluate(`(()=>{const save=getComputedStyle(document.querySelector('#save')), remove=getComputedStyle(document.querySelector('#remove'));return [save.backgroundColor,save.color,remove.color,remove.borderTopColor,getComputedStyle(document.body).backgroundColor,save.borderTopLeftRadius]})()`, &colors),
 		)
 		if err != nil {
 			t.Fatal(err)

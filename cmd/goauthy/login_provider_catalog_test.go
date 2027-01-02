@@ -186,32 +186,28 @@ func TestLoginProviderRegistryActivation(t *testing.T) {
 		defer server.Close()
 		ctx := testbrowser.Start(t)
 		var valid bool
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(server.URL+"/tenant/auth/v1/admin/login-providers"),
-			chromedp.WaitVisible("#app table", chromedp.ByQuery),
-			chromedp.Evaluate(`document.querySelector('#app').textContent.includes('Google Login') && !!document.querySelector('a[href="/tenant/auth/v1/admin/login-providers"]')`, &valid),
+			chromedp.WaitVisible(chromedp.CSS("#app table")), testbrowser.Evaluate(`document.querySelector('#app').textContent.includes('Google Login') && !!document.querySelector('a[href="/tenant/auth/v1/admin/login-providers"]')`, &valid),
 		); err != nil || !valid {
 			t.Fatalf("list/navigation: valid=%v err=%v", valid, err)
 		}
 		for _, viewport := range []struct{ width, height int64 }{{1280, 844}, {390, 844}} {
-			if err := chromedp.Run(ctx,
+			if err := chromedp.Do(ctx,
 				chromedp.EmulateViewport(viewport.width, viewport.height),
 				chromedp.Navigate(server.URL+"/tenant/auth/v1/admin/login-providers/"+provider.ID+"/edit"),
-				chromedp.WaitVisible("#app input[type=password]", chromedp.ByQuery),
-				chromedp.Evaluate(`document.querySelector('#app form') !== null && document.querySelector('#app input[type=password]').value === '' && document.querySelector('#app input[type=password]').dataset.slot === 'input' && document.querySelector('#app').textContent.includes('/tenant/upstream/') && document.documentElement.scrollWidth <= innerWidth`, &valid),
+				chromedp.WaitVisible(chromedp.CSS("#app input[type=password]")), testbrowser.Evaluate(`document.querySelector('#app form') !== null && document.querySelector('#app input[type=password]').value === '' && document.querySelector('#app input[type=password]').dataset.slot === 'input' && document.querySelector('#app').textContent.includes('/tenant/upstream/') && document.documentElement.scrollWidth <= innerWidth`, &valid),
 			); err != nil || !valid {
 				t.Fatalf("edit viewport %dx%d: valid=%v err=%v", viewport.width, viewport.height, valid, err)
 			}
 		}
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.Navigate(server.URL+"/tenant/auth/v1/admin/login-providers/new"),
-			chromedp.WaitVisible("#login-provider-type", chromedp.ByQuery),
-			chromedp.Evaluate(`document.querySelector('#login-provider-type').options.length === 5 && document.querySelector('#login-provider-preset').options.length === 46 && ['trakt','linear','monday','vk','vkid','mailcow'].every(id => [...document.querySelector('#login-provider-preset').options].some(option => option.value === id && !option.disabled)) && document.documentElement.scrollWidth <= innerWidth`, &valid),
+			chromedp.WaitVisible(chromedp.CSS("#login-provider-type")), testbrowser.Evaluate(`document.querySelector('#login-provider-type').options.length === 5 && document.querySelector('#login-provider-preset').options.length === 46 && ['trakt','linear','monday','vk','vkid','mailcow'].every(id => [...document.querySelector('#login-provider-preset').options].some(option => option.value === id && !option.disabled)) && document.documentElement.scrollWidth <= innerWidth`, &valid),
 		); err != nil || !valid {
 			t.Fatalf("new provider types: valid=%v err=%v", valid, err)
 		}
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, testbrowser.Evaluate(`(() => {
 				const preset=document.querySelector('#login-provider-preset');preset.value='mailcow';preset.dispatchEvent(new Event('change'));
 				const issuer=document.querySelector('#login-provider-issuer');issuer.value='https://mail.example.test';issuer.dispatchEvent(new Event('change'));
 				return document.querySelector('#login-provider-token-endpoint').value==='https://mail.example.test/oauth/token' && document.querySelector('#login-provider-userinfo-endpoint').value==='https://mail.example.test/oauth/profile' && document.querySelector('#login-provider-auto-link').disabled;
@@ -221,7 +217,7 @@ func TestLoginProviderRegistryActivation(t *testing.T) {
 		}
 		// Use the served module and real registry API to create and activate a provider.
 		if _, err := chromedp.RunResponse(ctx,
-			chromedp.Evaluate(`(() => {
+			chromedp.Evaluate[chromedp.Void](`(() => {
 				const type = document.querySelector('#login-provider-preset');
 				type.value = 'google'; type.dispatchEvent(new Event('change'));
 				document.querySelector('#login-provider-name').value = 'Browser Google';
@@ -229,13 +225,12 @@ func TestLoginProviderRegistryActivation(t *testing.T) {
 				document.querySelector('#login-provider-secret').value = 'browser-test-secret';
 				document.querySelector('#login-provider-enabled').checked = true;
 				document.querySelector('#login-provider-form').requestSubmit();
-			})()`, nil),
+			})()`),
 		); err != nil {
 			t.Fatalf("create navigation: %v", err)
 		}
-		if err := chromedp.Run(ctx,
-			chromedp.WaitVisible("#login-provider-secret", chromedp.ByQuery),
-			chromedp.Evaluate(`document.querySelector('#login-provider-secret').value === '' && !document.querySelector('#app').innerHTML.includes('browser-test-secret')`, &valid),
+		if err := chromedp.Do(ctx,
+			chromedp.WaitVisible(chromedp.CSS("#login-provider-secret")), testbrowser.Evaluate(`document.querySelector('#login-provider-secret').value === '' && !document.querySelector('#app').innerHTML.includes('browser-test-secret')`, &valid),
 		); err != nil || !valid {
 			t.Fatalf("create via browser: valid=%v err=%v", valid, err)
 		}
@@ -244,12 +239,12 @@ func TestLoginProviderRegistryActivation(t *testing.T) {
 			if enabled {
 				setEnabled = strings.Replace(setEnabled, "= false", "= true", 1)
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.Evaluate(setEnabled, nil),
-				chromedp.Poll(`document.querySelector('#login-provider-result').classList.contains('success') && !document.querySelector('#login-provider-save').disabled`, nil, chromedp.WithPollingTimeout(5*time.Second)),
+			if err := chromedp.Do(ctx,
+				chromedp.Evaluate[chromedp.Void](setEnabled),
+				chromedp.Poll[chromedp.Void](`document.querySelector('#login-provider-result').classList.contains('success') && !document.querySelector('#login-provider-save').disabled`, chromedp.WithPollingTimeout(5*time.Second)),
 			); err != nil {
 				var detail string
-				_ = chromedp.Run(ctx, chromedp.Evaluate(`JSON.stringify({result:document.querySelector('#login-provider-result')?.textContent,invalid:[...document.querySelectorAll('#app input:invalid')].map(x=>({id:x.id,value:x.type==='password'?'[redacted]':x.value})),submit:typeof document.querySelector('#login-provider-form')?.onsubmit})`, &detail))
+				_ = chromedp.Do(ctx, testbrowser.Evaluate(`JSON.stringify({result:document.querySelector('#login-provider-result')?.textContent,invalid:[...document.querySelectorAll('#app input:invalid')].map(x=>({id:x.id,value:x.type==='password'?'[redacted]':x.value})),submit:typeof document.querySelector('#login-provider-form')?.onsubmit})`, &detail))
 				t.Fatalf("save enabled=%v: %v; %s", enabled, err, detail)
 			}
 			w := httptest.NewRecorder()

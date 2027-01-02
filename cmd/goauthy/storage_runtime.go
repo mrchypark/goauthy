@@ -40,13 +40,23 @@ type appStorage struct {
 	closeTimeout time.Duration
 }
 
-// Keep the operator challenge outside the issuer path and application middleware.
+// Keep the operator challenge and embedded LiveBlueGreen handoff routes
+// outside the issuer path and application middleware.
 // The host checks the admin bearer and obtains fresh quorum evidence.
 func (s *appStorage) withRecoveryProbe(next http.Handler) http.Handler {
 	if !s.guarded {
 		return next
 	}
-	return managedruntime.GuardProbeHandler(next, s.managed.Host.GuardProbe)
+	return managedruntime.LiveHandoffHandler(
+		next,
+		s.managed.Host.GuardProbe,
+		s.managed.Host.AuthorizeGuardAdmin,
+		managedruntime.LiveHandoffOptions{
+			// Bound queued handoff wait below http.Server.WriteTimeout (60s) so
+			// stalled cutovers return a clean 503 instead of aborting the socket.
+			Wait: 45 * time.Second,
+		},
+	)
 }
 
 func openAppStorage(ctx context.Context, cfg rhiza.Config, managed bool) (*appStorage, error) {

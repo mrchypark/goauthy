@@ -7,7 +7,63 @@ resources:
   - secrets.yaml
   - versity.yaml
   - versity-init.yaml
-  - service.yaml
+  - guard-rbac.yaml
   - goauthy-pdb.yaml
   - networkpolicy.yaml
   - rhizacluster.yaml
+patches:
+  - target:
+      kind: NetworkPolicy
+      name: goauthy-ingress
+    patch: |-
+      - op: replace
+        path: /spec/ingress/0/from
+        value:
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: rhiza-operator
+          - podSelector:
+              matchLabels:
+                app.kubernetes.io/name: goauthy
+  - target:
+      kind: NetworkPolicy
+      name: rhiza-operator
+    patch: |-
+      - op: add
+        path: /spec/egress/-
+        value:
+          to:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: goauthy
+          ports:
+            - {protocol: TCP, port: 8080}
+      - op: add
+        path: /spec/egress/-
+        value:
+          to:
+            - podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: versity
+          ports:
+            - {protocol: TCP, port: 9000}
+      - op: add
+        path: /spec/egress/-
+        value:
+          to:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: kube-system
+          ports:
+            - {protocol: UDP, port: 53}
+            - {protocol: TCP, port: 53}
+  - target:
+      kind: NetworkPolicy
+      name: versity-ingress
+    patch: |-
+      - op: add
+        path: /spec/ingress/0/from/-
+        value:
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: rhiza-operator

@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"context"
 	"encoding/json"
 	"io"
@@ -200,7 +202,7 @@ func assertDocsAssets(t *testing.T, base string, private bool) {
 	var bad string
 	var mu sync.Mutex
 	var operations int
-	chromedp.ListenTarget(browser, func(v any) {
+	chromedp.Listen(browser, func(v any) {
 		if e, ok := v.(*network.EventRequestWillBeSent); ok {
 			u, _ := url.Parse(e.Request.URL)
 			// Embedded Swagger CSS icons are local data URLs, not network egress.
@@ -214,15 +216,17 @@ func assertDocsAssets(t *testing.T, base string, private bool) {
 			}
 		}
 	})
-	actions := []chromedp.Action{network.Enable()}
+	actions := []chromedp.Action[chromedp.Void]{testbrowser.Command(network.Enable, network.EnableParams{})}
 	if private {
 		b, _ := os.ReadFile(os.Getenv("GOAUTHY_E2E_OPENAPI_STATE"))
 		var s struct{ Name, Value string }
 		_ = json.Unmarshal(b, &s)
-		actions = append(actions, chromedp.ActionFunc(func(c context.Context) error { return network.SetCookie(s.Name, s.Value).WithURL(base).Do(c) }))
+		actions = append(actions, chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(c, testbrowser.Command(network.SetCookie, network.SetCookieParams{URL: base, Name: s.Name, Value: s.Value}))
+		}))
 	}
-	actions = append(actions, chromedp.Navigate(base+"/auth/v1/docs/"), chromedp.WaitVisible("#swagger-ui"), chromedp.WaitVisible(".opblock"), chromedp.Evaluate(`document.querySelectorAll('.opblock').length`, &operations))
-	if err := chromedp.Run(browser, actions...); err != nil {
+	actions = append(actions, chromedp.Navigate(base+"/auth/v1/docs/"), chromedp.WaitVisible("#swagger-ui"), chromedp.WaitVisible(".opblock"), testbrowser.Evaluate(`document.querySelectorAll('.opblock').length`, &operations))
+	if err := chromedp.Do(browser, actions...); err != nil {
 		t.Fatalf("Swagger UI did not initialize: %v", err)
 	}
 	mu.Lock()

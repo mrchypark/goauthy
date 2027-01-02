@@ -1,6 +1,8 @@
 package logincollection
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"fmt"
@@ -13,7 +15,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/runtime"
 	cdpwebauthn "github.com/chromedp/cdproto/webauthn"
 	"github.com/chromedp/chromedp"
 	"github.com/mrchypark/goauthy/internal/device"
@@ -140,32 +141,32 @@ func TestUserTableDeviceReviewWithPasskeyMFAInBrowser(t *testing.T) {
 	defer closeBrowser()
 	browser, cancel := context.WithTimeout(browser, 45*time.Second)
 	defer cancel()
-	run := func(step string, actions ...chromedp.Action) {
+	run := func(step string, actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
-		if err := chromedp.Run(browser, actions...); err != nil {
+		if err := chromedp.Do(browser, actions...); err != nil {
 			t.Fatalf("%s: %v", step, err)
 		}
 	}
-	run("enable virtual passkey", chromedp.ActionFunc(func(c context.Context) error {
-		if err := cdpwebauthn.Enable().Do(c); err != nil {
+	run("enable virtual passkey", chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		if err := chromedp.Do(c, testbrowser.Command(cdpwebauthn.Enable, cdpwebauthn.EnableParams{})); err != nil {
 			return err
 		}
-		_, err := cdpwebauthn.AddVirtualAuthenticator(&cdpwebauthn.VirtualAuthenticatorOptions{
+		_, err := chromedp.Call(c, cdpwebauthn.AddVirtualAuthenticator, cdpwebauthn.AddVirtualAuthenticatorParams{Options: &cdpwebauthn.VirtualAuthenticatorOptions{
 			Protocol: cdpwebauthn.AuthenticatorProtocolCtap2, Ctap2version: cdpwebauthn.Ctap2versionCtap21,
 			Transport: cdpwebauthn.AuthenticatorTransportInternal, HasResidentKey: true, HasUserVerification: true,
 			IsUserVerified: true, AutomaticPresenceSimulation: true,
-		}).Do(c)
+		}})
 		return err
 	}))
 	root := base + "/auth/user-tables/"
 	run("sign in for passkey enrollment", chromedp.Navigate(root+"members/login"),
 		chromedp.SetValue(`input[name=identifier]`, username), chromedp.SetValue(`input[name=password]`, password),
-		chromedp.Click(`form[action$="/login"] button[type=submit]`, chromedp.ByQuery), chromedp.WaitVisible("#table-passkey-register", chromedp.ByQuery))
+		chromedp.Click(chromedp.CSS(`form[action$="/login"] button[type=submit]`)), chromedp.WaitVisible(chromedp.CSS("#table-passkey-register")))
 	run("confirm enrollment identity", chromedp.SetValue(`[data-reauth-method=password] input`, password),
-		chromedp.Click(`[data-reauth-method=password] button`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector("#table-reauth-status")?.textContent.startsWith("Identity confirmed.")`, nil))
+		chromedp.Click(chromedp.CSS(`[data-reauth-method=password] button`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector("#table-reauth-status")?.textContent.startsWith("Identity confirmed.")`))
 	run("enroll passkey", chromedp.SetValue(`#table-passkey-register input[name=name]`, "Device review passkey"),
-		chromedp.Click("#table-passkey-register button", chromedp.ByQuery), chromedp.WaitReady("[data-passkey-remove]", chromedp.ByQuery))
+		chromedp.Click(chromedp.CSS("#table-passkey-register button")), chromedp.WaitReady(chromedp.CSS("[data-passkey-remove]")))
 	definition.ForceMFA = true
 	if _, err := store.UpdateDefinition(ctx, definition.ID, 1, definition, allowAll()); err != nil {
 		t.Fatal(err)
@@ -178,11 +179,11 @@ func TestUserTableDeviceReviewWithPasskeyMFAInBrowser(t *testing.T) {
 	}
 	var meStatus int
 	meRequest := fmt.Sprintf(`fetch('/auth/v1/user-tables/members/me', {headers: {Authorization: 'Bearer ' + %q}}).then(response => response.status)`, bearer)
-	run("deny pending session from me", chromedp.Navigate(root+"members/account"), chromedp.WaitVisible("#verify-direct-passkey", chromedp.ByQuery), chromedp.Evaluate(meRequest, &meStatus, chromedp.EvalAsValue, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }))
+	run("deny pending session from me", chromedp.Navigate(root+"members/account"), chromedp.WaitVisible(chromedp.CSS("#verify-direct-passkey")), testbrowser.Evaluate(meRequest, &meStatus, chromedp.EvalAsValue, chromedp.EvalAwaitPromise))
 	if meStatus != http.StatusUnauthorized {
 		t.Fatalf("pending session me status=%d", meStatus)
 	}
-	run("complete direct passkey MFA", chromedp.Click("#verify-direct-passkey", chromedp.ByQuery), chromedp.WaitReady("#table-passkey-register", chromedp.ByQuery), chromedp.Evaluate(meRequest, &meStatus, chromedp.EvalAsValue, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }))
+	run("complete direct passkey MFA", chromedp.Click(chromedp.CSS("#verify-direct-passkey")), chromedp.WaitReady(chromedp.CSS("#table-passkey-register")), testbrowser.Evaluate(meRequest, &meStatus, chromedp.EvalAsValue, chromedp.EvalAwaitPromise))
 	if meStatus != http.StatusOK {
 		t.Fatalf("active session me status=%d", meStatus)
 	}
@@ -195,17 +196,17 @@ func TestUserTableDeviceReviewWithPasskeyMFAInBrowser(t *testing.T) {
 	}
 
 	otherReview := root + "other/device/verify?user_code=" + grant.UserCode
-	run("reject review from another table", chromedp.Navigate(otherReview), chromedp.Poll(`document.body.textContent.includes("This code is unavailable")`, nil))
+	run("reject review from another table", chromedp.Navigate(otherReview), chromedp.Poll[chromedp.Void](`document.body.textContent.includes("This code is unavailable")`))
 	var reviewState struct {
 		Client  bool `json:"client"`
 		Passkey bool `json:"passkey"`
 	}
-	run("open table-bound device review", chromedp.Navigate(root+"members/device/verify?user_code="+grant.UserCode), chromedp.WaitReady("body", chromedp.ByQuery), chromedp.Evaluate(`({client: !!document.querySelector('#device-client'), passkey: !!document.querySelector('#verify-passkey')})`, &reviewState, chromedp.EvalAsValue))
+	run("open table-bound device review", chromedp.Navigate(root+"members/device/verify?user_code="+grant.UserCode), chromedp.WaitReady(chromedp.CSS("body")), testbrowser.Evaluate(`({client: !!document.querySelector('#device-client'), passkey: !!document.querySelector('#verify-passkey')})`, &reviewState, chromedp.EvalAsValue))
 	if !reviewState.Passkey {
 		t.Fatalf("device review did not require a passkey: state=%+v", reviewState)
 	}
-	run("verify device review with passkey", chromedp.Click("#verify-passkey", chromedp.ByQuery), chromedp.WaitVisible("#device-client", chromedp.ByQuery))
-	run("approve device review", chromedp.Click(`button[name=action][value=approve]`, chromedp.ByQuery))
+	run("verify device review with passkey", chromedp.Click(chromedp.CSS("#verify-passkey")), chromedp.WaitVisible(chromedp.CSS("#device-client")))
+	run("approve device review", chromedp.Click(chromedp.CSS(`button[name=action][value=approve]`)))
 	select {
 	case <-deviceDecisionDone:
 	case <-time.After(2 * time.Second):
@@ -228,7 +229,7 @@ func TestUserTableDeviceReviewWithPasskeyMFAInBrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	var replayLocation string
-	run("reject pre-reset session on new MFA epoch", chromedp.Navigate(root+"members/device/verify?user_code="+replayGrant.UserCode), chromedp.WaitVisible(`form[action$="/login"]`, chromedp.ByQuery), chromedp.Location(&replayLocation))
+	run("reject pre-reset session on new MFA epoch", chromedp.Navigate(root+"members/device/verify?user_code="+replayGrant.UserCode), chromedp.WaitVisible(chromedp.CSS(`form[action$="/login"]`)), testbrowser.Save(&replayLocation, chromedp.Location()))
 	if !strings.HasSuffix(replayLocation, "/auth/user-tables/members/login") {
 		t.Fatalf("replayed review location=%q", replayLocation)
 	}
