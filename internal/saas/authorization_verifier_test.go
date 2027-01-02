@@ -2,12 +2,24 @@ package saas
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
 )
+
+type countingSaaSDB struct {
+	storage.Database
+	execs atomic.Int64
+}
+
+func (c *countingSaaSDB) Execute(ctx context.Context, req rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
+	c.execs.Add(1)
+	return c.Database.Execute(ctx, req)
+}
 
 func verifierRequest(b credentialBinding) (authorizationRequest, string, string, string, string) {
 	return verifierRequestWithSeed(b, "state")
@@ -131,5 +143,33 @@ func TestAuthorizationVerifierTwoRotationsPreserveProof(t *testing.T) {
 		if err != nil || got != b || plain != verifier {
 			t.Fatalf("proof after %s: %v", active, err)
 		}
+	}
+}
+
+func TestAuthorizationVerifierRewrapSkipsActiveKeyWithoutMutation(t *testing.T) {
+	t.Parallel()
+	ctx, store, db, b := credentialStoreFixture(t)
+	store.keys = credentialKeys(t, "key-a", "key-a", "key-b")
+	req, state, _, _, _ := verifierRequestWithSeed(b, "already-active")
+	if err := store.CreateAuthorization(ctx, req, credentialAuthority()); err != nil {
+		t.Fatal(err)
+	}
+	beforeQuery, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT verifier_envelope FROM saas_authorization_requests WHERE state_digest=?`, Args: []any{state}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(beforeQuery.Rows) != 1 {
+		t.Fatalf("before query: rows=%v err=%v", beforeQuery.Rows, err)
+	}
+	beforeEnv := append([]byte(nil), beforeQuery.Rows[0][0].([]byte)...)
+
+	cdb := &countingSaaSDB{Database: db}
+	result, err := RewrapAuthorizationEnvelopeBatch(ctx, cdb, store.keys, "")
+	if err != nil || result.Rewrapped != 0 || !result.Done {
+		t.Fatalf("rewrap active: %+v err=%v", result, err)
+	}
+	if got := cdb.execs.Load(); got != 0 {
+		t.Fatalf("expected 0 Execute mutations for already-active row, got %d", got)
+	}
+	afterQuery, err := db.Query(ctx, rhiza.QueryRequest{SQL: `SELECT verifier_envelope FROM saas_authorization_requests WHERE state_digest=?`, Args: []any{state}, Consistency: rhiza.ConsistencyLinearizable})
+	if err != nil || len(afterQuery.Rows) != 1 || !bytes.Equal(beforeEnv, afterQuery.Rows[0][0].([]byte)) {
+		t.Fatalf("verifier_envelope changed unexpectedly: err=%v", err)
 	}
 }

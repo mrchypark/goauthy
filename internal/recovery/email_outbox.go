@@ -146,6 +146,17 @@ func (o *EmailOutbox) Step(ctx context.Context) error {
 		return errors.New("email outbox is not configured")
 	}
 	now := o.Now()
+	probe, err := o.DB.Query(ctx, rhiza.QueryRequest{
+		SQL:         `SELECT 1 FROM email_outbox WHERE status='pending' AND (lease_until_unix_ms IS NULL OR lease_until_unix_ms<?) AND (attempts>=? OR next_retry_at_unix_ms<=?) LIMIT 1`,
+		Args:        []any{now.UnixMilli(), int64(outboxMaxAttempts), now.UnixMilli()},
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return err
+	}
+	if len(probe.Rows) == 0 {
+		return nil
+	}
 	tok, err := outboxRandomToken()
 	if err != nil {
 		return err
@@ -240,11 +251,22 @@ func (o *EmailOutbox) Cleanup(ctx context.Context, limit int) (int64, error) {
 	if limit <= 0 || limit > outboxCleanupBatch {
 		limit = outboxCleanupBatch
 	}
+	cutoff := o.Now().Add(-outboxCleanupAge).UnixMilli()
+	probe, err := o.DB.Query(ctx, rhiza.QueryRequest{
+		SQL:         `SELECT 1 FROM email_outbox WHERE status IN ('sent','failed') AND updated_at_unix_ms<? LIMIT 1`,
+		Args:        []any{cutoff},
+		Consistency: rhiza.ConsistencyLinearizable,
+	})
+	if err != nil {
+		return 0, err
+	}
+	if len(probe.Rows) == 0 {
+		return 0, nil
+	}
 	tok, err := outboxRandomToken()
 	if err != nil {
 		return 0, err
 	}
-	cutoff := o.Now().Add(-outboxCleanupAge).UnixMilli()
 	response, err := storage.Execute(storage.WithAsyncWrite(ctx), o.DB, rhiza.ExecuteRequest{
 		RequestID: "email-outbox-cleanup/" + tok,
 		SQL:       `DELETE FROM email_outbox WHERE id IN (SELECT id FROM email_outbox WHERE status IN ('sent','failed') AND updated_at_unix_ms<? ORDER BY updated_at_unix_ms LIMIT ?)`,

@@ -171,6 +171,14 @@ func RewrapAuthorizationEnvelopeBatch(ctx context.Context, db storage.Database, 
 		if !ok || !ok2 || !validAuthorizationDigest(state) || len(env) == 0 {
 			return oidc.SigningKeyRewrapBatchResult{}, errors.New("invalid SaaS authorization envelope")
 		}
+		kid, e := keys.PurposeEnvelopeKeyID(authorizationVerifierPurpose(state), env)
+		if e != nil {
+			return oidc.SigningKeyRewrapBatchResult{}, e
+		}
+		last = state
+		if kid == active {
+			continue
+		}
 		replacement, e := keys.RewrapEnvelope(authorizationVerifierPurpose(state), env)
 		if e != nil {
 			return oidc.SigningKeyRewrapBatchResult{}, e
@@ -179,7 +187,9 @@ func RewrapAuthorizationEnvelopeBatch(ctx context.Context, db storage.Database, 
 		args = append(args, state, replacement)
 		states = append(states, state)
 		old = append(old, env)
-		last = state
+	}
+	if len(states) == 0 {
+		return oidc.SigningKeyRewrapBatchResult{Cursor: last, Rewrapped: 0, Done: len(q.Rows) < authorizationVerifierBatchSize}, nil
 	}
 	sql += "ELSE verifier_envelope END WHERE state_digest IN ("
 	for i, state := range states {
