@@ -19,7 +19,7 @@ var (
 )
 
 func policyDigestFor(policy Policy) string {
-	if !policy.IgnoreUnknownAuthFlows && !policy.DangerAllowUnvalidatedResource {
+	if !policy.IgnoreUnknownAuthFlows && !policy.DangerAllowUnvalidatedResource && !policy.AllowLoopbackRedirects {
 		return policyDigest
 	}
 	policyValue := "goauthy-cimd-v2|public-or-private-key-jwt|authorization_code|code|pkce-s256|same-origin-https|openid-goauthy.read|no-resource"
@@ -28,6 +28,9 @@ func policyDigestFor(policy Policy) string {
 	}
 	if policy.DangerAllowUnvalidatedResource {
 		policyValue += "|danger-allow-unvalidated-resource"
+	}
+	if policy.AllowLoopbackRedirects {
+		policyValue += "|allow-loopback-redirects"
 	}
 	sum := sha256.Sum256([]byte(policyValue))
 	return base64.RawURLEncoding.EncodeToString(sum[:])

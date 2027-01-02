@@ -12,6 +12,7 @@ func TestAuthorizationFormCSP(t *testing.T) {
 		{"https://rp.example.test:8443/callback", "'self' https://rp.example.test:8443"},
 		{"https://bücher.example:8443/callback", "'self' https://xn--bcher-kva.example:8443"},
 		{"http://localhost:5555/callback", "'self' http://localhost:5555"},
+		{"http://127.0.0.1:54321/callback", "'self' http://127.0.0.1:54321"},
 		{"http://[::1]:5555/callback", "'self' http://[::1]:5555"},
 		{"", "'self'"},
 		{"/callback", "'self'"},

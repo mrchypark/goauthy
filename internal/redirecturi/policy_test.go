@@ -19,7 +19,17 @@ func TestPolicyMatches(t *testing.T) {
 		{"different query", true, true, []string{"http://127.0.0.1/cb?fixed=value"}, "http://127.0.0.1:43123/cb?other=value", false},
 		{"cross family", true, true, []string{"http://127.0.0.1/cb"}, "http://[::1]:43123/cb", false},
 		{"localhost exact", true, true, []string{"http://localhost:43123/cb"}, "http://localhost:43123/cb", true},
-		{"localhost port change", true, true, []string{"http://localhost:43122/cb"}, "http://localhost:43123/cb", false},
+		{"localhost portless template", true, true, []string{"http://localhost/cb"}, "http://localhost:43123/cb", true},
+		{"localhost port change", true, true, []string{"http://localhost:43122/cb"}, "http://localhost:43123/cb", true},
+		{"localhost disabled", false, true, []string{"http://localhost/cb"}, "http://localhost:43123/cb", false},
+		{"localhost static", true, false, []string{"http://localhost/cb"}, "http://localhost:43123/cb", false},
+		{"localhost cross host", true, true, []string{"http://localhost/cb"}, "http://127.0.0.1:43123/cb", false},
+		{"localhost missing port", true, true, []string{"http://localhost:1234/cb"}, "http://localhost/cb", false},
+		{"localhost empty colon", true, true, []string{"http://localhost:/cb"}, "http://localhost:43123/cb", false},
+		{"localhost uppercase scheme", true, true, []string{"http://localhost/cb"}, "HTTP://localhost:43123/cb", false},
+		{"localhost bracketed host", true, true, []string{"http://localhost/cb"}, "http://[localhost]:43123/cb", false},
+		{"ipv4 bracketed host", true, true, []string{"http://127.0.0.1/cb"}, "http://[127.0.0.1]:43123/cb", false},
+		{"localhost leading zero port", true, true, []string{"http://localhost/cb"}, "http://localhost:05432/cb", false},
 		{"localhost case", true, true, []string{"http://localhost/cb"}, "http://LOCALHOST:43123/cb", false},
 		{"localhost subdomain", true, true, []string{"http://localhost/cb"}, "http://sub.localhost:43123/cb", false},
 		{"localhost trailing dot", true, true, []string{"http://localhost/cb"}, "http://localhost.:43123/cb", false},
@@ -49,7 +59,8 @@ func TestIsLoopbackTemplate(t *testing.T) {
 	for raw, want := range map[string]bool{
 		"http://127.0.0.1/callback": true, "http://[::1]:1234/callback": true,
 		"http://127.0.0.1/callback?x=1": false, "http://127.0.0.1/callback#x": false,
-		"http://localhost/callback": false, "http://localhost:1234/callback": true,
+		"http://localhost/callback": true, "http://localhost:1234/callback": true,
+		"http://localhost:/callback": false,
 		"http://LOCALHOST/callback": false, "http://localhost./callback": false,
 		"http://localhost.example/callback": false, "http://localho\u0455t/callback": false,
 		"http://localhost/callback#": false, "http://[0:0:0:0:0:0:0:1]/callback": false,
@@ -64,7 +75,7 @@ func TestIsLoopbackTemplate(t *testing.T) {
 
 func TestIsPortlessLoopbackTemplate(t *testing.T) {
 	for raw, want := range map[string]bool{
-		"http://localhost/callback": false, "http://127.0.0.1/callback": true,
+		"http://localhost/callback": true, "http://127.0.0.1/callback": true,
 		"http://[::1]/callback": true, "http://localhost:43123/callback": false,
 		"http://127.0.0.1:43123/callback": false, "http://[::1]:43123/callback": false,
 		"http://localhost:/callback": false, "http://localhost/callback?x=1": false,
@@ -73,5 +84,29 @@ func TestIsPortlessLoopbackTemplate(t *testing.T) {
 		if got := IsPortlessLoopbackTemplate(raw); got != want {
 			t.Fatalf("IsPortlessLoopbackTemplate(%q) = %v, want %v", raw, got, want)
 		}
+	}
+}
+
+func TestNeedsLocalhostRedirectBridge(t *testing.T) {
+	tests := []struct {
+		name       string
+		registered []string
+		requested  string
+		want       bool
+	}{
+		{"portless localhost template", []string{"http://localhost/callback"}, "http://localhost:54321/callback", true},
+		{"different localhost port", []string{"http://localhost:1234/callback"}, "http://localhost:54321/callback", true},
+		{"exact localhost match", []string{"http://localhost:54321/callback"}, "http://localhost:54321/callback", false},
+		{"ipv4 loopback handled by fosite", []string{"http://127.0.0.1/callback"}, "http://127.0.0.1:54321/callback", false},
+		{"ipv6 loopback handled by fosite", []string{"http://[::1]/callback"}, "http://[::1]:54321/callback", false},
+		{"path mismatch", []string{"http://localhost/callback"}, "http://localhost:54321/other", false},
+		{"missing requested port", []string{"http://localhost/callback"}, "http://localhost/callback", false},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := NeedsLocalhostRedirectBridge(tc.registered, tc.requested); got != tc.want {
+				t.Fatalf("NeedsLocalhostRedirectBridge(%v, %q) = %v, want %v", tc.registered, tc.requested, got, tc.want)
+			}
+		})
 	}
 }

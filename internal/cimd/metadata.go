@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/mrchypark/goauthy/internal/jsonstrict"
+	"github.com/mrchypark/goauthy/internal/redirecturi"
 )
 
 const (
@@ -35,6 +36,7 @@ type Metadata struct {
 	// non-nil empty slice means the document explicitly denies all resources.
 	AllowedResources            []string
 	AllowedResourcesPresent     bool
+	ApplicationType             string
 	TokenEndpointAuthMethod     string
 	TokenEndpointAuthSigningAlg string
 	JWKSURI                     string
@@ -156,7 +158,7 @@ func decodeMetadataWithPolicy(raw []byte, client target, policy Policy) (Metadat
 			if _, err := parseTarget(value); !ok || err != nil {
 				return Metadata{}, errInvalidMetadata
 			}
-		case "client_id", "client_name", "redirect_uris", "scope", "grant_types", "response_types", "token_endpoint_auth_method", "token_endpoint_auth_methods_supported", "token_endpoint_auth_signing_alg", "jwks_uri", "allowed_resources":
+		case "client_id", "client_name", "application_type", "redirect_uris", "scope", "grant_types", "response_types", "token_endpoint_auth_method", "token_endpoint_auth_methods_supported", "token_endpoint_auth_signing_alg", "jwks_uri", "allowed_resources":
 		default:
 			return Metadata{}, errInvalidMetadata
 		}
@@ -169,8 +171,12 @@ func decodeMetadataWithPolicy(raw []byte, client target, policy Policy) (Metadat
 	if !ok || (name != "" && !validName(name)) {
 		return Metadata{}, errInvalidMetadata
 	}
+	applicationType, ok := jsonString(fields, "application_type", false)
+	if !ok || hasField(fields, "application_type") && !validApplicationType(applicationType) {
+		return Metadata{}, errInvalidMetadata
+	}
 	redirects, ok := jsonStrings(fields, "redirect_uris", true)
-	if !ok || !validRedirects(redirects, client) {
+	if !ok {
 		return Metadata{}, errInvalidMetadata
 	}
 	grants, ok := jsonStrings(fields, "grant_types", false)
@@ -226,6 +232,10 @@ func decodeMetadataWithPolicy(raw []byte, client target, policy Policy) (Metadat
 		}
 		method = ""
 	}
+	allowLoopback := policy.AllowLoopbackRedirects && applicationType == "native" && method == ""
+	if !validRedirects(redirects, client, allowLoopback) {
+		return Metadata{}, errInvalidMetadata
+	}
 	scope, ok := jsonString(fields, "scope", false)
 	if !ok {
 		return Metadata{}, errInvalidMetadata
@@ -252,6 +262,7 @@ func decodeMetadataWithPolicy(raw []byte, client target, policy Policy) (Metadat
 		GrantTypes:                  append([]string(nil), grants...),
 		AllowedResources:            allowedResources,
 		AllowedResourcesPresent:     hasField(fields, "allowed_resources"),
+		ApplicationType:             applicationType,
 		TokenEndpointAuthMethod:     method,
 		TokenEndpointAuthSigningAlg: signingAlg,
 		JWKSURI:                     jwksURI,
@@ -336,15 +347,23 @@ func validName(value string) bool {
 	return value != "" && len(value) <= maxValueLength && utf8.ValidString(value) && strings.TrimSpace(value) == value
 }
 
-func validRedirects(values []string, client target) bool {
+func validApplicationType(value string) bool {
+	return value == "web" || value == "native"
+}
+
+func validRedirects(values []string, client target, allowLoopback bool) bool {
 	if len(values) == 0 || len(values) > maxListEntries {
 		return false
 	}
 	seen := make(map[string]struct{}, len(values))
 	for _, value := range values {
-		redirect, err := parseTarget(value)
-		if err != nil || redirect.host != client.host || effectivePort(redirect.port) != effectivePort(client.port) {
-			return false
+		if allowLoopback && redirecturi.IsLoopbackTemplate(value) {
+			// RFC 8252 loopback redirect template for public native CIMD clients.
+		} else {
+			redirect, err := parseTarget(value)
+			if err != nil || redirect.host != client.host || effectivePort(redirect.port) != effectivePort(client.port) {
+				return false
+			}
 		}
 		if _, duplicate := seen[value]; duplicate {
 			return false

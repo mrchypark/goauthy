@@ -122,6 +122,7 @@ type ephemeralClientRecord struct {
 	AllowedResources            []string `json:"allowed_resources"`
 	AllowedResourcesPresent     bool     `json:"allowed_resources_present,omitempty"`
 	InheritedResources          bool     `json:"inherited_resources,omitempty"`
+	ApplicationType             string   `json:"application_type,omitempty"`
 	TokenEndpointAuthMethod     string   `json:"token_endpoint_auth_method,omitempty"`
 	TokenEndpointAuthSigningAlg string   `json:"token_endpoint_auth_signing_alg,omitempty"`
 	JWKSJSON                    string   `json:"jwks_json,omitempty"`
