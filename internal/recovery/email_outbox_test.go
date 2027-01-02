@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -620,4 +621,68 @@ func startRejectingSMTPFixture(t *testing.T) string {
 		}
 	}()
 	return listener.Addr().String()
+}
+
+type countingOutboxDB struct {
+	storage.Database
+	execs atomic.Int64
+}
+
+func (c *countingOutboxDB) Execute(ctx context.Context, req rhiza.ExecuteRequest) (rhiza.ExecuteResponse, error) {
+	c.execs.Add(1)
+	return c.Database.Execute(ctx, req)
+}
+
+func TestEmailOutboxIdleStepAndCleanupSkipMutations(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	outbox := testEmailOutbox(t, func(context.Context, string, string, string, string) error {
+		t.Fatal("unexpected send on idle outbox")
+		return nil
+	})
+	outbox.Now = func() time.Time { return now }
+	cdb := &countingOutboxDB{Database: outbox.DB}
+	outbox.DB = cdb
+
+	// Empty outbox: neither Step nor Cleanup may mutate.
+	if err := outbox.Step(t.Context()); err != nil {
+		t.Fatalf("idle step: %v", err)
+	}
+	if removed, err := outbox.Cleanup(t.Context(), 0); err != nil || removed != 0 {
+		t.Fatalf("idle cleanup: removed=%d err=%v", removed, err)
+	}
+	if got := cdb.execs.Load(); got != 0 {
+		t.Fatalf("expected 0 Execute calls on empty outbox, got %d", got)
+	}
+
+	// Future retry row and recent sent row: still no eligible mutations.
+	seedOutboxRow(t, outbox, "future-row", "pending", 1, now)
+	if _, err := storage.Execute(t.Context(), outbox.DB, rhiza.ExecuteRequest{
+		RequestID: "outbox-test-set-future-retry",
+		SQL:       `UPDATE email_outbox SET next_retry_at_unix_ms=? WHERE id='future-row'`,
+		Args:      []any{now.Add(5 * time.Minute).UnixMilli()},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seedOutboxRow(t, outbox, "recent-sent", "sent", 1, now)
+	cdb.execs.Store(0)
+
+	if err := outbox.Step(t.Context()); err != nil {
+		t.Fatalf("future step: %v", err)
+	}
+	if removed, err := outbox.Cleanup(t.Context(), 0); err != nil || removed != 0 {
+		t.Fatalf("recent cleanup: removed=%d err=%v", removed, err)
+	}
+	if got := cdb.execs.Load(); got != 0 {
+		t.Fatalf("expected 0 Execute calls when no rows are eligible, got %d", got)
+	}
+
+	// Advance past retention so Cleanup removes recent-sent with a mutation.
+	outbox.Now = func() time.Time { return now.Add(outboxCleanupAge + time.Minute) }
+	if removed, err := outbox.Cleanup(t.Context(), 0); err != nil || removed != 1 {
+		t.Fatalf("expired cleanup: removed=%d err=%v", removed, err)
+	}
+	if cdb.execs.Load() == 0 {
+		t.Fatal("expected Execute mutation when expired row was eligible")
+	}
 }
