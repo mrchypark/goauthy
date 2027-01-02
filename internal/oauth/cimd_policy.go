@@ -68,6 +68,7 @@ func (p CIMDPolicy) client(m cimd.Metadata) (fosite.Client, error) {
 		AllowedResources:            m.AllowedResources,
 		AllowedResourcesPresent:     m.AllowedResourcesPresent || m.AllowedResources != nil,
 		InheritedResources:          inherit && p.resources != nil,
+		ApplicationType:             m.ApplicationType,
 		TokenEndpointAuthMethod:     m.TokenEndpointAuthMethod,
 		TokenEndpointAuthSigningAlg: m.TokenEndpointAuthSigningAlg,
 		JWKSJSON:                    m.JWKSJSON,

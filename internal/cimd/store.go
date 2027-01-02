@@ -131,6 +131,7 @@ type storedMetadata struct {
 	// A pointer preserves the distinction between an omitted allow-list and an
 	// explicitly empty one while keeping old cache rows canonical.
 	AllowedResources            *[]string `json:"allowed_resources,omitempty"`
+	ApplicationType             string    `json:"application_type,omitempty"`
 	TokenEndpointAuthMethod     string    `json:"token_endpoint_auth_method,omitempty"`
 	TokenEndpointAuthSigningAlg string    `json:"token_endpoint_auth_signing_alg,omitempty"`
 	JWKSJSON                    string    `json:"jwks_json,omitempty"`
@@ -156,6 +157,7 @@ func encodeMetadata(clientID string, metadata Metadata) (string, string, error) 
 		Scopes:                      append([]string{}, metadata.Scopes...),
 		GrantTypes:                  append([]string{}, metadata.GrantTypes...),
 		AllowedResources:            allowedResources,
+		ApplicationType:             metadata.ApplicationType,
 		TokenEndpointAuthMethod:     authMethod,
 		TokenEndpointAuthSigningAlg: metadata.TokenEndpointAuthSigningAlg,
 		JWKSJSON:                    metadata.JWKSJSON,
@@ -189,6 +191,7 @@ func decodeStoredMetadata(clientID, encoded string) (Metadata, string, error) {
 		GrantTypes:                  append([]string{}, stored.GrantTypes...),
 		AllowedResources:            allowedResources,
 		AllowedResourcesPresent:     stored.AllowedResources != nil,
+		ApplicationType:             stored.ApplicationType,
 		TokenEndpointAuthMethod:     stored.TokenEndpointAuthMethod,
 		TokenEndpointAuthSigningAlg: stored.TokenEndpointAuthSigningAlg,
 		JWKSJSON:                    stored.JWKSJSON,
@@ -210,7 +213,14 @@ func validCacheKey(clientID, policyDigest string) bool {
 
 func validateMetadata(clientID string, metadata Metadata) error {
 	client, err := parseTarget(clientID)
-	if err != nil || metadata.ID != clientID || !validName(metadata.Name) || !validRedirects(metadata.RedirectURIs, client) || !validScopes(metadata.Scopes) || !validStoredGrantTypes(metadata.GrantTypes) || !validAllowedResources(metadata.AllowedResources) {
+	if err != nil || metadata.ID != clientID || !validName(metadata.Name) || !validScopes(metadata.Scopes) || !validStoredGrantTypes(metadata.GrantTypes) || !validAllowedResources(metadata.AllowedResources) {
+		return ErrInvalidCache
+	}
+	if metadata.ApplicationType != "" && !validApplicationType(metadata.ApplicationType) {
+		return ErrInvalidCache
+	}
+	allowLoopback := metadata.ApplicationType == "native" && (metadata.TokenEndpointAuthMethod == "" || metadata.TokenEndpointAuthMethod == "none")
+	if !validRedirects(metadata.RedirectURIs, client, allowLoopback) {
 		return ErrInvalidCache
 	}
 	if metadata.AllowedResourcesPresent && metadata.AllowedResources == nil {

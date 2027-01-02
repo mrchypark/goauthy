@@ -840,6 +840,23 @@ func (c *registeredClient) GetBackchannelLogoutURI() string { return c.backchann
 
 func (c *registeredClient) DPoPRequired() bool { return c.dpopRequired }
 
+// WithExtraRedirectURI returns a shallow copy with uri appended to RedirectURIs
+// without mutating the original registration client.
+func (c *registeredClient) WithExtraRedirectURI(uri string) fosite.Client {
+	if c == nil || c.DefaultOpenIDConnectClient == nil || c.DefaultOpenIDConnectClient.DefaultClient == nil {
+		return c
+	}
+	cp := *c
+	oidcCopy := *c.DefaultOpenIDConnectClient
+	baseCopy := *c.DefaultOpenIDConnectClient.DefaultClient
+	redirects := make([]string, len(baseCopy.RedirectURIs), len(baseCopy.RedirectURIs)+1)
+	copy(redirects, baseCopy.RedirectURIs)
+	baseCopy.RedirectURIs = append(redirects, uri)
+	oidcCopy.DefaultClient = &baseCopy
+	cp.DefaultOpenIDConnectClient = &oidcCopy
+	return &cp
+}
+
 // GetClient returns a Fosite client without exposing registration credentials.
 func (s *Store) GetClient(ctx context.Context, clientID string) (fosite.Client, error) {
 	registration, exists, err := s.load(ctx, clientID)

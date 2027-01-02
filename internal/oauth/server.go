@@ -1507,6 +1507,15 @@ func (s *Server) parseAuthorizationRequest(r *http.Request) (fosite.AuthorizeReq
 		// Returning an empty requester keeps Fosite from redirecting an error to
 		// the URI that this policy rejected.
 		return fosite.NewAuthorizeRequest(), fosite.ErrInvalidRequest.WithHint("redirect_uri does not match a registered redirect URI")
+	} else if clientErr == nil && s.redirectPolicy.AllowLoopback && s.publicDynamicClient(client) && redirecturi.NeedsLocalhostRedirectBridge(client.GetRedirectURIs(), redirectURI) {
+		// Fosite's built-in RFC 8252 matcher only accepts numeric loopback IPs
+		// (127.0.0.1 and ::1). After GoAuthy's stricter policy validates an
+		// http://localhost:<port>/... redirect against a registered template,
+		// bridge that single concrete URI for this authorization request only.
+		r = r.WithContext(context.WithValue(r.Context(), localhostRedirectOverrideKey{}, localhostRedirectOverride{
+			clientID:    client.GetID(),
+			redirectURI: redirectURI,
+		}))
 	}
 	authorizeRequest, err := s.provider.NewAuthorizeRequest(r.Context(), r)
 	if err != nil {
@@ -1531,7 +1540,10 @@ func (s *Server) parseAuthorizationRequest(r *http.Request) (fosite.AuthorizeReq
 }
 
 func (s *Server) publicDynamicClient(client fosite.Client) bool {
-	return !isEphemeralClient(client) && client.GetID() != s.store.client.GetID() && client.IsPublic()
+	if ec, ok := client.(*ephemeralClient); ok {
+		return ec.IsPublic() && ec.metadata.ApplicationType == "native"
+	}
+	return client.GetID() != s.store.client.GetID() && client.IsPublic()
 }
 
 func authorizationNonce(form url.Values, openid bool) error {
@@ -2341,7 +2353,65 @@ func (s *managedClientSnapshots) set(id string, client fosite.Client) {
 	s.m[id] = client
 }
 
+type localhostRedirectOverrideKey struct{}
+
+type localhostRedirectOverride struct {
+	clientID    string
+	redirectURI string
+}
+
+func applyLocalhostRedirectOverride(ctx context.Context, client fosite.Client) fosite.Client {
+	if client == nil {
+		return nil
+	}
+	override, ok := ctx.Value(localhostRedirectOverrideKey{}).(localhostRedirectOverride)
+	if !ok || override.clientID != client.GetID() || override.redirectURI == "" {
+		return client
+	}
+	withRedirect := func(existing []string) []string {
+		out := make([]string, len(existing), len(existing)+1)
+		copy(out, existing)
+		return append(out, override.redirectURI)
+	}
+	switch c := client.(type) {
+	case interface{ WithExtraRedirectURI(string) fosite.Client }:
+		return c.WithExtraRedirectURI(override.redirectURI)
+	case *ephemeralClient:
+		oidcCopy := *c.DefaultOpenIDConnectClient
+		baseCopy := *c.DefaultOpenIDConnectClient.DefaultClient
+		baseCopy.RedirectURIs = withRedirect(baseCopy.RedirectURIs)
+		oidcCopy.DefaultClient = &baseCopy
+		return &ephemeralClient{DefaultOpenIDConnectClient: &oidcCopy, metadata: c.metadata.clone()}
+	case *fosite.DefaultClient:
+		cp := *c
+		cp.RedirectURIs = withRedirect(c.RedirectURIs)
+		return &cp
+	case *fosite.DefaultOpenIDConnectClient:
+		oidcCopy := *c
+		if c.DefaultClient != nil {
+			baseCopy := *c.DefaultClient
+			baseCopy.RedirectURIs = withRedirect(baseCopy.RedirectURIs)
+			oidcCopy.DefaultClient = &baseCopy
+		}
+		return &oidcCopy
+	case *clients.Client:
+		cp := *c
+		cp.RedirectURIs = withRedirect(c.RedirectURIs)
+		return &cp
+	default:
+		return client
+	}
+}
+
 func (s *Store) GetClient(ctx context.Context, id string) (fosite.Client, error) {
+	client, err := s.getClient(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return applyLocalhostRedirectOverride(ctx, client), nil
+}
+
+func (s *Store) getClient(ctx context.Context, id string) (fosite.Client, error) {
 	snapshots, _ := ctx.Value(managedClientSnapshotsKey{}).(*managedClientSnapshots)
 	if client := snapshots.get(id); client != nil {
 		return client, nil
@@ -2500,6 +2570,9 @@ func newEphemeralClientRecord(record ephemeralClientRecord) (fosite.Client, erro
 	if !cimdClientIDCandidate(record.ID) || len(record.RedirectURIs) == 0 {
 		return nil, errors.New("invalid ephemeral client snapshot")
 	}
+	if record.ApplicationType != "" && record.ApplicationType != "web" && record.ApplicationType != "native" {
+		return nil, errors.New("invalid ephemeral client application type")
+	}
 	if !sameEphemeralScopes(record.Scopes, ephemeralScopes(record.Scopes)) {
 		return nil, errors.New("invalid ephemeral client scopes")
 	}
@@ -2509,12 +2582,21 @@ func newEphemeralClientRecord(record ephemeralClientRecord) (fosite.Client, erro
 	if !validEphemeralResources(record.AllowedResources) {
 		return nil, errors.New("invalid ephemeral client resources")
 	}
+	authMethod := record.TokenEndpointAuthMethod
+	if authMethod == "" {
+		authMethod = "none"
+	}
+	allowLoopback := record.ApplicationType == "native" && authMethod == "none"
 	clientURL, _ := url.ParseRequestURI(record.ID)
 	redirects := make(map[string]struct{}, len(record.RedirectURIs))
 	for _, redirect := range record.RedirectURIs {
-		parsed, err := url.ParseRequestURI(redirect)
-		if err != nil || !parsed.IsAbs() || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || !sameEphemeralOrigin(clientURL, parsed) {
-			return nil, errors.New("invalid ephemeral client redirect")
+		if allowLoopback && redirecturi.IsLoopbackTemplate(redirect) {
+			// RFC 8252 loopback redirect template for public native CIMD clients.
+		} else {
+			parsed, err := url.ParseRequestURI(redirect)
+			if err != nil || !parsed.IsAbs() || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || !sameEphemeralOrigin(clientURL, parsed) {
+				return nil, errors.New("invalid ephemeral client redirect")
+			}
 		}
 		if _, duplicate := redirects[redirect]; duplicate {
 			return nil, errors.New("duplicate ephemeral client redirect")
@@ -2524,10 +2606,6 @@ func newEphemeralClientRecord(record ephemeralClientRecord) (fosite.Client, erro
 	grants := []string{"authorization_code"}
 	if containsExact(record.Scopes, "offline_access") {
 		grants = append(grants, "refresh_token")
-	}
-	authMethod := record.TokenEndpointAuthMethod
-	if authMethod == "" {
-		authMethod = "none"
 	}
 	oidcClient := &fosite.DefaultOpenIDConnectClient{
 		DefaultClient: &fosite.DefaultClient{

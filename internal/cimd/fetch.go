@@ -48,6 +48,7 @@ type Fetcher struct {
 type Policy struct {
 	IgnoreUnknownAuthFlows         bool
 	DangerAllowUnvalidatedResource bool
+	AllowLoopbackRedirects         bool
 }
 
 // NewFetcher constructs the production fetcher. It bypasses proxy environment

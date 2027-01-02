@@ -274,7 +274,15 @@ func run() (err error) {
 	if err := bootstrapAPIKeys(ctx, apiKeyStore, keyring, os.Getenv("GOAUTHY_API_KEY_BOOTSTRAP_FILE"), masterKeyDir, generatedBootstrap, time.Now()); err != nil {
 		return fmt.Errorf("bootstrap API keys: %w", err)
 	}
-	cimdResolver, err := configureCIMD(db, cimdConfigured, cimd.Policy{IgnoreUnknownAuthFlows: cimdIgnoreUnknownAuthFlows, DangerAllowUnvalidatedResource: cimdDangerAllowUnvalidatedResource})
+	loopbackRedirects, err := rfc8252LoopbackRedirects(os.Getenv)
+	if err != nil {
+		return err
+	}
+	cimdResolver, err := configureCIMD(db, cimdConfigured, cimd.Policy{
+		IgnoreUnknownAuthFlows:         cimdIgnoreUnknownAuthFlows,
+		DangerAllowUnvalidatedResource: cimdDangerAllowUnvalidatedResource,
+		AllowLoopbackRedirects:         loopbackRedirects,
+	})
 	if err != nil {
 		return err
 	}
@@ -295,10 +303,6 @@ func run() (err error) {
 	}
 	if registrationToken != "" && dcrAnonymous {
 		return errors.New("GOAUTHY_DCR_REGISTRATION_TOKEN_FILE and GOAUTHY_DCR_ANONYMOUS cannot both be configured")
-	}
-	loopbackRedirects, err := rfc8252LoopbackRedirects(os.Getenv)
-	if err != nil {
-		return err
 	}
 	dynamicClientScopePolicy, err := dcrScopePolicy(os.Getenv)
 	if err != nil {
