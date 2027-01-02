@@ -81,7 +81,7 @@ func Start(t *testing.T) context.Context {
 	browser, stopBrowser := chromedp.NewContext(allocator)
 	t.Cleanup(func() { stopBrowser(); stopAllocator(); stopLifetime() })
 	started := time.Now()
-	if err := startBounded(browser, startup, stopLifetime, func(ctx context.Context) error { return chromedp.Run(ctx) }); err != nil {
+	if err := startBounded(browser, startup, stopLifetime, func(ctx context.Context) error { return chromedp.Do(ctx) }); err != nil {
 		t.Fatalf("Chrome startup failed after %s (budget %s): %v", time.Since(started), startup, err)
 	}
 	t.Logf("Chrome connected in %s; startup budget %s, action budget %s", time.Since(started), startup, actionLimit)

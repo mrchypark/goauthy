@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -416,33 +418,33 @@ func TestGOIDFederationBrowser(t *testing.T) {
 	defer cancelAlloc()
 	ctx, cancelBrowser := chromedp.NewContext(alloc)
 	defer cancelBrowser()
-	if err := chromedp.Run(ctx); err != nil {
+	if err := chromedp.Do(ctx); err != nil {
 		t.Fatal(err)
 	}
-	capture := func(name string) chromedp.Action {
-		return chromedp.ActionFunc(func(ctx context.Context) error {
+	capture := func(name string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			if artifact == "" {
 				return nil
 			}
 			var png []byte
-			if err := chromedp.FullScreenshot(&png, 90).Do(ctx); err != nil {
+			if err := chromedp.Do(ctx, testbrowser.Save(&png, chromedp.FullScreenshot(90))); err != nil {
 				return err
 			}
 			return os.WriteFile(filepath.Join(artifact, name+".png"), png, 0644)
 		})
 	}
-	run := func(actions ...chromedp.Action) error {
+	run := func(actions ...chromedp.Action[chromedp.Void]) error {
 		step, stop := context.WithTimeout(ctx, 60*time.Second)
 		defer stop()
-		return chromedp.Run(step, actions...)
+		return chromedp.Do(step, actions...)
 	}
-	clickStable := func(selector string) chromedp.Action {
-		return chromedp.ActionFunc(func(ctx context.Context) error {
+	clickStable := func(selector string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			var lastErr error
 			for attempt := 0; attempt < 5; attempt++ {
-				if err := chromedp.WaitVisible(selector, chromedp.ByQuery).Do(ctx); err != nil {
+				if err := chromedp.Do(ctx, chromedp.WaitVisible(chromedp.CSS(selector))); err != nil {
 					lastErr = err
-				} else if err := chromedp.Click(selector, chromedp.ByQuery).Do(ctx); err == nil {
+				} else if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(selector))); err == nil {
 					return nil
 				} else {
 					lastErr = err
@@ -469,9 +471,9 @@ func TestGOIDFederationBrowser(t *testing.T) {
 		}
 		return u.EscapedPath()
 	}
-	err = run(emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}), chromedp.EmulateViewport(1280, 900), chromedp.Navigate(goid.issuer+"/"), chromedp.WaitVisible("#login-management-context", chromedp.ByQuery), capture("00-goauthy-management"), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible("#orbit-product-login", chromedp.ByQuery), capture("00-orbit-product"), clickStable("#orbit-product-login"), chromedp.WaitVisible("a[href*='/upstream/']", chromedp.ByQuery), capture("01-orbit-login"), chromedp.Click("a[href*='/upstream/']", chromedp.ByQuery), chromedp.WaitVisible("input[name=username]", chromedp.ByQuery), chromedp.Location(&current), capture("02-goid-login"))
+	err = run(testbrowser.Command(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}}), chromedp.EmulateViewport(1280, 900), chromedp.Navigate(goid.issuer+"/"), chromedp.WaitVisible(chromedp.CSS("#login-management-context")), capture("00-goauthy-management"), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible(chromedp.CSS("#orbit-product-login")), capture("00-orbit-product"), clickStable("#orbit-product-login"), chromedp.WaitVisible(chromedp.CSS("a[href*='/upstream/']")), capture("01-orbit-login"), chromedp.Click(chromedp.CSS("a[href*='/upstream/']")), chromedp.WaitNotPresent(chromedp.CSS("a[href*='/upstream/']")), chromedp.WaitVisible(chromedp.CSS("input[name=username]")), testbrowser.Save(&current, chromedp.Location()), capture("02-goid-login"))
 	if err != nil {
-		_ = chromedp.Run(ctx, chromedp.Location(&current), capture("failure"))
+		_ = chromedp.Do(ctx, testbrowser.Save(&current, chromedp.Location()), capture("failure"))
 		t.Fatalf("GOID navigation: %v path=%s goid tokens=%d jwks=%d orbit tokens=%d", err, currentPath(), goid.tokens.Load(), goid.jwks.Load(), orbit.tokens.Load())
 	}
 	authorizeURL, err := url.Parse(current)
@@ -481,9 +483,9 @@ func TestGOIDFederationBrowser(t *testing.T) {
 	if !strings.HasPrefix(current, goid.issuer+"/") {
 		t.Fatalf("not on GOID: %s", currentPath())
 	}
-	err = run(chromedp.SendKeys("input[name=username]", "alice@goid.example.test", chromedp.ByQuery), chromedp.SendKeys("input[name=password]", "GoidDemoPass123!", chromedp.ByQuery), chromedp.Click("button[type=submit]", chromedp.ByQuery), chromedp.WaitVisible("#orbit-workspace", chromedp.ByQuery), chromedp.Location(&current), chromedp.Text("#orbit-account", &accountData, chromedp.ByQuery))
+	err = run(chromedp.SendKeys(chromedp.CSS("input[name=username]"), "alice@goid.example.test"), chromedp.SendKeys(chromedp.CSS("input[name=password]"), "GoidDemoPass123!"), chromedp.Click(chromedp.CSS("button[type=submit]")), chromedp.WaitVisible(chromedp.CSS("#orbit-workspace")), testbrowser.Save(&current, chromedp.Location()), testbrowser.Save(&accountData, chromedp.Text(chromedp.CSS("#orbit-account"))))
 	if err != nil {
-		_ = chromedp.Run(ctx, chromedp.Location(&current), capture("failure"))
+		_ = chromedp.Do(ctx, testbrowser.Save(&current, chromedp.Location()), capture("failure"))
 		t.Fatalf("login failed: %v path=%s goid tokens=%d jwks=%d orbit tokens=%d", err, currentPath(), goid.tokens.Load(), goid.jwks.Load(), orbit.tokens.Load())
 	}
 	if current != orbit.issuer+"/app/projects" {
@@ -496,7 +498,7 @@ func TestGOIDFederationBrowser(t *testing.T) {
 	submitProductForm := func(selector string) error {
 		step, stop := context.WithTimeout(ctx, 60*time.Second)
 		defer stop()
-		response, err := chromedp.RunResponse(step, chromedp.Click(selector, chromedp.ByQuery))
+		response, err := chromedp.RunResponse(step, chromedp.Click(chromedp.CSS(selector)))
 		if err != nil {
 			return err
 		}
@@ -506,13 +508,13 @@ func TestGOIDFederationBrowser(t *testing.T) {
 		return nil
 	}
 	var doneBefore, doneAfter int
-	if err := run(chromedp.Evaluate(`document.querySelectorAll('[data-orbit-task-completed="true"]').length`, &doneBefore), chromedp.SendKeys("#orbit-task-title", "GOID 연동 작업", chromedp.ByQuery)); err != nil {
+	if err := run(testbrowser.Evaluate(`document.querySelectorAll('[data-orbit-task-completed="true"]').length`, &doneBefore), chromedp.SendKeys(chromedp.CSS("#orbit-task-title"), "GOID 연동 작업")); err != nil {
 		t.Fatal(err)
 	}
 	if err := submitProductForm("#orbit-task-create"); err != nil {
 		t.Fatalf("create product task: %v", err)
 	}
-	if err := run(chromedp.WaitVisible("#orbit-workspace", chromedp.ByQuery), chromedp.Text("#orbit-workspace", &accountData, chromedp.ByQuery)); err != nil {
+	if err := run(chromedp.WaitVisible(chromedp.CSS("#orbit-workspace")), testbrowser.Save(&accountData, chromedp.Text(chromedp.CSS("#orbit-workspace")))); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(accountData, "GOID 연동 작업") {
@@ -521,7 +523,7 @@ func TestGOIDFederationBrowser(t *testing.T) {
 	if err := submitProductForm("[data-orbit-task-toggle]"); err != nil {
 		t.Fatalf("complete product task: %v", err)
 	}
-	if err := run(chromedp.WaitVisible("#orbit-workspace", chromedp.ByQuery), chromedp.Evaluate(`document.querySelectorAll('[data-orbit-task-completed="true"]').length`, &doneAfter), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible("#orbit-workspace", chromedp.ByQuery), chromedp.Text("#orbit-workspace", &accountData, chromedp.ByQuery), capture("03-orbit-authenticated")); err != nil {
+	if err := run(chromedp.WaitVisible(chromedp.CSS("#orbit-workspace")), testbrowser.Evaluate(`document.querySelectorAll('[data-orbit-task-completed="true"]').length`, &doneAfter), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible(chromedp.CSS("#orbit-workspace")), testbrowser.Save(&accountData, chromedp.Text(chromedp.CSS("#orbit-workspace"))), capture("03-orbit-authenticated")); err != nil {
 		t.Fatal(err)
 	}
 	if doneAfter != doneBefore+1 {
@@ -542,7 +544,7 @@ func TestGOIDFederationBrowser(t *testing.T) {
 	}
 	// A GoAuthy SSO cookie is not a product login. Removing only the product
 	// cookie must show its sign-in entry, and SSO must then return to the product.
-	if err := run(network.DeleteCookies(orbitProductSessionCookie).WithURL(orbit.issuer+"/app/projects"), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible("#orbit-product-login", chromedp.ByQuery), chromedp.Click("#orbit-product-login", chromedp.ByQuery), chromedp.WaitVisible("#orbit-workspace", chromedp.ByQuery), chromedp.Location(&current)); err != nil {
+	if err := run(testbrowser.Command(network.DeleteCookies, network.DeleteCookiesParams{URL: orbit.issuer + "/app/projects", Name: orbitProductSessionCookie}), chromedp.Navigate(orbit.issuer+"/app/projects"), chromedp.WaitVisible(chromedp.CSS("#orbit-product-login")), chromedp.Click(chromedp.CSS("#orbit-product-login")), chromedp.WaitVisible(chromedp.CSS("#orbit-workspace")), testbrowser.Save(&current, chromedp.Location())); err != nil {
 		t.Fatal(err)
 	}
 	if current != orbit.issuer+"/app/projects" || goid.tokens.Load() != 1 || orbit.tokens.Load() != 2 {

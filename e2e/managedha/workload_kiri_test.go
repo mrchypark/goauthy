@@ -3,12 +3,14 @@
 package managedha_e2e_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -37,8 +39,14 @@ func TestKiriManagedOAuthWorkload(t *testing.T) {
 	}
 	grant := match[1]
 	client := &http.Client{Timeout: 35 * time.Second}
+	gateway := k.startHandoffGateway()
+	directKeys, _ := fetchJWKS(t, client, k.podURLs[0])
+	gatewayKeys, _ := fetchJWKS(t, client, gateway)
+	if !bytes.Equal(directKeys, gatewayKeys) {
+		t.Fatal("gateway JWKS mismatch")
+	}
 	form := url.Values{"grant_type": {"client_credentials"}, "resource": {"https://api.example.test/v1"}, "scope": {"goauthy.connections.use"}}
-	request, err := http.NewRequest("POST", k.podURLs[0]+"/oidc/token", strings.NewReader(form.Encode()))
+	request, err := http.NewRequest("POST", gateway+"/oidc/token", strings.NewReader(form.Encode()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,4 +127,42 @@ func TestKiriManagedOAuthWorkload(t *testing.T) {
 		}
 		t.Log("Galpi service token, credential delivery and Drive SDK upload/download passed with a local Drive fixture")
 	}
+}
+
+func (k *kiriK8sClusterEnv) startHandoffGateway() string {
+	k.t.Helper()
+	manifest, err := os.ReadFile(filepath.Join(k.manifestDir, "handoff.yaml"))
+	if err != nil {
+		k.t.Fatal(err)
+	}
+	uid := func(resource string) string {
+		v := strings.TrimSpace(k.kubectl("-n", k.namespace, "get", resource, "-o", "jsonpath={.metadata.uid}"))
+		if v == "" {
+			k.t.Fatalf("missing UID for %s", resource)
+		}
+		return v
+	}
+	rendered := strings.NewReplacer("HANDOFF_IMAGE", os.Getenv("GOAUTHY_E2E_GUARD_IMAGE"), "SOURCE_UID", uid("rhizacluster/goauthy"), "SERVICE_UID", uid("service/goauthy-client")).Replace(string(manifest))
+	k.kubectlWithStdin(rendered, "-n", k.namespace, "create", "-f", "-")
+	k.kubectl("-n", k.namespace, "rollout", "status", "deployment/goauthy-handoff", "--timeout=90s")
+	port := k.basePort + len(k.podURLs)
+	args := kubectlCmdArgs(k.kubeconfig, k.kubeContext, "-n", k.namespace, "port-forward", "--address=127.0.0.1", "service/goauthy-handoff", fmt.Sprintf("%d:8080", port))
+	cmd := exec.Command("kubectl", args...)
+	if err := cmd.Start(); err != nil {
+		k.t.Fatal(err)
+	}
+	k.forwardPids = append(k.forwardPids, cmd)
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	client := http.Client{Timeout: 3 * time.Second}
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(250 * time.Millisecond) {
+		resp, err := client.Get(base + "/.well-known/openid-configuration")
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return base
+			}
+		}
+	}
+	k.t.Fatal("gateway discovery unavailable")
+	return ""
 }

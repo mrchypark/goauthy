@@ -52,24 +52,17 @@ func TestElysduiDynamicAdminInBrowser(t *testing.T) {
 	}))
 	defer missingLocale.Close()
 	ctx := testbrowser.Start(t)
-	chromedp.ListenTarget(ctx, func(event any) {
+	chromedp.Listen(ctx, func(event any) {
 		if e, ok := event.(*runtime.EventExceptionThrown); ok {
-			t.Logf("browser exception: %s", e.ExceptionDetails)
+			t.Logf("browser exception: %v", e.ExceptionDetails)
 		}
 	})
 	var result, mobile, missingLocaleReproduced, canvasAt1099, canvasAt844 bool
-	err = chromedp.Run(ctx,
-		chromedp.Navigate(missingLocale.URL+"/auth/v1/admin/users"),
-		chromedp.Evaluate(`typeof globalThis.GoAuthyI18n === 'undefined' && !!document.querySelector('#app .state') && !document.querySelector('#table')`, &missingLocaleReproduced),
-		chromedp.EmulateViewport(1280, 1099),
+	err = chromedp.Do(ctx,
+		chromedp.Navigate(missingLocale.URL+"/auth/v1/admin/users"), testbrowser.Evaluate(`typeof globalThis.GoAuthyI18n === 'undefined' && !!document.querySelector('#app .state') && !document.querySelector('#table')`, &missingLocaleReproduced), chromedp.EmulateViewport(1280, 1099),
 		chromedp.Navigate(server.URL+"/auth/v1/admin/users"),
-		chromedp.WaitVisible(`#table table.ui-table`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.body.getBoundingClientRect().height >= innerHeight`, &canvasAt1099),
-		chromedp.EmulateViewport(1280, 844),
-		chromedp.Evaluate(`document.body.getBoundingClientRect().height >= innerHeight`, &canvasAt844),
-		chromedp.Navigate(server.URL+"/auth/v1/admin/users/new"),
-		chromedp.WaitVisible(`#user input[data-slot=input]`, chromedp.ByQuery),
-		chromedp.Evaluate(`new Promise(resolve => {
+		chromedp.WaitVisible(chromedp.CSS(`#table table.ui-table`)), testbrowser.Evaluate(`document.body.getBoundingClientRect().height >= innerHeight`, &canvasAt1099), chromedp.EmulateViewport(1280, 844), testbrowser.Evaluate(`document.body.getBoundingClientRect().height >= innerHeight`, &canvasAt844), chromedp.Navigate(server.URL+"/auth/v1/admin/users/new"),
+		chromedp.WaitVisible(chromedp.CSS(`#user input[data-slot=input]`)), testbrowser.Evaluate(`new Promise(resolve => {
       const form = document.querySelector('#user');
       const input = document.createElement('input'); input.value = 'preserved'; input.required = true;
       let clicked = 0; const button = document.createElement('button'); button.type = 'button'; button.onclick = () => clicked++;
@@ -78,9 +71,7 @@ func TestElysduiDynamicAdminInBrowser(t *testing.T) {
       const theme = document.createElement('div'); theme.className = 'theme-mode'; theme.innerHTML = '<button type="button" aria-pressed="true">Light</button>';
       form.append(input, button, select, textarea, table, theme);
       requestAnimationFrame(() => { button.click(); resolve(input.isConnected && input.value === 'preserved' && input.required && clicked === 1 && input.dataset.slot === 'input' && button.dataset.slot === 'button' && select.dataset.slot === 'select' && textarea.dataset.slot === 'textarea' && table.classList.contains('ui-table') && table.parentElement.classList.contains('ui-table-wrap') && table.parentElement.tabIndex === 0 && !theme.firstElementChild.dataset.slot); });
-    })`, &result, chromedp.EvalAsValue, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) }),
-		chromedp.EmulateViewport(390, 844),
-		chromedp.Evaluate(`getComputedStyle(document.querySelector('#user')).gridTemplateColumns.split(' ').length === 1 && document.documentElement.scrollWidth <= innerWidth`, &mobile),
+    })`, &result, chromedp.EvalAsValue, chromedp.EvalAwaitPromise), chromedp.EmulateViewport(390, 844), testbrowser.Evaluate(`getComputedStyle(document.querySelector('#user')).gridTemplateColumns.split(' ').length === 1 && document.documentElement.scrollWidth <= innerWidth`, &mobile),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -154,7 +145,7 @@ func TestAdminAccentComputedStylesInBrowser(t *testing.T) {
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	ctx := testbrowser.Start(t)
-	if err := chromedp.Run(ctx, chromedp.Navigate(server.URL), chromedp.KeyEvent("\t")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL), chromedp.KeyEvent("\t")); err != nil {
 		t.Fatal(err)
 	}
 	for _, scheme := range []string{"light", "dark"} {
@@ -167,11 +158,10 @@ func TestAdminAccentComputedStylesInBrowser(t *testing.T) {
 					Visible                   bool
 				}
 			}
-			if err := chromedp.Run(ctx,
-				chromedp.ActionFunc(func(ctx context.Context) error {
-					return emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}}).Do(ctx)
-				}),
-				chromedp.Evaluate(`new Promise(resolve => setTimeout(() => requestAnimationFrame(() => {
+			if err := chromedp.Do(ctx,
+				chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+					return chromedp.Do(ctx, testbrowser.Command(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}}}))
+				}), testbrowser.Evaluate(`new Promise(resolve => setTimeout(() => requestAnimationFrame(() => {
 const rgb = value => value.match(/[\d.]+/g).slice(0, 3).map(Number);
 const luminance = value => rgb(value).map(component => { component /= 255; return component <= .04045 ? component / 12.92 : ((component + .055) / 1.055) ** 2.4; }).reduce((sum, component, index) => sum + component * [.2126, .7152, .0722][index], 0);
 const contrast = (a, b) => { const first = luminance(a), second = luminance(b); return (Math.max(first, second) + .05) / (Math.min(first, second) + .05); };
@@ -183,7 +173,7 @@ for (const element of document.querySelectorAll('#app [data-slot]')) {
   result.Focus.push({Slot:element.dataset.slot, Color:style.outlineColor, Style:style.outlineStyle, Width:style.outlineWidth, Visible:element.matches(':focus-visible')});
 }
 resolve(result);
-}), 200))`, &observed, chromedp.EvalAsValue, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) })); err != nil {
+}), 200))`, &observed, chromedp.EvalAsValue, chromedp.EvalAwaitPromise)); err != nil {
 				t.Fatal(err)
 			}
 			if observed.Raw == "" || strings.Contains(observed.Raw, "(") || observed.Expected == "rgba(0, 0, 0, 0)" || observed.Background != observed.Expected || observed.Ink == "" || observed.Ink == observed.Paper {
@@ -206,19 +196,18 @@ resolve(result);
 		PrimaryText, Background, Ink, Paper, Raised string
 		Contrast, TextContrast                      float64
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(server.URL+"?custom=1"),
-		chromedp.ActionFunc(func(ctx context.Context) error {
-			return emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "dark"}}).Do(ctx)
-		}),
-		chromedp.Evaluate(`new Promise(resolve => requestAnimationFrame(() => {
+		chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
+			return chromedp.Do(ctx, testbrowser.Command(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "dark"}}}))
+		}), testbrowser.Evaluate(`new Promise(resolve => requestAnimationFrame(() => {
 const rgb = value => value.match(/[\d.]+/g).slice(0, 3).map(Number);
 const luminance = value => rgb(value).map(component => { component /= 255; return component <= .04045 ? component / 12.92 : ((component + .055) / 1.055) ** 2.4; }).reduce((sum, component, index) => sum + component * [.2126, .7152, .0722][index], 0);
 const button = getComputedStyle(document.querySelector('#app button'));
 const first = luminance(button.color), second = luminance(button.backgroundColor);
 const body = getComputedStyle(document.body), ink = luminance(body.color), paper = luminance(body.backgroundColor), raised = getComputedStyle(document.querySelector('#raised'));
 resolve({PrimaryText:button.color, Background:button.backgroundColor, Ink:body.color, Paper:body.backgroundColor, Raised:raised.backgroundColor, Contrast:(Math.max(first, second) + .05) / (Math.min(first, second) + .05), TextContrast:(Math.max(ink, paper) + .05) / (Math.min(ink, paper) + .05)});
-}))`, &custom, chromedp.EvalAsValue, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) })); err != nil {
+}))`, &custom, chromedp.EvalAsValue, chromedp.EvalAwaitPromise)); err != nil {
 		t.Fatal(err)
 	}
 	if custom.PrimaryText != "rgb(255, 255, 255)" || custom.Background != "rgb(0, 0, 0)" || custom.Ink != "rgb(0, 0, 0)" || custom.Paper != "rgb(255, 255, 255)" || custom.Raised != custom.Paper || custom.Contrast < 4.5 || custom.TextContrast < 4.5 {

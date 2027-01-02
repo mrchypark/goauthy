@@ -21,7 +21,7 @@ func (k *kiriK8sClusterEnv) createGuardService() {
 	if uid == "" {
 		k.t.Fatal("missing GuardOnly source UID")
 	}
-	service, err := os.ReadFile(filepath.Join(k.manifestDir, "client-service.yaml"))
+	service, err := os.ReadFile(filepath.Join(k.root, "deploy", "managed-ha", "client-service.yaml"))
 	if err != nil {
 		k.t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestManagedHAKiriK8sEmbeddedGuardOnly(t *testing.T) {
 }
 
 func TestEmbeddedGuardProfile(t *testing.T) {
-	b, err := os.ReadFile("../../deploy/managed-ha-guard/runtime-patch.yaml")
+	b, err := os.ReadFile("../../deploy/managed-ha/runtime-profile.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"context"
 	"encoding/json"
 	"fmt"
@@ -87,30 +89,32 @@ func TestDeviceSessionsUI(t *testing.T) {
 	defer cancelBrowser()
 	var expectedDialog atomic.Value
 	expectedDialog.Store("")
-	chromedp.ListenTarget(browser, func(event interface{}) {
+	chromedp.Listen(browser, func(event interface{}) {
 		if dialog, ok := event.(*page.EventJavascriptDialogOpening); ok {
 			accept := dialog.Message == expectedDialog.Load().(string) && dialog.Message != ""
-			go func() { _ = chromedp.Run(browser, page.HandleJavaScriptDialog(accept)) }()
+			go func() {
+				_ = chromedp.Do(browser, testbrowser.Command(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: accept}))
+			}()
 		}
 	})
-	if err := chromedp.Run(browser,
+	if err := chromedp.Do(browser,
 		englishUILocale(primary),
-		network.SetCookie(ordinaryCookie.Name, ordinaryCookie.Value).WithDomain(parsed.Hostname()).WithPath("/").WithSecure(parsed.Scheme == "https"),
+		testbrowser.Command(network.SetCookie, network.SetCookieParams{Secure: new(parsed.Scheme == "https"), Path: "/", Domain: parsed.Hostname(), Name: ordinaryCookie.Name, Value: ordinaryCookie.Value}),
 		chromedp.Navigate(primary+"/account"),
 		chromedp.WaitVisible("#devices-section"),
-		chromedp.Poll(`document.querySelectorAll('#devices-list [data-device-delete]').length === 2`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#devices-list [data-device-delete]').length === 2`),
 	); err != nil {
 		t.Fatalf("authorized device UI unavailable: %v", err)
 	}
 	// Dismissing the exact confirmation must leave both active families intact.
-	if err := chromedp.Run(browser,
-		chromedp.Evaluate(`document.querySelector('[data-device-delete]').click()`, nil),
-		chromedp.Poll(`document.querySelectorAll('#devices-list [data-device-delete]').length === 2`, nil),
+	if err := chromedp.Do(browser,
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('[data-device-delete]').click()`),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#devices-list [data-device-delete]').length === 2`),
 	); err != nil {
 		t.Fatalf("cancel device revoke UI: %v", err)
 	}
 	var cancelDOM string
-	if err := chromedp.Run(browser, chromedp.OuterHTML("#devices-list", &cancelDOM)); err != nil || !strings.Contains(cancelDOM, clientA) || !strings.Contains(cancelDOM, clientB) {
+	if err := chromedp.Do(browser, testbrowser.Save(&cancelDOM, chromedp.OuterHTML("#devices-list"))); err != nil || !strings.Contains(cancelDOM, clientA) || !strings.Contains(cancelDOM, clientB) {
 		t.Fatalf("cancelled revoke DOM missing client families: err=%v html=%q", err, cancelDOM)
 	}
 	assertSessionIntrospection(t, primary, bootstrapSecret, tokenA.AccessToken, true)
@@ -118,14 +122,14 @@ func TestDeviceSessionsUI(t *testing.T) {
 
 	expectedDialog.Store(fmt.Sprintf("Revoke device %s for client %s?", first.ID, first.ClientID))
 	selector := `[data-device-delete="` + strings.ReplaceAll(strings.ReplaceAll(first.ID, `\`, `\\`), `"`, `\"`) + `"]`
-	if err := chromedp.Run(browser,
-		chromedp.Click(selector, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelectorAll('#devices-list [data-device-delete]').length === 1 && document.querySelector('#devices-status')?.textContent === 'Device revoked.'`, nil),
+	if err := chromedp.Do(browser,
+		chromedp.Click(chromedp.CSS(selector)),
+		chromedp.Poll[chromedp.Void](`document.querySelectorAll('#devices-list [data-device-delete]').length === 1 && document.querySelector('#devices-status')?.textContent === 'Device revoked.'`),
 	); err != nil {
 		t.Fatalf("confirm device revoke UI: %v", err)
 	}
 	var confirmedDOM string
-	if err := chromedp.Run(browser, chromedp.OuterHTML("#devices-list", &confirmedDOM)); err != nil || strings.Contains(confirmedDOM, `data-device-delete="`+first.ID+`"`) || !strings.Contains(confirmedDOM, clientB) {
+	if err := chromedp.Do(browser, testbrowser.Save(&confirmedDOM, chromedp.OuterHTML("#devices-list"))); err != nil || strings.Contains(confirmedDOM, `data-device-delete="`+first.ID+`"`) || !strings.Contains(confirmedDOM, clientB) {
 		t.Fatalf("confirmed revoke DOM did not retain only other active family: err=%v html=%q", err, confirmedDOM)
 	}
 	remaining := readDeviceSessionsUIDevices(t, ordinary, primary)

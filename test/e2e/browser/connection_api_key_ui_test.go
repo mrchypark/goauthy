@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -37,39 +39,39 @@ func testConnectionAPIKeyUI(t *testing.T, client *http.Client, primary string, c
 	statusJS, _ := json.Marshal(status)
 	review := `[data-api-key-review="` + id + `"]`
 	reviewJS, _ := json.Marshal(review)
-	approve := func() chromedp.Action {
-		return chromedp.ActionFunc(func(ctx context.Context) error {
+	approve := func() chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 			if connectorDigest == "" {
 				return nil
 			}
-			if err := chromedp.Run(ctx, chromedp.Poll(`document.querySelector(`+string(reviewJS)+`)?.disabled === false`, nil)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.querySelector(`+string(reviewJS)+`)?.disabled === false`)); err != nil {
 				return err
 			}
 			if path := os.Getenv("GOAUTHY_E2E_REGISTERED_KEY_SCREENSHOT"); path != "" {
 				var screenshot []byte
-				if err := chromedp.Run(ctx, chromedp.FullScreenshot(&screenshot, 90)); err != nil {
+				if err := chromedp.Do(ctx, testbrowser.Save(&screenshot, chromedp.FullScreenshot(90))); err != nil {
 					return err
 				}
 				if err := os.WriteFile(path, screenshot, 0600); err != nil {
 					return err
 				}
 			}
-			return chromedp.Run(ctx,
-				chromedp.Poll(`document.querySelector(`+string(reviewJS)+`)?.disabled === false`, nil),
-				chromedp.Poll(`document.querySelector(`+string(saveJS)+`)?.disabled === true && document.querySelector(`+string(reviewJS)+`)?.checked === false`, nil),
+			return chromedp.Do(ctx,
+				chromedp.Poll[chromedp.Void](`document.querySelector(`+string(reviewJS)+`)?.disabled === false`),
+				chromedp.Poll[chromedp.Void](`document.querySelector(`+string(saveJS)+`)?.disabled === true && document.querySelector(`+string(reviewJS)+`)?.checked === false`),
 				chromedp.Click(review),
 			)
 		})
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(primary+"/account"), connectionUIReady(),
 		chromedp.SetValue("#connections-collection", collection),
-		chromedp.Evaluate(`document.querySelector('#connections-collection').dispatchEvent(new Event('change', {bubbles:true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#connections-collection').dispatchEvent(new Event('change', {bubbles:true}))`),
 		connectionUIReady(), chromedp.Click(`[data-connection-api-key="`+id+`"]`),
 		chromedp.WaitVisible(input),
-		chromedp.Poll(`Array.from(document.querySelectorAll('[hidden]')).every(el => getComputedStyle(el).display === 'none')`, nil),
+		chromedp.Poll[chromedp.Void](`Array.from(document.querySelectorAll('[hidden]')).every(el => getComputedStyle(el).display === 'none')`),
 		approve(),
-		chromedp.Poll(`document.querySelector(`+string(saveJS)+`)?.disabled === false`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector(`+string(saveJS)+`)?.disabled === false`),
 	); err != nil {
 		t.Fatalf("open API-key editor: %v", err)
 	}
@@ -86,10 +88,10 @@ func testConnectionAPIKeyUI(t *testing.T, client *http.Client, primary string, c
 		}
 	}
 	for i, key := range []string{"synthetic-ui-saas-key-first", "synthetic-ui-saas-key-rotated"} {
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.SetValue(input, key),
 			chromedp.Click(save),
-			chromedp.Poll(`document.querySelector(`+string(inputJS)+`)?.value === '' && document.querySelector(`+string(saveJS)+`)?.disabled === false`, nil),
+			chromedp.Poll[chromedp.Void](`document.querySelector(`+string(inputJS)+`)?.value === '' && document.querySelector(`+string(saveJS)+`)?.disabled === false`),
 		); err != nil {
 			t.Fatalf("API-key UI save %d: %v", i, err)
 		}
@@ -106,23 +108,25 @@ func testConnectionAPIKeyUI(t *testing.T, client *http.Client, primary string, c
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("concurrent rotation=%d", r.StatusCode)
 	}
-	if err := chromedp.Run(ctx, chromedp.SetValue(input, "synthetic-ui-stale-attempt"), chromedp.Click(save),
-		chromedp.Poll(`document.querySelector(`+string(statusJS)+`)?.textContent?.includes('changed elsewhere') && document.querySelector(`+string(inputJS)+`)?.value === ''`, nil),
+	if err := chromedp.Do(ctx, chromedp.SetValue(input, "synthetic-ui-stale-attempt"), chromedp.Click(save),
+		chromedp.Poll[chromedp.Void](`document.querySelector(`+string(statusJS)+`)?.textContent?.includes('changed elsewhere') && document.querySelector(`+string(inputJS)+`)?.value === ''`),
 		chromedp.Click(`[data-api-key-cancel="`+id+`"]`),
 		chromedp.Click(`[data-connection-api-key="`+id+`"]`),
 		approve(),
-		chromedp.Poll(`document.querySelector(`+string(saveJS)+`)?.disabled === false`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector(`+string(saveJS)+`)?.disabled === false`),
 	); err != nil {
 		t.Fatalf("stale key conflict and reload: %v", err)
 	}
 	assertStatus(true, 3)
-	chromedp.ListenTarget(ctx, func(ev interface{}) {
+	chromedp.Listen(ctx, func(ev interface{}) {
 		if _, ok := ev.(*page.EventJavascriptDialogOpening); ok {
-			go func() { _ = chromedp.Run(ctx, page.HandleJavaScriptDialog(true)) }()
+			go func() {
+				_ = chromedp.Do(ctx, testbrowser.Command(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: true}))
+			}()
 		}
 	})
-	if err := chromedp.Run(ctx, chromedp.Click(revoke),
-		chromedp.Poll(`document.querySelector(`+string(statusJS)+`)?.textContent?.includes('revoked')`, nil),
+	if err := chromedp.Do(ctx, chromedp.Click(revoke),
+		chromedp.Poll[chromedp.Void](`document.querySelector(`+string(statusJS)+`)?.textContent?.includes('revoked')`),
 	); err != nil {
 		t.Fatalf("API-key UI revoke: %v", err)
 	}

@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"encoding/json"
 	"io"
@@ -79,13 +81,13 @@ func TestSaaSProvidersCatalog(t *testing.T) {
 	ui, closeUI := newCollectionUIContext(t, cookie, primary)
 	defer closeUI()
 	var displayed string
-	if err := chromedp.Run(ui, chromedp.Navigate(primary+"/auth/v1/admin/collections/"+id+"/edit"), chromedp.WaitVisible("#collection-providers"), chromedp.Value("#collection-providers", &displayed)); err != nil {
+	if err := chromedp.Do(ui, chromedp.Navigate(primary+"/auth/v1/admin/collections/"+id+"/edit"), chromedp.WaitVisible("#collection-providers"), testbrowser.Save(&displayed, chromedp.Value("#collection-providers"))); err != nil {
 		t.Fatal(err)
 	}
 	if displayed != want {
 		t.Fatalf("provider editor value=%q", displayed)
 	}
-	if err := chromedp.Run(ui, chromedp.Click("#collection-save"), collectionUIListReady()); err != nil {
+	if err := chromedp.Do(ui, chromedp.Click("#collection-save"), collectionUIListReady()); err != nil {
 		t.Fatal(err)
 	}
 	read = do(t, client, http.MethodGet, primary+"/auth/v1/auth-collections/"+id, nil, headers)

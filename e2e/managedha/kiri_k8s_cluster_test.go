@@ -33,9 +33,7 @@ type kiriK8sClusterEnv struct {
 	namespace         string
 	hostDataDir       string
 	image             string
-	ownsImage         bool
 	operatorInstalled bool
-	guarded           bool
 	basePort          int
 	manifestDir       string
 	tempDir           string
@@ -183,7 +181,7 @@ func verifyKiriK8sPreflight(t *testing.T, root, kiriCLI, dockerContext, kiriCont
 }
 
 func runKiriK8sDockerBuild(ctx context.Context, root, dockerContext, image string) error {
-	args := dockerCmdArgs(dockerContext, "buildx", "build", "--load", "--tag", image, root)
+	args := dockerCmdArgs(dockerContext, "buildx", "build", "--build-arg", "GOAUTHY_BUILD_TAGS=s3", "--load", "--tag", image, root)
 	cmd := exec.CommandContext(ctx, "docker", args...)
 	cmd.Dir = root
 	out, err := cmd.CombinedOutput()
@@ -191,15 +189,6 @@ func runKiriK8sDockerBuild(ctx context.Context, root, dockerContext, image strin
 		return nil
 	}
 	return fmt.Errorf("docker %s failed: %w\n%s", strings.Join(args, " "), err, out)
-}
-
-func buildKiriK8sGoauthyImage(t *testing.T, timeout time.Duration, root, dockerContext, image string) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	if err := runKiriK8sDockerBuild(ctx, root, dockerContext, image); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func importImageToKiriK8s(t *testing.T, timeout time.Duration, root, dockerContext, kiriContainer, image string) {
@@ -581,16 +570,13 @@ func setupKiriCluster(t *testing.T, guardImage string) *kiriK8sClusterEnv {
 	namespace := envOrDefault("GOAUTHY_E2E_NAMESPACE", nsPrefix+"-"+randomHex(t, 4))
 	hostDataDir := hostDataDirForNamespace(t, namespace)
 
-	image := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_IMAGE"))
-	ownsImage := false
-	if image == "" {
-		image = "goauthy:e2e-" + randomHex(t, 4)
-		ownsImage = true
-	}
-
+	image := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_GUARD_IMAGE"))
 	if guardImage != "" {
-		image, ownsImage = guardImage, false
+		image = guardImage
 		manifestDir = filepath.Join(root, "deploy", "managed-ha-guard")
+	}
+	if !strings.Contains(image, "@sha256:") {
+		t.Fatal("NoPVC requires a pinned writer. Run scripts/e2e-managedha-suite.sh --kiri-k8s to build and preload it")
 	}
 	verifyKiriK8sPreflight(t, root, kiriCLI, dockerContext, kiriContainer, kubeconfig, kubeContext)
 
@@ -599,7 +585,6 @@ func setupKiriCluster(t *testing.T, guardImage string) *kiriK8sClusterEnv {
 	}
 
 	env := &kiriK8sClusterEnv{
-		guarded:       guardImage != "",
 		t:             t,
 		root:          root,
 		kiriCLI:       kiriCLI,
@@ -610,19 +595,12 @@ func setupKiriCluster(t *testing.T, guardImage string) *kiriK8sClusterEnv {
 		namespace:     namespace,
 		hostDataDir:   hostDataDir,
 		image:         image,
-		ownsImage:     ownsImage,
-		basePort:      basePort,
-		manifestDir:   manifestDir,
-		tempDir:       t.TempDir(),
+
+		basePort:    basePort,
+		manifestDir: manifestDir,
+		tempDir:     t.TempDir(),
 	}
 	t.Cleanup(env.cleanup)
-
-	if !env.guarded {
-		if strings.TrimSpace(os.Getenv("GOAUTHY_E2E_IMAGE")) == "" || exec.Command("docker", dockerCmdArgs(dockerContext, "image", "inspect", image)...).Run() != nil {
-			buildKiriK8sGoauthyImage(t, 6*time.Minute, root, dockerContext, image)
-		}
-		importImageToKiriK8s(t, 3*time.Minute, root, dockerContext, kiriContainer, image)
-	}
 
 	if exec.Command("docker", dockerCmdArgs(dockerContext, "image", "inspect", defaultVersityImage)...).Run() == nil {
 		importImageToKiriK8s(t, 2*time.Minute, root, dockerContext, kiriContainer, defaultVersityImage)
@@ -641,32 +619,28 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	k.created = true
 	k.kubectlWithStdin(nsYAML, "apply", "-f", "-")
 
-	// Use the chart shipped in the pinned Go module. Helm leaves shared CRDs intact.
-	moduleDir := strings.TrimSpace(runCmdOut(k.t, 30*time.Second, k.root, "go", "list", "-m", "-f", "{{.Dir}}", "github.com/mrchypark/rhiza"))
-	chart := filepath.Join(moduleDir, "deploy", "helm", "rhiza-operator")
+	// Operator releases are independent of the embedded Rhiza Go module.
+	const chart = "oci://ghcr.io/mrchypark/charts/rhiza-operator@sha256:78bc3eadac3617121e96dfea3ec0eea833226ac80f23f2bfae673cb4a695b616"
 	k.operatorInstalled = true
 	install := k.helmArgs("install", "rhiza", chart, "--wait", "--timeout", "2m")
 	if os.Getenv("GOAUTHY_E2E_USE_EXISTING_CRDS") == "1" {
 		install = append(install, "--skip-crds")
 	}
-	const pinnedRhizaOperatorImage = "ghcr.io/mrchypark/rhiza-operator@sha256:0925789631914b6eb31e2230c8fc27026bf34d0bdf28edaa0385de3811c687db"
+	const operatorTag = "v0.1.13@sha256:6337f37d00fa8b36769416214e2bc44890c302173d4f7432276551ba4b130d9c"
+	const pinnedRhizaOperatorImage = "ghcr.io/mrchypark/rhiza-operator:" + operatorTag
 	opImg := strings.TrimSpace(os.Getenv("GOAUTHY_E2E_OPERATOR_IMAGE"))
-	if k.guarded {
-		if opImg != "" {
-			name, digest, hasDigest := strings.Cut(opImg, "@")
-			repo, tag := name, "local"
-			if slash := strings.LastIndex(name, "/"); slash < strings.LastIndex(name, ":") {
-				idx := strings.LastIndex(name, ":")
-				repo, tag = name[:idx], name[idx+1:]
-			}
-			if hasDigest {
-				install = append(install, "--set-string", "image.repository="+repo, "--set-string", "image.tag="+tag+"@"+digest)
-			} else {
-				install = append(install, "--set-string", "image.repository="+repo, "--set-string", "image.tag="+tag)
-			}
-		} else {
-			install = append(install, "--set-string", "image.tag=v0.1.8@sha256:0925789631914b6eb31e2230c8fc27026bf34d0bdf28edaa0385de3811c687db")
+	if opImg == "" {
+		install = append(install, "--set-string", "image.tag="+operatorTag)
+	} else {
+		name, digest, hasDigest := strings.Cut(opImg, "@")
+		repo, tag := name, "local"
+		if idx := strings.LastIndex(name, ":"); idx > strings.LastIndex(name, "/") {
+			repo, tag = name[:idx], name[idx+1:]
 		}
+		if hasDigest {
+			tag += "@" + digest
+		}
+		install = append(install, "--set-string", "image.repository="+repo, "--set-string", "image.tag="+tag)
 	}
 	runCmdOut(k.t, 150*time.Second, k.root, "helm", install...)
 	k.waitForCRDEstablished("rhizaclusters.rhiza.mrchypark.dev", 60*time.Second)
@@ -719,13 +693,11 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 	rendered := runCmdOut(k.t, 30*time.Second, k.root, "kustomize", "build", k.manifestDir)
 	rendered = stripCRDAndPlaceholderSecrets(rendered)
 	rendered = normalizeManifestsForNamespace(rendered, k.namespace)
-	if k.guarded {
-		rendered = strings.NewReplacer("GUARD_ADMIN_TOKEN", randomHex(k.t, 32), "GUARD_ARCHIVE_ROOT", "guard-"+randomHex(k.t, 12)).Replace(rendered)
-	}
+	rendered = strings.NewReplacer("GUARD_ADMIN_TOKEN", randomHex(k.t, 32), "GUARD_ARCHIVE_ROOT", "guard-"+randomHex(k.t, 12)).Replace(rendered)
 	rendered = strings.ReplaceAll(rendered, `node-role.kubernetes.io/control-plane: ""`, `node-role.kubernetes.io/control-plane: "true"`)
 	rendered = replaceBoundedToken(rendered, "/var/lib/goauthy-versity-data", k.hostDataDir, nil, func(next byte) bool { return !isTokenIdentChar(next) })
 	rendered = replaceBoundedToken(rendered, "goauthy:e2e", k.image, nil, func(next byte) bool { return !isTokenIdentChar(next) })
-	if k.guarded && opImg != "" {
+	if opImg != "" {
 		rendered = strings.ReplaceAll(rendered, pinnedRhizaOperatorImage, opImg)
 	}
 	rendered = replaceBoundedToken(rendered, "http://127.0.0.1:18080", fmt.Sprintf("http://127.0.0.1:%d", k.basePort), nil, func(next byte) bool { return next < '0' || next > '9' })
@@ -755,9 +727,7 @@ func (k *kiriK8sClusterEnv) deployManagedCluster() {
 		k.kubectl("-n", k.namespace, "wait", "--for=condition=complete", jobName, "--timeout=180s")
 	}
 	k.waitForThreeManagedPodsReady(5 * time.Minute)
-	if k.guarded {
-		k.createGuardService()
-	}
+	k.createGuardService()
 	k.refreshPortForwards()
 }
 
@@ -1053,15 +1023,7 @@ func (k *kiriK8sClusterEnv) cleanup() {
 		}
 		k.created = false
 	}
-	if k.ownsImage {
-		_ = exec.Command("docker", dockerCmdArgs(
-			k.dockerContext, "exec", k.kiriContainer,
-			"ctr", "-a", "/run/k3s/containerd/containerd.sock", "-n", "k8s.io", "images", "rm",
-			"docker.io/library/"+k.image, k.image,
-		)...).Run()
-		_ = exec.Command("docker", dockerCmdArgs(k.dockerContext, "rmi", "-f", k.image)...).Run()
-		k.ownsImage = false
-	}
+
 }
 
 func runCmdOut(t *testing.T, timeout time.Duration, dir, name string, args ...string) string {
@@ -1467,7 +1429,7 @@ exit 1`)
 			t.Fatalf("unexpected build result: %v", err)
 		}
 		got, err := os.ReadFile(filepath.Join(dir, "calls"))
-		if err != nil || string(got) != "--context kiri buildx build --load --tag goauthy:test "+dir+"\n" {
+		if err != nil || string(got) != "--context kiri buildx build --build-arg GOAUTHY_BUILD_TAGS=s3 --load --tag goauthy:test "+dir+"\n" {
 			t.Fatalf("unexpected build commands %q: %v", got, err)
 		}
 	})

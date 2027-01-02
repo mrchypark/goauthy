@@ -1,6 +1,8 @@
 package logincollection
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -184,58 +186,58 @@ func TestUserTablePasskeyBrowser(t *testing.T) {
 	defer closeBrowser()
 	browser, cancel := context.WithTimeout(browser, 30*time.Second)
 	defer cancel()
-	chromedp.ListenTarget(browser, func(event any) {
+	chromedp.Listen(browser, func(event any) {
 		if failure, ok := event.(*runtime.EventExceptionThrown); ok {
 			t.Logf("browser exception: %v", failure.ExceptionDetails)
 		}
 	})
-	run := func(step string, actions ...chromedp.Action) {
+	run := func(step string, actions ...chromedp.Action[chromedp.Void]) {
 		t.Helper()
-		if err := chromedp.Run(browser, actions...); err != nil {
+		if err := chromedp.Do(browser, actions...); err != nil {
 			t.Fatalf("%s: %v", step, err)
 		}
 	}
-	run("enable virtual passkey", chromedp.ActionFunc(func(c context.Context) error {
-		if err := cdpwebauthn.Enable().Do(c); err != nil {
+	run("enable virtual passkey", chromedp.Func(func(c context.Context, _ *chromedp.Target) error {
+		if err := chromedp.Do(c, testbrowser.Command(cdpwebauthn.Enable, cdpwebauthn.EnableParams{})); err != nil {
 			return err
 		}
-		_, err := cdpwebauthn.AddVirtualAuthenticator(&cdpwebauthn.VirtualAuthenticatorOptions{
+		_, err := chromedp.Call(c, cdpwebauthn.AddVirtualAuthenticator, cdpwebauthn.AddVirtualAuthenticatorParams{Options: &cdpwebauthn.VirtualAuthenticatorOptions{
 			Protocol: cdpwebauthn.AuthenticatorProtocolCtap2, Ctap2version: cdpwebauthn.Ctap2versionCtap21,
 			Transport: cdpwebauthn.AuthenticatorTransportInternal, HasResidentKey: true, HasUserVerification: true,
 			IsUserVerified: true, AutomaticPresenceSimulation: true,
-		}).Do(c)
+		}})
 		return err
 	}))
 	root := base + "/auth/user-tables/"
 	run("sign in with password", chromedp.Navigate(root+"members/login"),
 		chromedp.SetValue(`input[name=identifier]`, username), chromedp.SetValue(`input[name=password]`, password),
-		chromedp.Click(`form[action$="/login"] button[type=submit]`, chromedp.ByQuery), chromedp.WaitVisible("#table-passkey-register", chromedp.ByQuery))
+		chromedp.Click(chromedp.CSS(`form[action$="/login"] button[type=submit]`)), chromedp.WaitVisible(chromedp.CSS("#table-passkey-register")))
 	const keyName = "My passkey"
 	run("session alone cannot register a passkey",
 		chromedp.SetValue(`#table-passkey-register input[name=name]`, keyName),
-		chromedp.Click("#table-passkey-register button", chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector("#table-passkey-status").textContent === "Confirm your identity before changing a passkey."`, nil))
+		chromedp.Click(chromedp.CSS("#table-passkey-register button")),
+		chromedp.Poll[chromedp.Void](`document.querySelector("#table-passkey-status").textContent === "Confirm your identity before changing a passkey."`))
 	run("confirm the current password",
 		chromedp.SetValue(`[data-reauth-method=password] input`, password),
-		chromedp.Click(`[data-reauth-method=password] button`, chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector("#table-reauth-status").textContent.startsWith("Identity confirmed.")`, nil))
+		chromedp.Click(chromedp.CSS(`[data-reauth-method=password] button`)),
+		chromedp.Poll[chromedp.Void](`document.querySelector("#table-reauth-status").textContent.startsWith("Identity confirmed.")`))
 	run("register a resident passkey",
 		chromedp.SetValue(`#table-passkey-register input[name=name]`, keyName),
-		chromedp.Click("#table-passkey-register button", chromedp.ByQuery), chromedp.WaitReady("[data-passkey-remove]", chromedp.ByQuery))
-	run("complete forced OIDC login with a passkey", chromedp.Navigate(base+"/oidc/authorize?client_id=client"), chromedp.WaitVisible("#table-passkey-login", chromedp.ByQuery), chromedp.Click("#table-passkey-login", chromedp.ByQuery), chromedp.WaitVisible("#oidc-complete", chromedp.ByQuery))
-	run("return to account", chromedp.Navigate(root+"members/account"), chromedp.WaitReady("[data-passkey-remove]", chromedp.ByQuery))
-	run("sign out", chromedp.Click(`form[action$="/logout"] button`, chromedp.ByQuery), chromedp.WaitVisible("#table-passkey-login", chromedp.ByQuery))
-	run("reject a passkey from another table", chromedp.Navigate(root+"other/login"), chromedp.Click("#table-passkey-login", chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector("#table-passkey-status").textContent === "Could not sign in with this passkey."`, nil))
-	run("sign in with a discoverable passkey", chromedp.Navigate(root+"members/login"), chromedp.Click("#table-passkey-login", chromedp.ByQuery),
-		chromedp.WaitVisible(".auth-account-identifier", chromedp.ByQuery))
+		chromedp.Click(chromedp.CSS("#table-passkey-register button")), chromedp.WaitReady(chromedp.CSS("[data-passkey-remove]")))
+	run("complete forced OIDC login with a passkey", chromedp.Navigate(base+"/oidc/authorize?client_id=client"), chromedp.WaitVisible(chromedp.CSS("#table-passkey-login")), chromedp.Click(chromedp.CSS("#table-passkey-login")), chromedp.WaitVisible(chromedp.CSS("#oidc-complete")))
+	run("return to account", chromedp.Navigate(root+"members/account"), chromedp.WaitReady(chromedp.CSS("[data-passkey-remove]")))
+	run("sign out", chromedp.Click(chromedp.CSS(`form[action$="/logout"] button`)), chromedp.WaitVisible(chromedp.CSS("#table-passkey-login")))
+	run("reject a passkey from another table", chromedp.Navigate(root+"other/login"), chromedp.Click(chromedp.CSS("#table-passkey-login")),
+		chromedp.Poll[chromedp.Void](`document.querySelector("#table-passkey-status").textContent === "Could not sign in with this passkey."`))
+	run("sign in with a discoverable passkey", chromedp.Navigate(root+"members/login"), chromedp.Click(chromedp.CSS("#table-passkey-login")),
+		chromedp.WaitVisible(chromedp.CSS(".auth-account-identifier")))
 	run("session alone cannot remove a passkey",
-		chromedp.Click("[data-passkey-remove]", chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector("#table-passkey-status").textContent === "Confirm your identity before changing a passkey."`, nil))
+		chromedp.Click(chromedp.CSS("[data-passkey-remove]")),
+		chromedp.Poll[chromedp.Void](`document.querySelector("#table-passkey-status").textContent === "Confirm your identity before changing a passkey."`))
 	run("reauthenticate with the registered passkey",
-		chromedp.Click("#table-passkey-reauth", chromedp.ByQuery),
-		chromedp.Poll(`document.querySelector("#table-reauth-status").textContent.startsWith("Identity confirmed.")`, nil))
-	run("remove passkey", chromedp.Click("[data-passkey-remove]", chromedp.ByQuery), chromedp.WaitNotPresent("[data-passkey-remove]", chromedp.ByQuery))
+		chromedp.Click(chromedp.CSS("#table-passkey-reauth")),
+		chromedp.Poll[chromedp.Void](`document.querySelector("#table-reauth-status").textContent.startsWith("Identity confirmed.")`))
+	run("remove passkey", chromedp.Click(chromedp.CSS("[data-passkey-remove]")), chromedp.WaitNotPresent(chromedp.CSS("[data-passkey-remove]")))
 }
 
 func TestUserTableEmailOTPForm(t *testing.T) {

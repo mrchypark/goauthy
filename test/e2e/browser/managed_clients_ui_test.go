@@ -3,6 +3,8 @@ package browser
 // This is deliberately opt-in: it needs the three-node browser fixture.
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -78,7 +80,7 @@ func TestManagedClientsUIAcrossPods(t *testing.T) {
 		t.Fatalf("ordinary admin page status=%d", unauth.StatusCode)
 	}
 
-	if err := chromedp.Run(ctx, chromedp.Navigate(primary+"/auth/v1/admin/clients"), managedClientsUIReady(),
+	if err := chromedp.Do(ctx, chromedp.Navigate(primary+"/auth/v1/admin/clients"), managedClientsUIReady(),
 		chromedp.Click(`a[href="/auth/v1/admin/clients/new"]`), chromedp.WaitVisible("#client-form"),
 		chromedp.SetValue("#client-id", id), chromedp.SetValue("#client-name", "Managed UI Device"),
 		chromedp.Click("#client-device"), chromedp.Click("#client-save"), chromedp.WaitVisible("#client-enabled")); err != nil {
@@ -108,17 +110,17 @@ func TestManagedClientsUIAcrossPods(t *testing.T) {
 
 	// Disable and delete are checked through the API after the UI mutation so
 	// the assertion is about persisted HA state, not merely the rendered list.
-	if err := chromedp.Run(ctx, chromedp.SetValue("#client-name", "Managed UI Device Updated"), chromedp.Click("#client-enabled"), managedUISave()); err != nil {
+	if err := chromedp.Do(ctx, chromedp.SetValue("#client-name", "Managed UI Device Updated"), chromedp.Click("#client-enabled"), managedUISave()); err != nil {
 		t.Fatalf("disable managed client through admin UI: %v", err)
 	}
 	assertManagedUIClient(t, admin, nodes, id, "Managed UI Device Updated", false, false, headers)
 	for _, base := range nodes {
 		assertManagedTokenRejected(t, deviceClient, base, bootstrapSecret, id, refreshed.AccessToken)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click("#client-enabled"), managedUISave()); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click("#client-enabled"), managedUISave()); err != nil {
 		t.Fatalf("reenable managed client: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Click("#client-delete"), chromedp.WaitVisible("#client-list"), managedClientsUIReady()); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click("#client-delete"), chromedp.WaitVisible("#client-list"), managedClientsUIReady()); err != nil {
 		t.Fatalf("delete managed client through admin UI: %v", err)
 	}
 	for _, base := range nodes {
@@ -144,18 +146,18 @@ func TestManagedClientsUIAcrossPods(t *testing.T) {
 		}
 		r.Body.Close()
 	})
-	if err := chromedp.Run(ctx, chromedp.Navigate(primary+"/auth/v1/admin/clients/new"), chromedp.WaitVisible("#client-form"), chromedp.SetValue("#client-id", confID), chromedp.SetValue("#client-name", "Managed UI Confidential"), chromedp.Click("#client-web"), chromedp.SetValue("#client-redirects", "https://rp.example.test/callback"), chromedp.Click("#client-save"), chromedp.WaitVisible("#client-secret")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(primary+"/auth/v1/admin/clients/new"), chromedp.WaitVisible("#client-form"), chromedp.SetValue("#client-id", confID), chromedp.SetValue("#client-name", "Managed UI Confidential"), chromedp.Click("#client-web"), chromedp.SetValue("#client-redirects", "https://rp.example.test/callback"), chromedp.Click("#client-save"), chromedp.WaitVisible("#client-secret")); err != nil {
 		t.Fatalf("create confidential web client through admin UI: %v", err)
 	}
 	var secretText string
-	if err := chromedp.Run(ctx, chromedp.Click("#client-secret-read"), chromedp.Poll(`document.querySelector('#client-secret')?.textContent && !document.querySelector('#client-secret').textContent.includes('hidden')`, nil), chromedp.TextContent("#client-secret", &secretText)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click("#client-secret-read"), chromedp.Poll[chromedp.Void](`document.querySelector('#client-secret')?.textContent && !document.querySelector('#client-secret').textContent.includes('hidden')`), testbrowser.Save(&secretText, chromedp.TextContent("#client-secret"))); err != nil {
 		t.Fatalf("read confidential secret through UI: %v", err)
 	}
 	oldSecret := strings.TrimSpace(strings.TrimPrefix(secretText, "Secret (copy now): "))
 	if oldSecret == "" {
 		t.Fatal("confidential UI returned empty secret")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click("#client-secret-hide"), chromedp.Poll(`document.querySelector('#client-secret')?.textContent === 'Secret is hidden.'`, nil), chromedp.Click("#client-secret-rotate"), chromedp.Poll(`document.querySelector('#client-secret')?.textContent && !document.querySelector('#client-secret').textContent.includes('hidden')`, nil), chromedp.TextContent("#client-secret", &secretText)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click("#client-secret-hide"), chromedp.Poll[chromedp.Void](`document.querySelector('#client-secret')?.textContent === 'Secret is hidden.'`), chromedp.Click("#client-secret-rotate"), chromedp.Poll[chromedp.Void](`document.querySelector('#client-secret')?.textContent && !document.querySelector('#client-secret').textContent.includes('hidden')`), testbrowser.Save(&secretText, chromedp.TextContent("#client-secret"))); err != nil {
 		t.Fatalf("rotate confidential secret through UI: %v", err)
 	}
 	newSecret := strings.TrimSpace(strings.TrimPrefix(secretText, "Secret (copy now): "))
@@ -208,13 +210,15 @@ func managedUIContext(t *testing.T, base string, cookie *http.Cookie, deleteID s
 	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	alloc, stopAlloc := chromedp.NewExecAllocator(ctx, append(chromedp.DefaultExecAllocatorOptions[:], chromedp.Headless, chromedp.NoFirstRun)...)
 	browser, stopBrowser := chromedp.NewContext(alloc)
-	chromedp.ListenTarget(browser, func(ev interface{}) {
+	chromedp.Listen(browser, func(ev interface{}) {
 		if dialog, ok := ev.(*page.EventJavascriptDialogOpening); ok && dialog.Message == "Delete client "+deleteID+" permanently?" {
-			go func() { _ = chromedp.Run(browser, page.HandleJavaScriptDialog(true)) }()
+			go func() {
+				_ = chromedp.Do(browser, testbrowser.Command(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: true}))
+			}()
 		}
 	})
 	u := mustE2EURL(t, base+"/")
-	if err := chromedp.Run(browser, englishUILocale(base), network.SetCookie(cookie.Name, cookie.Value).WithDomain(u.Hostname()).WithPath("/").WithSecure(u.Scheme == "https")); err != nil {
+	if err := chromedp.Do(browser, englishUILocale(base), testbrowser.Command(network.SetCookie, network.SetCookieParams{Secure: new(u.Scheme == "https"), Path: "/", Domain: u.Hostname(), Name: cookie.Name, Value: cookie.Value})); err != nil {
 		stopBrowser()
 		stopAlloc()
 		cancel()
@@ -223,8 +227,8 @@ func managedUIContext(t *testing.T, base string, cookie *http.Cookie, deleteID s
 	return browser, func() { stopBrowser(); stopAlloc(); cancel() }
 }
 
-func managedClientsUIReady() chromedp.Tasks {
-	return chromedp.Tasks{chromedp.WaitVisible("#client-list"), chromedp.Poll(`document.querySelector('#client-status')?.textContent !== 'Loading…'`, nil)}
+func managedClientsUIReady() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(chromedp.WaitVisible("#client-list"), chromedp.Poll[chromedp.Void](`document.querySelector('#client-status')?.textContent !== 'Loading…'`))
 }
 
 type managedUIClient struct {
@@ -237,12 +241,12 @@ type managedUIClient struct {
 	Revision              int64
 }
 
-func managedUISave() chromedp.Tasks {
-	return chromedp.Tasks{
-		chromedp.Evaluate(`window.managedClientOldForm = document.querySelector('#client-form'); true`, nil),
+func managedUISave() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
+		chromedp.Evaluate[chromedp.Void](`window.managedClientOldForm = document.querySelector('#client-form'); true`),
 		chromedp.Click("#client-save"),
-		chromedp.Poll(`document.querySelector('#client-form') !== window.managedClientOldForm && document.querySelector('#client-save') && !document.querySelector('#client-save').disabled`, nil),
-	}
+		chromedp.Poll[chromedp.Void](`document.querySelector('#client-form') !== window.managedClientOldForm && document.querySelector('#client-save') && !document.querySelector('#client-save').disabled`),
+	)
 }
 
 func cloneManagedUIHeaders(in map[string]string) map[string]string {

@@ -1,6 +1,10 @@
 package browser
 
 import (
+	"github.com/chromedp/cdproto/cdp"
+
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -91,12 +95,12 @@ func TestAuthCollectionsUIAcrossPods(t *testing.T) {
 
 	adminCtx, cancel := newCollectionUIContext(t, adminCookie, primary)
 	defer cancel()
-	if err := chromedp.Run(adminCtx, chromedp.Navigate(primary+"/auth/v1/admin/collections"), collectionUIListReady(), chromedp.Click(`a[href="/auth/v1/admin/collections/new"]`), chromedp.WaitVisible("#collection-form"), chromedp.SetValue("#collection-id", id), chromedp.SetValue("#collection-name", name), chromedp.Click("#add-collection-field"), chromedp.WaitVisible("#collection-fields .collection-field"), chromedp.SetValue(`#collection-fields [data-field-name]`, "workspace"), chromedp.SetValue(`#collection-fields [data-field-max]`, "80"), chromedp.Click(`#collection-fields [data-field-required]`), chromedp.Click("#add-collection-field"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(2) [data-field-name]`, "enabled_flag"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(2) [data-field-type]`, "boolean"), chromedp.Click("#add-collection-field"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(3) [data-field-name]`, "count"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(3) [data-field-type]`, "integer"), chromedp.Click("#add-collection-field"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(4) [data-field-name]`, "tier"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(4) [data-field-type]`, "enum"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(4) [data-field-options]`, `[" work ","personal\nteam"]`), chromedp.Click("#collection-save"), collectionUIListReady()); err != nil {
+	if err := chromedp.Do(adminCtx, chromedp.Navigate(primary+"/auth/v1/admin/collections"), collectionUIListReady(), chromedp.Click(`a[href="/auth/v1/admin/collections/new"]`), chromedp.WaitVisible("#collection-form"), chromedp.SetValue("#collection-id", id), chromedp.SetValue("#collection-name", name), chromedp.Click("#add-collection-field"), chromedp.WaitVisible("#collection-fields .collection-field"), chromedp.SetValue(`#collection-fields [data-field-name]`, "workspace"), chromedp.SetValue(`#collection-fields [data-field-max]`, "80"), chromedp.Click(`#collection-fields [data-field-required]`), chromedp.Click("#add-collection-field"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(2) [data-field-name]`, "enabled_flag"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(2) [data-field-type]`, "boolean"), chromedp.Click("#add-collection-field"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(3) [data-field-name]`, "count"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(3) [data-field-type]`, "integer"), chromedp.Click("#add-collection-field"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(4) [data-field-name]`, "tier"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(4) [data-field-type]`, "enum"), chromedp.SetValue(`#collection-fields .collection-field:nth-child(4) [data-field-options]`, `[" work ","personal\nteam"]`), chromedp.Click("#collection-save"), collectionUIListReady()); err != nil {
 		t.Fatalf("admin collection create UI: %v", err)
 	}
 	assertCollectionDefinitionUI(t, admin, nodes, id, name, true)
 
-	if err := chromedp.Run(adminCtx, chromedp.Navigate(primary+"/auth/v1/admin/collections/"+id+"/edit"), chromedp.WaitVisible("#collection-form"), chromedp.SetValue("#collection-name", name+" updated"), chromedp.Click("#collection-save"), collectionUIListReady()); err != nil {
+	if err := chromedp.Do(adminCtx, chromedp.Navigate(primary+"/auth/v1/admin/collections/"+id+"/edit"), chromedp.WaitVisible("#collection-form"), chromedp.SetValue("#collection-name", name+" updated"), chromedp.Click("#collection-save"), collectionUIListReady()); err != nil {
 		t.Fatalf("admin collection edit UI: %v", err)
 	}
 	name = name + " updated"
@@ -104,15 +108,15 @@ func TestAuthCollectionsUIAcrossPods(t *testing.T) {
 
 	ordinaryCtx, ordinaryCancel := newCollectionUIContext(t, ordinaryCookie, primary)
 	defer ordinaryCancel()
-	if err := chromedp.Run(ordinaryCtx, chromedp.Navigate(primary+"/account"), connectionUIReady()); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.Navigate(primary+"/account"), connectionUIReady()); err != nil {
 		t.Fatalf("account connections UI unavailable: %v", err)
 	}
-	if err := chromedp.Run(ordinaryCtx, chromedp.SetValue("#connections-collection", id), chromedp.Evaluate(`document.querySelector('#connections-collection').dispatchEvent(new Event('change', {bubbles:true}))`, nil), connectionUIReady(), chromedp.WaitVisible("#connections-form"), chromedp.SetValue("#connection-field-workspace", "acme"), chromedp.SetValue("#connection-field-enabled_flag", "false"), chromedp.SetValue("#connection-field-count", "9223372036854775807"), chromedp.Click("#connections-save"), chromedp.Poll(`document.querySelector('#connections-status')?.textContent === 'Connection created.'`, nil)); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.SetValue("#connections-collection", id), chromedp.Evaluate[chromedp.Void](`document.querySelector('#connections-collection').dispatchEvent(new Event('change', {bubbles:true}))`), connectionUIReady(), chromedp.WaitVisible("#connections-form"), chromedp.SetValue("#connection-field-workspace", "acme"), chromedp.SetValue("#connection-field-enabled_flag", "false"), chromedp.SetValue("#connection-field-count", "9223372036854775807"), chromedp.Click("#connections-save"), chromedp.Poll[chromedp.Void](`document.querySelector('#connections-status')?.textContent === 'Connection created.'`)); err != nil {
 		t.Fatalf("create draft connection UI: %v", err)
 	}
 	assertOwnConnectionUI(t, ordinary, nodes, id, ordinaryID, "acme")
 	assertConnectionMetadataLiterals(t, ordinary, primary, id, map[string]string{"workspace": `"acme"`, "enabled_flag": "false", "count": "9223372036854775807"})
-	if err := chromedp.Run(ordinaryCtx, chromedp.Click(`[data-connection-edit]`), chromedp.SetValue("#connection-field-workspace", "acme-roundtrip\nline"), chromedp.Click("#connections-save"), chromedp.Poll(`document.querySelector('#connections-status')?.textContent === 'Connection saved.'`, nil)); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.Click(`[data-connection-edit]`), chromedp.SetValue("#connection-field-workspace", "acme-roundtrip\nline"), chromedp.Click("#connections-save"), chromedp.Poll[chromedp.Void](`document.querySelector('#connections-status')?.textContent === 'Connection saved.'`)); err != nil {
 		t.Fatalf("full field roundtrip UI: %v", err)
 	}
 	assertConnectionMetadataLiterals(t, ordinary, primary, id, map[string]string{"workspace": `"acme-roundtrip\nline"`, "enabled_flag": "false", "count": "9223372036854775807"})
@@ -122,17 +126,17 @@ func TestAuthCollectionsUIAcrossPods(t *testing.T) {
 	definition = collectionDefinitionBody(definition)
 	definition["enabled"] = false
 	putDefinitionUI(t, admin, primary, id, revision, csrf, definition)
-	if err := chromedp.Run(ordinaryCtx, chromedp.Click("#connections-refresh"), chromedp.Poll(`document.querySelector('#connections-collection')?.options?.[0]?.textContent?.includes('(disabled)')`, nil), chromedp.Poll(`document.querySelector('#connections-save')?.disabled === true`, nil)); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.Click("#connections-refresh"), chromedp.Poll[chromedp.Void](`document.querySelector('#connections-collection')?.options?.[0]?.textContent?.includes('(disabled)')`), chromedp.Poll[chromedp.Void](`document.querySelector('#connections-save')?.disabled === true`)); err != nil {
 		t.Fatalf("disabled collection UI: %v", err)
 	}
 
 	// The stale-revision path must leave the user's typed value intact.
 	definition["enabled"] = true
 	_, revision = putDefinitionUI(t, admin, primary, id, revision+1, csrf, definition)
-	if err := chromedp.Run(ordinaryCtx, chromedp.Click("#connections-refresh"), connectionUIReady(), chromedp.Poll(`document.querySelector('#connections-save')?.disabled === false`, nil)); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.Click("#connections-refresh"), connectionUIReady(), chromedp.Poll[chromedp.Void](`document.querySelector('#connections-save')?.disabled === false`)); err != nil {
 		t.Fatalf("re-enable collection UI: %v", err)
 	}
-	if err := chromedp.Run(ordinaryCtx, chromedp.Click(`[data-connection-edit]`), chromedp.SetValue("#connection-field-workspace", "ui-stale")); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.Click(`[data-connection-edit]`), chromedp.SetValue("#connection-field-workspace", "ui-stale")); err != nil {
 		t.Fatalf("edit draft connection UI: %v", err)
 	}
 	conn := readOwnConnectionUI(t, ordinary, primary, id, ordinaryID)
@@ -143,17 +147,17 @@ func TestAuthCollectionsUIAcrossPods(t *testing.T) {
 		t.Fatal(err)
 	}
 	putConnectionUI(t, ordinary, primary, id, stringValue(conn["id"]), int64Value(conn["revision"]), ordinaryCSRF, update)
-	if err := chromedp.Run(ordinaryCtx, chromedp.Click("#connections-save"), chromedp.Poll(`document.querySelector('#connections-status')?.textContent === 'This connection changed elsewhere. Reload and try again.'`, nil), chromedp.Poll(`document.querySelector('#connection-field-workspace')?.value === 'ui-stale'`, nil)); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.Click("#connections-save"), chromedp.Poll[chromedp.Void](`document.querySelector('#connections-status')?.textContent === 'This connection changed elsewhere. Reload and try again.'`), chromedp.Poll[chromedp.Void](`document.querySelector('#connection-field-workspace')?.value === 'ui-stale'`)); err != nil {
 		t.Fatalf("stale connection preserved input UI: %v", err)
 	}
-	if err := chromedp.Run(ordinaryCtx, chromedp.Click("#connections-refresh"), connectionUIReady(), chromedp.Click(`[data-connection-edit]`), chromedp.SetValue("#connection-field-workspace", "ui-final"), chromedp.Click("#connections-save"), chromedp.Poll(`document.querySelector('#connections-status')?.textContent === 'Connection saved.'`, nil)); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.Click("#connections-refresh"), connectionUIReady(), chromedp.Click(`[data-connection-edit]`), chromedp.SetValue("#connection-field-workspace", "ui-final"), chromedp.Click("#connections-save"), chromedp.Poll[chromedp.Void](`document.querySelector('#connections-status')?.textContent === 'Connection saved.'`)); err != nil {
 		t.Fatalf("resolve stale connection UI: %v", err)
 	}
 	assertOwnConnectionUI(t, ordinary, nodes, id, ordinaryID, "ui-final")
-	if err := chromedp.Run(adminCtx, chromedp.Navigate(primary+"/auth/v1/admin/collections/"+id+"/edit"), chromedp.WaitVisible("#collection-form")); err != nil {
+	if err := chromedp.Do(adminCtx, chromedp.Navigate(primary+"/auth/v1/admin/collections/"+id+"/edit"), chromedp.WaitVisible("#collection-form")); err != nil {
 		t.Fatalf("open populated admin editor for screenshot: %v", err)
 	}
-	if err := chromedp.Run(ordinaryCtx, chromedp.Click(`[data-connection-edit]`), chromedp.WaitVisible("#connections-form")); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.Click(`[data-connection-edit]`), chromedp.WaitVisible("#connections-form")); err != nil {
 		t.Fatalf("open populated account editor for screenshot: %v", err)
 	}
 	captureCollectionScreenshots(t, adminCtx, ordinaryCtx, os.Getenv("GOAUTHY_E2E_AUTH_COLLECTIONS_SCREENSHOT_DIR"))
@@ -162,29 +166,33 @@ func TestAuthCollectionsUIAcrossPods(t *testing.T) {
 	// through the admin UI.
 	var ordinaryDialog atomic.Value
 	ordinaryDialog.Store("")
-	chromedp.ListenTarget(ordinaryCtx, func(ev interface{}) {
+	chromedp.Listen(ordinaryCtx, func(ev interface{}) {
 		if dialog, ok := ev.(*page.EventJavascriptDialogOpening); ok {
 			accept := dialog.Message == ordinaryDialog.Load().(string)
-			go func() { _ = chromedp.Run(ordinaryCtx, page.HandleJavaScriptDialog(accept)) }()
+			go func() {
+				_ = chromedp.Do(ordinaryCtx, testbrowser.Command(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: accept}))
+			}()
 		}
 	})
 	conn = readOwnConnectionUI(t, ordinary, primary, id, ordinaryID)
 	ordinaryDialog.Store("Delete connection “" + stringValue(conn["id"]) + "”?")
-	if err := chromedp.Run(ordinaryCtx, chromedp.Click(`[data-connection-delete]`), chromedp.Poll(`document.querySelector('#connections-status')?.textContent === 'Connection deleted.'`, nil)); err != nil {
+	if err := chromedp.Do(ordinaryCtx, chromedp.Click(`[data-connection-delete]`), chromedp.Poll[chromedp.Void](`document.querySelector('#connections-status')?.textContent === 'Connection deleted.'`)); err != nil {
 		t.Fatalf("delete draft connection UI: %v", err)
 	}
-	if err := chromedp.Run(adminCtx, chromedp.Navigate(primary+"/auth/v1/admin/collections/"+id), chromedp.WaitVisible("#collection-delete")); err != nil {
+	if err := chromedp.Do(adminCtx, chromedp.Navigate(primary+"/auth/v1/admin/collections/"+id), chromedp.WaitVisible("#collection-delete")); err != nil {
 		t.Fatalf("open collection delete UI: %v", err)
 	}
 	var dialogReply atomic.Value
 	dialogReply.Store("Delete collection " + name + " permanently?")
-	chromedp.ListenTarget(adminCtx, func(ev interface{}) {
+	chromedp.Listen(adminCtx, func(ev interface{}) {
 		if dialog, ok := ev.(*page.EventJavascriptDialogOpening); ok {
 			accept := dialog.Message == dialogReply.Load().(string)
-			go func() { _ = chromedp.Run(adminCtx, page.HandleJavaScriptDialog(accept)) }()
+			go func() {
+				_ = chromedp.Do(adminCtx, testbrowser.Command(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: accept}))
+			}()
 		}
 	})
-	if err := chromedp.Run(adminCtx, chromedp.Click("#collection-delete"), collectionUIListReady()); err != nil {
+	if err := chromedp.Do(adminCtx, chromedp.Click("#collection-delete"), collectionUIListReady()); err != nil {
 		t.Fatalf("delete collection UI: %v", err)
 	}
 	collectionDeleted = true
@@ -220,7 +228,7 @@ func newCollectionUIContext(t *testing.T, cookie *http.Cookie, base string) (con
 	}
 	alloc, cancelAlloc := chromedp.NewExecAllocator(ctx, options...)
 	browser, cancelBrowser := chromedp.NewContext(alloc)
-	if err := chromedp.Run(browser, englishUILocale(base)); err != nil {
+	if err := chromedp.Do(browser, englishUILocale(base)); err != nil {
 		cancelBrowser()
 		cancelAlloc()
 		cancel()
@@ -228,7 +236,7 @@ func newCollectionUIContext(t *testing.T, cookie *http.Cookie, base string) (con
 	}
 	if cookie != nil {
 		u := mustE2EURL(t, base+"/")
-		if err := chromedp.Run(browser, network.SetCookie(cookie.Name, cookie.Value).WithDomain(u.Hostname()).WithPath("/").WithSecure(u.Scheme == "https")); err != nil {
+		if err := chromedp.Do(browser, testbrowser.Command(network.SetCookie, network.SetCookieParams{Secure: new(u.Scheme == "https"), Path: "/", Domain: u.Hostname(), Name: cookie.Name, Value: cookie.Value})); err != nil {
 			cancelBrowser()
 			cancelAlloc()
 			cancel()
@@ -238,12 +246,12 @@ func newCollectionUIContext(t *testing.T, cookie *http.Cookie, base string) (con
 	return browser, func() { cancelBrowser(); cancelAlloc(); cancel() }
 }
 
-func collectionUIListReady() chromedp.Tasks {
-	return chromedp.Tasks{chromedp.WaitVisible("#collection-list"), chromedp.Poll(`document.querySelector('#collection-status')?.textContent !== 'Loading…'`, nil)}
+func collectionUIListReady() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(chromedp.WaitVisible("#collection-list"), chromedp.Poll[chromedp.Void](`document.querySelector('#collection-status')?.textContent !== 'Loading…'`))
 }
 
-func connectionUIReady() chromedp.Tasks {
-	return chromedp.Tasks{chromedp.WaitVisible("#connections-section"), chromedp.Poll(`document.querySelector('#connections-refresh')?.disabled === false`, nil)}
+func connectionUIReady() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(chromedp.WaitVisible("#connections-section"), chromedp.Poll[chromedp.Void](`document.querySelector('#connections-refresh')?.disabled === false`))
 }
 
 func captureCollectionScreenshots(t *testing.T, adminCtx, accountCtx context.Context, dir string) {
@@ -271,7 +279,7 @@ func captureCollectionScreenshots(t *testing.T, adminCtx, accountCtx context.Con
 		} {
 			var image []byte
 			var overflow bool
-			if err := chromedp.Run(screen.ctx, emulation.SetDeviceMetricsOverride(int64(viewport.w), int64(viewport.h), viewport.dpr, false), chromedp.Evaluate(`document.documentElement.scrollWidth > window.innerWidth`, &overflow), chromedp.FullScreenshot(&image, 90)); err != nil {
+			if err := chromedp.Do(screen.ctx, testbrowser.Command(emulation.SetDeviceMetricsOverride, emulation.SetDeviceMetricsOverrideParams{Width: int64(viewport.w), Height: int64(viewport.h), DeviceScaleFactor: viewport.dpr, Mobile: false}), testbrowser.Evaluate(`document.documentElement.scrollWidth > window.innerWidth`, &overflow), testbrowser.Save(&image, chromedp.FullScreenshot(90))); err != nil {
 				t.Fatalf("%s %s screenshot: %v", screen.name, viewport.name, err)
 			}
 			if overflow {
@@ -280,7 +288,7 @@ func captureCollectionScreenshots(t *testing.T, adminCtx, accountCtx context.Con
 			if err := os.WriteFile(dir+"/collections-"+screen.name+"-"+viewport.name+".png", image, 0o644); err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Run(screen.ctx, emulation.ClearDeviceMetricsOverride()); err != nil {
+			if err := chromedp.Do(screen.ctx, testbrowser.Command(emulation.ClearDeviceMetricsOverride, cdp.Empty{})); err != nil {
 				t.Fatal(err)
 			}
 		}

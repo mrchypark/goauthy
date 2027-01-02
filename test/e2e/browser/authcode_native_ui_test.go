@@ -1,7 +1,10 @@
 package browser
 
 import (
-	"encoding/base64"
+	"github.com/chromedp/cdproto/cdp"
+
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"net/http"
 	"net/url"
 	"os"
@@ -47,7 +50,7 @@ func TestAuthorizationCodeNativePasswordSubmit(t *testing.T) {
 	callback := make(chan callbackResult, 1)
 	blocked := make(chan struct{}, 1)
 	var loginRequest network.RequestID
-	chromedp.ListenTarget(ctx, func(event any) {
+	chromedp.Listen(ctx, func(event any) {
 		if entry, ok := event.(*log.EventEntryAdded); ok && strings.Contains(entry.Entry.Text, "form-action") {
 			// Record only the policy category, never the console's URL/query.
 			select {
@@ -70,12 +73,14 @@ func TestAuthorizationCodeNativePasswordSubmit(t *testing.T) {
 		}
 		location, parseErr := url.Parse(paused.Request.URL)
 		if parseErr != nil || location.Scheme != registered.Scheme || location.Host != registered.Host || location.Path != registered.Path {
-			go func() { _ = chromedp.Run(ctx, fetch.ContinueRequest(paused.RequestID)) }()
+			go func() {
+				_ = chromedp.Do(ctx, testbrowser.Command(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: paused.RequestID}))
+			}()
 			return
 		}
 		if location.Query().Get("state") != state || location.Query().Get("code") == "" {
 			go func() {
-				_ = chromedp.Run(ctx, fetch.ContinueRequest(paused.RequestID))
+				_ = chromedp.Do(ctx, testbrowser.Command(fetch.ContinueRequest, fetch.ContinueRequestParams{RequestID: paused.RequestID}))
 			}()
 			return
 		}
@@ -83,17 +88,15 @@ func TestAuthorizationCodeNativePasswordSubmit(t *testing.T) {
 		case callback <- callbackResult{location: location}:
 		default:
 		}
-		body := base64.StdEncoding.EncodeToString([]byte("<!doctype html><title>callback complete</title><p id=callback-success>success</p>"))
+		body := []byte("<!doctype html><title>callback complete</title><p id=callback-success>success</p>")
 		go func() {
-			_ = chromedp.Run(ctx, fetch.FulfillRequest(paused.RequestID, 200).
-				WithResponseHeaders([]*fetch.HeaderEntry{{Name: "Content-Type", Value: "text/html; charset=utf-8"}}).
-				WithBody(body))
+			_ = chromedp.Do(ctx, testbrowser.Command(fetch.FulfillRequest, fetch.FulfillRequestParams{Body: body, ResponseHeaders: []*fetch.HeaderEntry{{Name: "Content-Type", Value: "text/html; charset=utf-8"}}, RequestID: paused.RequestID, ResponseCode: 200}))
 		}()
 	})
 
-	if err := chromedp.Run(ctx,
-		log.Enable(),
-		fetch.Enable().WithPatterns([]*fetch.RequestPattern{{URLPattern: redirectURI + "*", RequestStage: fetch.RequestStageRequest}}),
+	if err := chromedp.Do(ctx,
+		testbrowser.Command(log.Enable, cdp.Empty{}),
+		testbrowser.Command(fetch.Enable, fetch.EnableParams{Patterns: []*fetch.RequestPattern{{URLPattern: redirectURI + "*", RequestStage: fetch.RequestStageRequest}}}),
 		chromedp.Navigate(authorizeURL),
 		chromedp.WaitVisible(`input[name="username"]`),
 		chromedp.SetValue(`input[name="username"]`, username),
@@ -113,7 +116,7 @@ func TestAuthorizationCodeNativePasswordSubmit(t *testing.T) {
 		if strings.EqualFold(callbackLocation.Scheme+"://"+callbackLocation.Host, primaryURL.Scheme+"://"+primaryURL.Host) {
 			t.Fatal("callback navigation was not cross-origin")
 		}
-		if err := chromedp.Run(ctx, chromedp.WaitVisible(`#callback-success`)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.WaitVisible(`#callback-success`)); err != nil {
 			t.Fatal("callback navigation did not render success page")
 		}
 	case <-blocked:

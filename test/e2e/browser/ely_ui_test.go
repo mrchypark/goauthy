@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -10,7 +12,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -29,7 +30,7 @@ func elyFixture(t *testing.T) (string, string, string) {
 
 func elyLogin(t *testing.T, ctx context.Context, base, username, password string) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/account/login"),
 		chromedp.WaitVisible(`input[name="username"]`),
 		chromedp.SendKeys(`input[name="username"]`, username),
@@ -41,16 +42,16 @@ func elyLogin(t *testing.T, ctx context.Context, base, username, password string
 	if err != nil || response == nil || response.Status != http.StatusOK {
 		t.Fatal("browser login submit did not reach a successful page")
 	}
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/account"), chromedp.WaitVisible(`#profile`)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/account"), chromedp.WaitVisible(`#profile`)); err != nil {
 		t.Fatal("browser-authenticated account unavailable")
 	}
 }
 
 func elyLogout(t *testing.T, ctx context.Context, base string) {
 	t.Helper()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/oidc/logout"),
-		chromedp.WaitReady(`input[name="confirmation"]`, chromedp.ByQuery),
+		chromedp.WaitReady(chromedp.CSS(`input[name="confirmation"]`)),
 	); err != nil {
 		t.Fatal("browser logout confirmation unavailable")
 	}
@@ -59,7 +60,7 @@ func elyLogout(t *testing.T, ctx context.Context, base string) {
 		t.Fatal("browser logout submit did not reach a successful page")
 	}
 	var status int
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`fetch('/account/data').then(r => r.status)`, &status, func(p *runtime.EvaluateParams) *runtime.EvaluateParams { return p.WithAwaitPromise(true) })); err != nil || status != http.StatusUnauthorized {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`fetch('/account/data').then(r => r.status)`, &status, chromedp.EvalAwaitPromise)); err != nil || status != http.StatusUnauthorized {
 		t.Fatal("logged-out browser can still access account data")
 	}
 }
@@ -69,7 +70,7 @@ func TestElyBrowserLoginLogout(t *testing.T) {
 	ctx, cancel := newCollectionUIContext(t, nil, base)
 	defer cancel()
 	elyLogin(t, ctx, base, username, password)
-	if err := chromedp.Run(ctx, chromedp.Navigate(base+"/auth/v1/admin/dashboard"), chromedp.WaitVisible(`#overview-identity, #app .ui-stat-card`)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(base+"/auth/v1/admin/dashboard"), chromedp.WaitVisible(`#overview-identity, #app .ui-stat-card`)); err != nil {
 		t.Fatal("browser-authenticated admin dashboard unavailable")
 	}
 	elyLogout(t, ctx, base)
@@ -88,13 +89,13 @@ func TestElyBrowserLoginLogout(t *testing.T) {
 		}
 	})
 	elyLogin(t, ctx, base, email, initial)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.WaitVisible(`#password-form`),
 		chromedp.SendKeys(`#password-current`, initial),
 		chromedp.SendKeys(`#password-new`, updated),
 		chromedp.SendKeys(`#password-confirm`, updated),
 		chromedp.Click(`#password-form button[type="submit"]`),
-		chromedp.Poll(`document.querySelector('#password-status')?.textContent === 'Password changed. Use the new password the next time you sign in.'`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#password-status')?.textContent === 'Password changed. Use the new password the next time you sign in.'`),
 	); err != nil {
 		t.Fatal("service user browser password change failed")
 	}
@@ -129,17 +130,17 @@ func TestElyBrandUI(t *testing.T) {
 	defer cancel()
 	elyLogin(t, ctx, base, username, password)
 	const name = "Ely Synthetic Identity"
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/auth/v1/admin/branding"),
 		chromedp.WaitVisible(`#theme-brand-name`),
 		chromedp.Clear(`#theme-brand-name`), chromedp.SendKeys(`#theme-brand-name`, name),
 		chromedp.Click(`#theme-save`),
-		chromedp.Poll(`document.querySelector('#theme-status')?.textContent === 'Theme saved.'`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#theme-status')?.textContent === 'Theme saved.'`),
 		chromedp.Reload(), chromedp.WaitVisible(`#theme-brand-name`),
-		chromedp.Poll(`document.querySelector('#theme-brand-name')?.value === 'Ely Synthetic Identity'`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#theme-brand-name')?.value === 'Ely Synthetic Identity'`),
 		chromedp.Clear(`#theme-brand-name`), chromedp.SendKeys(`#theme-brand-name`, "Discard this draft"),
 		chromedp.Click(`#theme-reload`),
-		chromedp.Poll(`document.querySelector('#theme-brand-name')?.value === 'Ely Synthetic Identity' && document.querySelector('#theme-status')?.textContent === 'Saved theme reloaded.'`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#theme-brand-name')?.value === 'Ely Synthetic Identity' && document.querySelector('#theme-status')?.textContent === 'Saved theme reloaded.'`),
 	); err != nil {
 		t.Fatal("brand save and reload through browser controls failed")
 	}
@@ -150,13 +151,13 @@ func TestElyBrandUI(t *testing.T) {
 	if err := os.WriteFile(logo, clientLogoPNG(t), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.SetUploadFiles(`#theme-logo-upload`, []string{logo}),
-		chromedp.Poll(`document.querySelector('#theme-logo-status')?.textContent === 'Logo saved.' && document.querySelector('#theme-logo-image')?.naturalWidth > 0`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#theme-logo-status')?.textContent === 'Logo saved.' && document.querySelector('#theme-logo-image')?.naturalWidth > 0`),
 		chromedp.Reload(), chromedp.WaitVisible(`#theme-logo-image`),
-		chromedp.Poll(`document.querySelector('#theme-logo-image')?.naturalWidth > 0`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#theme-logo-image')?.naturalWidth > 0`),
 		chromedp.Click(`#theme-logo-delete`), chromedp.Click(`#theme-logo-remove-confirm`),
-		chromedp.Poll(`document.querySelector('#theme-logo-status')?.textContent === 'Logo removed.'`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#theme-logo-status')?.textContent === 'Logo removed.'`),
 	); err != nil {
 		t.Fatal("brand logo upload, reload, and removal through browser controls failed")
 	}

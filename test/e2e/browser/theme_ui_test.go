@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -15,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
@@ -43,12 +44,12 @@ func TestThemeLoginUI(t *testing.T) {
 	defer cancel()
 	observer := newThemeUIObserver(ctx)
 	runThemeUIStage(t, ctx, observer, "initial setup", 5*time.Second,
-		network.Enable(),
-		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}),
+		testbrowser.Command(network.Enable, network.EnableParams{}),
+		testbrowser.Command(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "light"}}}),
 	)
 	runThemeUIStage(t, ctx, observer, "initial navigation", 15*time.Second, chromedp.Navigate(authorizeURL))
 	// BySearch also matches the selector text inside the enabled passkey script.
-	runThemeUIStage(t, ctx, observer, "initial username visibility", 10*time.Second, chromedp.WaitVisible(`input[name="username"]`, chromedp.ByQuery))
+	runThemeUIStage(t, ctx, observer, "initial username visibility", 10*time.Second, chromedp.WaitVisible(chromedp.CSS(`input[name="username"]`)))
 	runThemeUIStage(t, ctx, observer, "initial six stylesheets", 10*time.Second, themeUILoaded())
 	initialState := readThemeUIState(t, ctx, initial.Light)
 	assertThemeUILinks(t, initialState.Links, managed.ID)
@@ -58,10 +59,10 @@ func TestThemeLoginUI(t *testing.T) {
 	updated := themeUIUpdatedTheme(managed.ID)
 	putThemeUI(t, admin, primary, headers, managed.ID, updated)
 	runThemeUIStage(t, ctx, observer, "dark media", 5*time.Second,
-		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "dark"}}),
+		testbrowser.Command(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: "dark"}}}),
 	)
 	runThemeUIStage(t, ctx, observer, "updated reload", 15*time.Second, chromedp.Reload())
-	runThemeUIStage(t, ctx, observer, "updated username visibility", 10*time.Second, chromedp.WaitVisible(`input[name="username"]`, chromedp.ByQuery))
+	runThemeUIStage(t, ctx, observer, "updated username visibility", 10*time.Second, chromedp.WaitVisible(chromedp.CSS(`input[name="username"]`)))
 	runThemeUIStage(t, ctx, observer, "updated six stylesheets", 10*time.Second, themeUILoaded())
 	updatedState := readThemeUIState(t, ctx, updated.Dark)
 	assertThemeUILinks(t, updatedState.Links, managed.ID)
@@ -72,18 +73,18 @@ func TestThemeLoginUI(t *testing.T) {
 	assertThemeUIResponses(t, observer, updatedState.Links)
 }
 
-func runThemeUIStage(t *testing.T, ctx context.Context, observer *themeUIObserver, name string, timeout time.Duration, actions ...chromedp.Action) {
+func runThemeUIStage(t *testing.T, ctx context.Context, observer *themeUIObserver, name string, timeout time.Duration, actions ...chromedp.Action[chromedp.Void]) {
 	t.Helper()
 	stage, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	started := time.Now()
-	if err := chromedp.Run(stage, actions...); err != nil {
+	if err := chromedp.Do(stage, actions...); err != nil {
 		// Diagnose through the live parent context after the stage deadline expires.
 		diagnostic, stop := context.WithTimeout(ctx, 3*time.Second)
 		defer stop()
 		var state json.RawMessage
-		var matches []*cdp.Node
-		diagnosticErr := chromedp.Run(diagnostic, chromedp.Evaluate(`(() => {
+		var matches []*chromedp.Node
+		diagnosticErr := chromedp.Do(diagnostic, testbrowser.Evaluate(`(() => {
 			const input = document.querySelector('input[name="username"]');
 			return {
 				path: location.pathname,
@@ -95,7 +96,7 @@ func runThemeUIStage(t *testing.T, ctx context.Context, observer *themeUIObserve
 					path: new URL(link.href).pathname, loaded: link.sheet !== null
 				}))
 			};
-		})()`, &state), chromedp.Nodes(`input[name="username"]`, &matches, chromedp.BySearch))
+		})()`, &state), testbrowser.Save(&matches, chromedp.Nodes(chromedp.Search(`input[name="username"]`))))
 		matchNames := make([]string, 0, len(matches))
 		for _, node := range matches {
 			matchNames = append(matchNames, node.NodeName)
@@ -221,7 +222,7 @@ type themeUIObserver struct {
 
 func newThemeUIObserver(ctx context.Context) *themeUIObserver {
 	observer := &themeUIObserver{responses: make(map[string]int64)}
-	chromedp.ListenTarget(ctx, func(event any) {
+	chromedp.Listen(ctx, func(event any) {
 		observer.mu.Lock()
 		defer observer.mu.Unlock()
 		switch event := event.(type) {
@@ -243,8 +244,8 @@ func newThemeUIObserver(ctx context.Context) *themeUIObserver {
 	return observer
 }
 
-func themeUILoaded() chromedp.Action {
-	return chromedp.Poll(`(() => { const links = [...document.querySelectorAll('link[rel="stylesheet"]')]; return links.length === 6 && links.every(link => link.sheet !== null); })()`, nil)
+func themeUILoaded() chromedp.Action[chromedp.Void] {
+	return chromedp.Poll[chromedp.Void](`(() => { const links = [...document.querySelectorAll('link[rel="stylesheet"]')]; return links.length === 6 && links.every(link => link.sheet !== null); })()`)
 }
 
 type themeUIState struct {
@@ -292,7 +293,7 @@ func readThemeUIState(t *testing.T, ctx context.Context, theme branding.ThemeCSS
 		probe.remove();
 		return state;
 	})()`, strconv.Quote(text), strconv.Quote(background))
-	if err := chromedp.Run(ctx, chromedp.Evaluate(script, &state)); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(script, &state)); err != nil {
 		t.Fatalf("read computed theme colors: %v", err)
 	}
 	if !state.CSSSupportsForeground || !state.CSSSupportsBackground || state.AssignedForeground == "" || state.AssignedBackground == "" {

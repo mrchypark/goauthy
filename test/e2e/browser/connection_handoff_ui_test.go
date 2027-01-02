@@ -1,6 +1,10 @@
 package browser
 
 import (
+	"github.com/chromedp/cdproto/cdp"
+
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -22,7 +26,7 @@ func testConnectionHandoffUI(t *testing.T, owner *http.Client, base string, cook
 	state := strings.Repeat("U", 32)
 	reviewURI, digest := create(state)
 	_, _, user, password, _ := browserE2EConfig(t)
-	if err := chromedp.Run(ctx, network.ClearBrowserCookies(), chromedp.Navigate(reviewURI),
+	if err := chromedp.Do(ctx, testbrowser.Command(network.ClearBrowserCookies, cdp.Empty{}), chromedp.Navigate(reviewURI),
 		chromedp.WaitVisible(`input[name="username"]`), chromedp.SetValue(`input[name="username"]`, user), chromedp.SetValue(`input[name="password"]`, password)); err != nil {
 		t.Fatalf("open cold handoff login: %v", err)
 	}
@@ -30,14 +34,14 @@ func testConnectionHandoffUI(t *testing.T, owner *http.Client, base string, cook
 	if err != nil || loginResponse == nil || loginResponse.Status != 200 {
 		t.Fatalf("browser handoff login failed: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.WaitVisible("#handoff-approve")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.WaitVisible("#handoff-approve")); err != nil {
 		t.Fatalf("open handoff review: %v", err)
 	}
 	var validity struct {
 		Checked  bool `json:"checked"`
 		Validity bool `json:"valid"`
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const c=document.querySelector('#handoff-approve input[name="reviewed"]'); const f=document.querySelector('#handoff-approve'); return {checked:c?.checked === true, valid:f?.checkValidity() === true}; })()`, &validity)); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`(() => { const c=document.querySelector('#handoff-approve input[name="reviewed"]'); const f=document.querySelector('#handoff-approve'); return {checked:c?.checked === true, valid:f?.checkValidity() === true}; })()`, &validity)); err != nil {
 		t.Fatalf("inspect handoff approval form: %v", err)
 	}
 	if validity.Checked || validity.Validity {
@@ -45,23 +49,23 @@ func testConnectionHandoffUI(t *testing.T, owner *http.Client, base string, cook
 	}
 	if screenshot := os.Getenv("GOAUTHY_E2E_HANDOFF_SCREENSHOT"); screenshot != "" {
 		var image []byte
-		if err := chromedp.Run(ctx, chromedp.FullScreenshot(&image, 90)); err != nil {
+		if err := chromedp.Do(ctx, testbrowser.Save(&image, chromedp.FullScreenshot(90))); err != nil {
 			t.Fatalf("capture handoff screenshot: %v", err)
 		}
 		if err := os.WriteFile(screenshot, image, 0600); err != nil {
 			t.Fatalf("write handoff screenshot: %v", err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#handoff-approve button[type="submit"]`), chromedp.WaitVisible("#handoff-approve")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(`#handoff-approve button[type="submit"]`), chromedp.WaitVisible("#handoff-approve")); err != nil {
 		t.Fatalf("unchecked handoff approval: %v", err)
 	}
 	if after := mustGrantList(t, owner, connectionURL, headers); string(after) != string(before) {
 		t.Fatal("unchecked handoff approval created a grant")
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(`#handoff-approve input[name="reviewed"]`),
-		chromedp.Poll(`document.querySelector('#handoff-approve input[name="reviewed"]').checked && document.querySelector('#handoff-approve').checkValidity()`, nil),
+		chromedp.Poll[chromedp.Void](`document.querySelector('#handoff-approve input[name="reviewed"]').checked && document.querySelector('#handoff-approve').checkValidity()`),
 	); err != nil {
 		t.Fatalf("review handoff: %v", err)
 	}
@@ -74,10 +78,10 @@ func testConnectionHandoffUI(t *testing.T, owner *http.Client, base string, cook
 	}
 	var returnURI string
 	var pageMessage string
-	if err := chromedp.Run(ctx, chromedp.Text("body", &pageMessage)); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Save(&pageMessage, chromedp.Text("body"))); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#handoff-return')?.href || ''`, &returnURI)); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`document.querySelector('#handoff-return')?.href || ''`, &returnURI)); err != nil {
 		t.Fatalf("read approved handoff return: %v", err)
 	}
 	if returnURI == "" {
@@ -112,10 +116,10 @@ func testConnectionHandoffUI(t *testing.T, owner *http.Client, base string, cook
 
 	denialState := strings.Repeat("D", 32)
 	denialURI, _ := create(denialState)
-	if err := chromedp.Run(ctx, chromedp.Navigate(denialURI), chromedp.WaitVisible("#handoff-deny"), chromedp.Click(`#handoff-deny button[type="submit"]`), chromedp.WaitVisible("#handoff-return")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(denialURI), chromedp.WaitVisible("#handoff-deny"), chromedp.Click(`#handoff-deny button[type="submit"]`), chromedp.WaitVisible("#handoff-return")); err != nil {
 		t.Fatalf("deny handoff: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#handoff-return')?.href || ''`, &returnURI)); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`document.querySelector('#handoff-return')?.href || ''`, &returnURI)); err != nil {
 		t.Fatalf("read denied handoff return: %v", err)
 	}
 	assertHandoffReturn(t, returnURI, denialState, false)

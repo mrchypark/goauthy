@@ -51,10 +51,10 @@ func TestAppleCrossSiteFormPostRestoresLaxCookiesInChrome(t *testing.T) {
 	// certificate exception belong exclusively to this disposable test browser.
 	externalSite := strings.Replace(idp.URL, "127.0.0.1", "localhost", 1)
 	ctx := testbrowser.Start(t)
-	if err := chromedp.Run(ctx, security.SetIgnoreCertificateErrors(true),
+	if err := chromedp.Do(ctx, testbrowser.Command(security.SetIgnoreCertificateErrors, security.SetIgnoreCertificateErrorsParams{Ignore: true}),
 		chromedp.Navigate(server.URL+"/setup"),
 		chromedp.Navigate(externalSite),
-		chromedp.WaitVisible("#cookies-restored", chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS("#cookies-restored")),
 	); err != nil {
 		t.Fatal(err)
 	}

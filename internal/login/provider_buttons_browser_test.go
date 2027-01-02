@@ -77,13 +77,12 @@ func providerButtonsBrowserServer(t *testing.T, providers []UpstreamProvider) *h
 func providerButtonsNavigate(t *testing.T, ctx context.Context, baseURL, scheme string, width, height int64) {
 	t.Helper()
 	var luminance float64
-	if err := chromedp.Run(ctx,
-		emulation.SetEmulatedMedia().WithFeatures([]*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}}),
+	if err := chromedp.Do(ctx,
+		testbrowser.Command(emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}}}),
 		chromedp.EmulateViewport(width, height),
 		chromedp.Navigate(baseURL+"/account/login"),
 		chromedp.WaitVisible(`.provider-button`),
-		chromedp.Poll(`document.readyState === 'complete' && !!globalThis.GoAuthyI18n`, nil),
-		chromedp.Evaluate(`(() => {
+		chromedp.Poll[chromedp.Void](`document.readyState === 'complete' && !!globalThis.GoAuthyI18n`), testbrowser.Evaluate(`(() => {
 			const rgb = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number);
 			return rgb && rgb.length === 3 ? (rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722) / 255 : -1;
 		})()`, &luminance),
@@ -108,7 +107,7 @@ func providerButtonsAssertLayout(t *testing.T, ctx context.Context, total int, e
 		LabelsWrap    bool
 		More          bool
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`(() => {
 		const buttons = [...document.querySelectorAll('.provider-button')];
 		const visible = buttons.filter(button => !button.closest('details') || button.closest('details').open);
 		const marks = visible.map(button => button.querySelector('.provider-button__icon > :is(img,svg,.provider-button__monogram)'));
@@ -168,22 +167,21 @@ func providerButtonsAssertKeyboard(t *testing.T, ctx context.Context, expectMore
 	t.Helper()
 	if expectMore {
 		var closed bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`!document.querySelector('.provider-more').open`, &closed)); err != nil || !closed {
+		if err := chromedp.Do(ctx, testbrowser.Evaluate(`!document.querySelector('.provider-more').open`, &closed)); err != nil || !closed {
 			t.Fatalf("provider disclosure closed=%v err=%v", closed, err)
 		}
-		if err := chromedp.Run(ctx, chromedp.Click(`.provider-more > summary`, chromedp.ByQuery), chromedp.WaitVisible(`.provider-more[open] .provider-button`)); err != nil {
+		if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`.provider-more > summary`)), chromedp.WaitVisible(`.provider-more[open] .provider-button`)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`input[name=username]`, chromedp.ByQuery)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS(`input[name=username]`))); err != nil {
 		t.Fatal(err)
 	}
 	var focused bool
 	for range 10 {
-		if err := chromedp.Run(ctx,
-			input.DispatchKeyEvent(input.KeyDown).WithKey("Tab").WithCode("Tab"),
-			input.DispatchKeyEvent(input.KeyUp).WithKey("Tab").WithCode("Tab"),
-			chromedp.Evaluate(`document.activeElement?.matches('.provider-button') && getComputedStyle(document.activeElement).outlineStyle !== 'none'`, &focused),
+		if err := chromedp.Do(ctx,
+			testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyDown}),
+			testbrowser.Command(input.DispatchKeyEvent, input.DispatchKeyEventParams{Code: "Tab", Key: "Tab", Type: input.DispatchKeyEventTypeKeyUp}), testbrowser.Evaluate(`document.activeElement?.matches('.provider-button') && getComputedStyle(document.activeElement).outlineStyle !== 'none'`, &focused),
 		); err != nil {
 			t.Fatal(err)
 		}
@@ -192,7 +190,7 @@ func providerButtonsAssertKeyboard(t *testing.T, ctx context.Context, expectMore
 		}
 	}
 	var reachable bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`(() => {
 		const buttons = [...document.querySelectorAll('.provider-button')];
 		return buttons.length > 0 && buttons.every(button => button.tabIndex === 0 && button.hasAttribute('href'));
 	})()`, &reachable)); err != nil || !focused || !reachable {
@@ -204,7 +202,7 @@ func providerButtonsAssertInPlaceLocale(t *testing.T, ctx context.Context, total
 	t.Helper()
 	for _, tc := range []struct{ language, prefix string }{{"ko", "Google로 계속하기"}, {"en", "Continue with Google"}} {
 		var valid bool
-		if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => {
+		if err := chromedp.Do(ctx, testbrowser.Evaluate(`(() => {
 			const select = document.querySelector('[data-language-select]');
 			select.value = '`+tc.language+`';
 			select.dispatchEvent(new Event('change', {bubbles: true}));
@@ -237,10 +235,9 @@ func providerButtonsCapture(t *testing.T, ctx context.Context, baseURL, prefix s
 	} {
 		providerButtonsNavigate(t, ctx, baseURL, capture.scheme, capture.width, capture.height)
 		var image []byte
-		if err := chromedp.Run(ctx,
-			chromedp.Evaluate(`(() => { const select = document.querySelector('[data-language-select]'); select.value = 'ko'; select.dispatchEvent(new Event('change', {bubbles:true})); })()`, nil),
-			chromedp.Poll(`document.querySelector('.provider-button__label').textContent.trim() === 'Google로 계속하기'`, nil),
-			chromedp.FullScreenshot(&image, 90)); err != nil {
+		if err := chromedp.Do(ctx,
+			chromedp.Evaluate[chromedp.Void](`(() => { const select = document.querySelector('[data-language-select]'); select.value = 'ko'; select.dispatchEvent(new Event('change', {bubbles:true})); })()`),
+			chromedp.Poll[chromedp.Void](`document.querySelector('.provider-button__label').textContent.trim() === 'Google로 계속하기'`), testbrowser.Save(&image, chromedp.FullScreenshot(90))); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(directory, prefix+capture.name), image, 0o600); err != nil {

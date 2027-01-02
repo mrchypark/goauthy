@@ -16,22 +16,37 @@ func TestGuardProbeRouting(t *testing.T) {
 	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) })
 	s := &appStorage{managed: &managedha.Runtime{Host: &managedsql.Host{}}}
 	for _, tc := range []struct {
-		guard bool
-		path  string
-		want  int
+		guard  bool
+		method string
+		path   string
+		auth   string
+		want   int
 	}{
-		{false, "/recovery/probe", 204},
-		{true, "/readyz", 204},
-		{true, "/recovery/probe", 403},
-		{true, "/recovery/probe?nonce=" + strings.Repeat("a", 64), 403},
+		{false, http.MethodGet, "/recovery/probe", "Bearer invalid", 204},
+		{false, http.MethodPost, "/recovery/drain", "Bearer invalid", 204},
+		{false, http.MethodPost, "/recovery/handoff", "Bearer invalid", 204},
+		{false, http.MethodPost, "/recovery/drain-abort", "Bearer invalid", 204},
+		{true, http.MethodGet, "/readyz", "", 204},
+		{true, http.MethodGet, "/recovery/probe", "", 403},
+		{true, http.MethodGet, "/recovery/probe", "Bearer invalid", 403},
+		{true, http.MethodGet, "/recovery/probe?nonce=" + strings.Repeat("a", 64), "Bearer invalid", 403},
+		{true, http.MethodPost, "/recovery/drain", "", 403},
+		{true, http.MethodGet, "/recovery/drain", "Bearer invalid", 403},
+		{true, http.MethodPost, "/recovery/drain", "Bearer invalid", 403},
+		{true, http.MethodPost, "/recovery/handoff", "", 403},
+		{true, http.MethodPost, "/recovery/handoff", "Bearer invalid", 403},
+		{true, http.MethodPost, "/recovery/drain-abort", "", 403},
+		{true, http.MethodPost, "/recovery/drain-abort", "Bearer invalid", 403},
 	} {
 		s.guarded = tc.guard
 		w := httptest.NewRecorder()
-		r := httptest.NewRequest(http.MethodGet, tc.path, nil)
-		r.Header.Set("Authorization", "Bearer invalid")
+		r := httptest.NewRequest(tc.method, tc.path, nil)
+		if tc.auth != "" {
+			r.Header.Set("Authorization", tc.auth)
+		}
 		s.withRecoveryProbe(next).ServeHTTP(w, r)
 		if w.Code != tc.want {
-			t.Fatalf("guard=%v path=%s status=%d", tc.guard, tc.path, w.Code)
+			t.Fatalf("guard=%v method=%s path=%s auth=%q status=%d want=%d", tc.guard, tc.method, tc.path, tc.auth, w.Code, tc.want)
 		}
 	}
 }

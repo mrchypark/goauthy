@@ -23,6 +23,7 @@ import (
 	"github.com/mrchypark/goauthy/internal/backupschedule"
 	"github.com/mrchypark/goauthy/internal/storage"
 	"github.com/mrchypark/rhiza"
+	"github.com/mrchypark/rhiza/pkg/checkpoint"
 )
 
 func TestArgumentsFailBeforeConfiguration(t *testing.T) {
@@ -382,33 +383,50 @@ func TestOperatorS3Roundtrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			checkpointCurrent := path.Join(sourcePrefix, config.ClusterID, "checkpoint/CURRENT")
-			deadline := time.Now().Add(30 * time.Second)
-			ticker := time.NewTicker(100 * time.Millisecond)
-			for {
-				exists, err := sourceBucket.Exists(ctx, checkpointCurrent)
-				if err != nil {
-					ticker.Stop()
-					_ = sourceBucket.Close()
-					t.Fatal(err)
+			func() {
+				defer sourceBucket.Close()
+				prefix := path.Join(sourcePrefix, config.ClusterID, "checkpoint")
+				wait, stop := context.WithTimeout(ctx, 30*time.Second)
+				defer stop()
+				ticker := time.NewTicker(100 * time.Millisecond)
+				defer ticker.Stop()
+				for {
+					exists, err := sourceBucket.Exists(wait, path.Join(prefix, "CURRENT"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					// CURRENT is visible before the publisher releases its lease.
+					if exists {
+						reader, err := sourceBucket.Get(wait, path.Join(prefix, "PUBLISHER"))
+						if err != nil {
+							t.Fatal(err)
+						}
+						var claim checkpoint.PublisherClaim
+						err = json.NewDecoder(reader).Decode(&claim)
+						reader.Close()
+						if err != nil {
+							t.Fatal(err)
+						}
+						if claim.LeaseUntilMS > 0 && claim.LeaseUntilMS <= time.Now().UnixMilli() {
+							return
+						}
+					}
+					select {
+					case <-wait.Done():
+						t.Fatalf("waiting for checkpoint publication: %v", wait.Err())
+					case <-ticker.C:
+					}
 				}
-				if exists {
-					ticker.Stop()
-					_ = sourceBucket.Close()
-					break
-				}
-				if time.Now().After(deadline) {
-					ticker.Stop()
-					_ = sourceBucket.Close()
-					t.Fatalf("timed out waiting for certified checkpoint at %s", checkpointCurrent)
-				}
-				select {
-				case <-ctx.Done():
-					ticker.Stop()
-					_ = sourceBucket.Close()
-					t.Fatal(ctx.Err())
-				case <-ticker.C:
-				}
+			}()
+			// Keep the certified checkpoint stable while testing suffix replay.
+			// Concurrent checkpoint publication has its own checkpoint-busy gate.
+			if err := db.Close(); err != nil {
+				t.Fatal(err)
+			}
+			config.CheckpointInterval = time.Hour
+			db, err = rhiza.Open(ctx, config)
+			if err != nil {
+				t.Fatal(err)
 			}
 			execute("suffix", `INSERT INTO backup_markers VALUES ('suffix')`)
 		}

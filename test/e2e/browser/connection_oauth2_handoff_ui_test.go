@@ -1,6 +1,10 @@
 package browser
 
 import (
+	"github.com/chromedp/cdproto/cdp"
+
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"encoding/json"
 	"io"
 	"net/http"
@@ -89,14 +93,14 @@ func createOAuth2GrantHandoffUI(t *testing.T, owner *http.Client, base string, c
 	ctx, cancel := newCollectionUIContext(t, cookie, base)
 	defer cancel()
 	_, _, user, password, _ := browserE2EConfig(t)
-	if err := chromedp.Run(ctx, network.ClearBrowserCookies(), chromedp.Navigate(start.ReviewURI), chromedp.WaitVisible(`input[name="username"]`), chromedp.SetValue(`input[name="username"]`, user), chromedp.SetValue(`input[name="password"]`, password)); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Command(network.ClearBrowserCookies, cdp.Empty{}), chromedp.Navigate(start.ReviewURI), chromedp.WaitVisible(`input[name="username"]`), chromedp.SetValue(`input[name="username"]`, user), chromedp.SetValue(`input[name="password"]`, password)); err != nil {
 		t.Fatalf("open OAuth2 handoff login: %v", err)
 	}
 	response, err := chromedp.RunResponse(ctx, chromedp.Click(`button[type="submit"]`))
 	if err != nil || response == nil || response.Status != http.StatusOK {
 		t.Fatalf("OAuth2 handoff login failed: %v", err)
 	}
-	if err := chromedp.Run(ctx, chromedp.WaitVisible("#handoff-approve")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.WaitVisible("#handoff-approve")); err != nil {
 		t.Fatalf("open OAuth2 handoff review: %v", err)
 	}
 	var review struct {
@@ -104,20 +108,20 @@ func createOAuth2GrantHandoffUI(t *testing.T, owner *http.Client, base string, c
 		Digest         string
 		Text           string
 	}
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`(() => { const f=document.querySelector('#handoff-approve'), c=f?.querySelector('input[name="reviewed"]'), d=f?.querySelector('input[name="review_digest"]'); return {checked:c?.checked===true, valid:f?.checkValidity()===true, digest:d?.value||'', text:document.body?.textContent||''}; })()`, &review)); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`(() => { const f=document.querySelector('#handoff-approve'), c=f?.querySelector('input[name="reviewed"]'), d=f?.querySelector('input[name="review_digest"]'); return {checked:c?.checked===true, valid:f?.checkValidity()===true, digest:d?.value||'', text:document.body?.textContent||''}; })()`, &review)); err != nil {
 		t.Fatalf("inspect OAuth2 handoff review: %v", err)
 	}
 	refreshWarning := strings.Contains(review.Text, "Refresh delegation is enabled")
 	if review.Checked || review.Valid || review.Digest != start.Review.ReviewDigest || !strings.Contains(review.Text, start.Review.OAuth2.ProviderID) || !strings.Contains(review.Text, start.Review.OAuth2.AccountID) || !strings.Contains(review.Text, start.Review.OAuth2.Scopes[0]) || !strings.Contains(review.Text, "access token") || !strings.Contains(review.Text, "No refresh token or client secret") || refreshWarning != allowRefresh {
 		t.Fatal("OAuth2 handoff review contract failed")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#handoff-approve button[type="submit"]`), chromedp.WaitVisible("#handoff-approve")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(`#handoff-approve button[type="submit"]`), chromedp.WaitVisible("#handoff-approve")); err != nil {
 		t.Fatalf("unchecked OAuth2 handoff approval: %v", err)
 	}
 	if after := mustGrantList(t, owner, base+"/auth/v1/account/connections/"+url.PathEscape(collection)+"/"+url.PathEscape(connection), headers); string(after) != string(before) {
 		t.Fatal("unchecked OAuth2 handoff approval created a grant")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#handoff-approve input[name="reviewed"]`), chromedp.Poll(`document.querySelector('#handoff-approve input[name="reviewed"]').checked && document.querySelector('#handoff-approve').checkValidity()`, nil)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(`#handoff-approve input[name="reviewed"]`), chromedp.Poll[chromedp.Void](`document.querySelector('#handoff-approve input[name="reviewed"]').checked && document.querySelector('#handoff-approve').checkValidity()`)); err != nil {
 		t.Fatalf("review OAuth2 handoff: %v", err)
 	}
 	response, err = chromedp.RunResponse(ctx, chromedp.Click(`#handoff-approve button[type="submit"]`))
@@ -125,7 +129,7 @@ func createOAuth2GrantHandoffUI(t *testing.T, owner *http.Client, base string, c
 		t.Fatalf("approve OAuth2 handoff: %v", err)
 	}
 	var returnLink string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#handoff-return')?.href || ''`, &returnLink)); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`document.querySelector('#handoff-return')?.href || ''`, &returnLink)); err != nil {
 		t.Fatal("read OAuth2 handoff return")
 	}
 	parsed, err := url.Parse(returnLink)

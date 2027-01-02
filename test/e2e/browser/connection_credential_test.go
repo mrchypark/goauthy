@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"encoding/json"
 	"io"
 	"net/http"
@@ -221,18 +223,18 @@ func credentialDeliveryHandoffGrant(t *testing.T, owner *http.Client, base strin
 	before := lenGrantList(t, mustGrantList(t, owner, connectionURL, headers))
 	ctx, cancel := newCollectionUIContext(t, cookie, base)
 	defer cancel()
-	if err := chromedp.Run(ctx, chromedp.Navigate(start.ReviewURI), chromedp.WaitVisible("#handoff-approve")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Navigate(start.ReviewURI), chromedp.WaitVisible("#handoff-approve")); err != nil {
 		t.Fatalf("open credential handoff: %v", err)
 	}
 	var pageText string
-	if err := chromedp.Run(ctx, chromedp.TextContent("#main-content", &pageText)); err != nil || !strings.Contains(pageText, "The service will receive your original API key") || !strings.Contains(pageText, "cannot recall a key already delivered") || strings.Contains(pageText, "not your API key") || strings.Contains(pageText, "e2e-rotated-key") || !strings.Contains(pageText, digest) {
+	if err := chromedp.Do(ctx, testbrowser.Save(&pageText, chromedp.TextContent("#main-content"))); err != nil || !strings.Contains(pageText, "The service will receive your original API key") || !strings.Contains(pageText, "cannot recall a key already delivered") || strings.Contains(pageText, "not your API key") || strings.Contains(pageText, "e2e-rotated-key") || !strings.Contains(pageText, digest) {
 		t.Fatal("credential handoff page omitted raw-key warning")
 	}
 	var valid bool
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#handoff-approve')?.checkValidity() === true`, &valid)); err != nil || valid {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`document.querySelector('#handoff-approve')?.checkValidity() === true`, &valid)); err != nil || valid {
 		t.Fatal("credential handoff approval was valid before review")
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#handoff-approve button[type="submit"]`), chromedp.WaitVisible("#handoff-approve")); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(`#handoff-approve button[type="submit"]`), chromedp.WaitVisible("#handoff-approve")); err != nil {
 		t.Fatalf("unchecked credential handoff approval: %v", err)
 	}
 	if got := lenGrantList(t, mustGrantList(t, owner, connectionURL, headers)); got != before {
@@ -240,14 +242,14 @@ func credentialDeliveryHandoffGrant(t *testing.T, owner *http.Client, base strin
 	}
 	if screenshot := os.Getenv("GOAUTHY_E2E_HANDOFF_SCREENSHOT"); screenshot != "" {
 		var image []byte
-		if err := chromedp.Run(ctx, chromedp.FullScreenshot(&image, 90)); err != nil {
+		if err := chromedp.Do(ctx, testbrowser.Save(&image, chromedp.FullScreenshot(90))); err != nil {
 			t.Fatalf("capture credential handoff screenshot: %v", err)
 		}
 		if err := os.WriteFile(screenshot, image, 0600); err != nil {
 			t.Fatalf("write credential handoff screenshot: %v", err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Click(`#handoff-approve input[name="reviewed"]`)); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click(`#handoff-approve input[name="reviewed"]`)); err != nil {
 		t.Fatal(err)
 	}
 	response, err := chromedp.RunResponse(ctx, chromedp.Click(`#handoff-approve button[type="submit"]`))
@@ -255,7 +257,7 @@ func credentialDeliveryHandoffGrant(t *testing.T, owner *http.Client, base strin
 		t.Fatalf("approve credential handoff: %v", err)
 	}
 	var href string
-	if err := chromedp.Run(ctx, chromedp.Evaluate(`document.querySelector('#handoff-return')?.href || ''`, &href)); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Evaluate(`document.querySelector('#handoff-return')?.href || ''`, &href)); err != nil {
 		t.Fatal("read credential handoff return")
 	}
 	u, err := url.Parse(href)

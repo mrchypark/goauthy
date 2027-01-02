@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"net/http"
 	"net/url"
 	"os"
@@ -19,30 +21,31 @@ func oauth2ConnectionUIAction(t *testing.T, cookie *http.Cookie, base, collectio
 	t.Helper()
 	ctx, cancel := newCollectionUIContext(t, cookie, base)
 	defer cancel()
-	chromedp.ListenTarget(ctx, func(event any) {
+	chromedp.Listen(ctx, func(event any) {
 		if _, ok := event.(*page.EventJavascriptDialogOpening); ok {
-			go func() { _ = chromedp.Run(ctx, page.HandleJavaScriptDialog(true)) }()
+			go func() {
+				_ = chromedp.Do(ctx, testbrowser.Command(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: true}))
+			}()
 		}
 	})
 	selector := func(name string) string { return `[data-` + name + `="` + connection + `"]` }
 	js := func(name string) string { return "document.querySelector(" + quoteJS(selector(name)) + ")" }
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/account"), connectionUIReady(),
 		chromedp.SetValue("#connections-collection", collection),
-		chromedp.Evaluate(`document.querySelector('#connections-collection').dispatchEvent(new Event('change',{bubbles:true}))`, nil),
+		chromedp.Evaluate[chromedp.Void](`document.querySelector('#connections-collection').dispatchEvent(new Event('change',{bubbles:true}))`),
 		connectionUIReady(), chromedp.Click(selector("connection-oauth2")),
-		chromedp.Poll(js("oauth2-check")+`?.disabled === false && `+js("oauth2-panel")+`?.dataset.oauth2State !== undefined`, nil),
+		chromedp.Poll[chromedp.Void](js("oauth2-check")+`?.disabled === false && `+js("oauth2-panel")+`?.dataset.oauth2State !== undefined`),
 	); err != nil {
 		t.Fatalf("open OAuth connection controls: %v", err)
 	}
 	if action == "start" {
 		var destination string
-		if err := chromedp.Run(ctx,
+		if err := chromedp.Do(ctx,
 			chromedp.SetValue(selector("oauth2-provider"), provider),
-			chromedp.Evaluate(js("oauth2-provider")+`.dispatchEvent(new Event('change',{bubbles:true}))`, nil),
+			chromedp.Evaluate[chromedp.Void](js("oauth2-provider")+`.dispatchEvent(new Event('change',{bubbles:true}))`),
 			chromedp.Click(selector("oauth2-start")),
-			chromedp.Poll(js("oauth2-continue")+`?.hidden === false`, nil),
-			chromedp.Evaluate(js("oauth2-continue")+`.href`, &destination),
+			chromedp.Poll[chromedp.Void](js("oauth2-continue")+`?.hidden === false`), testbrowser.Evaluate(js("oauth2-continue")+`.href`, &destination),
 		); err != nil {
 			t.Fatalf("start OAuth authorization from UI: %v", err)
 		}
@@ -58,7 +61,7 @@ func oauth2ConnectionUIAction(t *testing.T, cookie *http.Cookie, base, collectio
 	if action == "reconnect" {
 		if path := os.Getenv("GOAUTHY_E2E_OAUTH2_CONNECTION_SCREENSHOT"); path != "" {
 			var screenshot []byte
-			if err := chromedp.Run(ctx, chromedp.FullScreenshot(&screenshot, 90)); err != nil {
+			if err := chromedp.Do(ctx, testbrowser.Save(&screenshot, chromedp.FullScreenshot(90))); err != nil {
 				t.Fatal("capture OAuth connection panel failed")
 			}
 			if err := os.WriteFile(path, screenshot, 0600); err != nil {
@@ -66,9 +69,9 @@ func oauth2ConnectionUIAction(t *testing.T, cookie *http.Cookie, base, collectio
 			}
 		}
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Click(selector("oauth2-"+action)),
-		chromedp.Poll(js("oauth2-panel")+`.dataset.oauth2State === `+quoteJS(state)+` && `+js("oauth2-panel")+`.dataset.oauth2Version === `+quoteJS(strconv.FormatInt(version, 10))+` && `+js("oauth2-check")+`.disabled === false`, nil),
+		chromedp.Poll[chromedp.Void](js("oauth2-panel")+`.dataset.oauth2State === `+quoteJS(state)+` && `+js("oauth2-panel")+`.dataset.oauth2Version === `+quoteJS(strconv.FormatInt(version, 10))+` && `+js("oauth2-check")+`.disabled === false`),
 	); err != nil {
 		t.Fatalf("OAuth connection UI %s: %v", action, err)
 	}
@@ -82,7 +85,7 @@ func completeOAuth2Browser(t *testing.T, cookie *http.Cookie, base, authorizatio
 	ctx, cancel := newCollectionUIContext(t, cookie, base)
 	defer cancel()
 	responses := make(chan *network.Response, 1)
-	chromedp.ListenTarget(ctx, func(event any) {
+	chromedp.Listen(ctx, func(event any) {
 		if received, ok := event.(*network.EventResponseReceived); ok && strings.HasPrefix(received.Response.URL, callbackURL+"?") {
 			select {
 			case responses <- received.Response:
@@ -91,11 +94,9 @@ func completeOAuth2Browser(t *testing.T, cookie *http.Cookie, base, authorizatio
 		}
 	})
 	var body, accountLink string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(authorizationURL),
-		chromedp.WaitVisible("#oauth2-complete"),
-		chromedp.OuterHTML("html", &body),
-		chromedp.Evaluate(`document.querySelector('#oauth2-account-link').href`, &accountLink),
+		chromedp.WaitVisible("#oauth2-complete"), testbrowser.Save(&body, chromedp.OuterHTML("html")), testbrowser.Evaluate(`document.querySelector('#oauth2-account-link').href`, &accountLink),
 	); err != nil {
 		t.Fatal("OAuth browser navigation did not reach the completion page")
 	}
@@ -127,14 +128,14 @@ func completeOAuth2Browser(t *testing.T, cookie *http.Cookie, base, authorizatio
 	}
 	if path := os.Getenv("GOAUTHY_E2E_OAUTH2_CALLBACK_SCREENSHOT"); path != "" {
 		var screenshot []byte
-		if err := chromedp.Run(ctx, chromedp.FullScreenshot(&screenshot, 90)); err != nil {
+		if err := chromedp.Do(ctx, testbrowser.Save(&screenshot, chromedp.FullScreenshot(90))); err != nil {
 			t.Fatal("capture OAuth completion page failed")
 		}
 		if err := os.WriteFile(path, screenshot, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := chromedp.Run(ctx, chromedp.Click("#oauth2-account-link"), connectionUIReady()); err != nil {
+	if err := chromedp.Do(ctx, chromedp.Click("#oauth2-account-link"), connectionUIReady()); err != nil {
 		t.Fatal("return from OAuth completion to account failed")
 	}
 }

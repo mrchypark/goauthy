@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -59,20 +61,22 @@ func TestAdminCatalogSessionsUIAcrossPods(t *testing.T) {
 	defer cancelBrowser()
 	var expectedDialog atomic.Value
 	expectedDialog.Store("")
-	chromedp.ListenTarget(browser, func(ev interface{}) {
+	chromedp.Listen(browser, func(ev interface{}) {
 		if dialog, ok := ev.(*page.EventJavascriptDialogOpening); ok {
 			accept := dialog.Message == expectedDialog.Load().(string) && dialog.Message != ""
-			go func() { _ = chromedp.Run(browser, page.HandleJavaScriptDialog(accept)) }()
+			go func() {
+				_ = chromedp.Do(browser, testbrowser.Command(page.HandleJavaScriptDialog, page.HandleJavaScriptDialogParams{Accept: accept}))
+			}()
 		}
 	})
 	parsed, err := url.Parse(primary)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Run(browser, englishUILocale(primary), network.SetCookie(adminCookie.Name, adminCookie.Value).WithDomain(parsed.Hostname()).WithPath("/").WithSecure(parsed.Scheme == "https"), chromedp.Navigate(primary+"/auth/v1/admin/attributes"), catalogListReady()); err != nil {
+	if err := chromedp.Do(browser, englishUILocale(primary), testbrowser.Command(network.SetCookie, network.SetCookieParams{Secure: new(parsed.Scheme == "https"), Path: "/", Domain: parsed.Hostname(), Name: adminCookie.Name, Value: adminCookie.Value}), chromedp.Navigate(primary+"/auth/v1/admin/attributes"), catalogListReady()); err != nil {
 		t.Fatalf("catalog UI unavailable: %v", err)
 	}
-	if err := chromedp.Run(browser,
+	if err := chromedp.Do(browser,
 		chromedp.Click("#catalog-new"), chromedp.WaitVisible("#catalog-form"),
 		chromedp.SetValue("#catalog-name", attributeName), chromedp.SetValue("#catalog-desc", "UI catalog attribute"),
 		chromedp.SetValue("#catalog-default", `{"tier":"gold","enabled":true}`), chromedp.SetValue("#catalog-type", "email"),
@@ -81,7 +85,7 @@ func TestAdminCatalogSessionsUIAcrossPods(t *testing.T) {
 		t.Fatalf("attribute CRUD UI: %v", err)
 	}
 	assertCatalogAttribute(t, adminClient, primary, attributeName, "UI catalog attribute")
-	if err := chromedp.Run(browser,
+	if err := chromedp.Do(browser,
 		chromedp.Click(`a[href="/auth/v1/admin/attributes/`+attributeName+`"]`), chromedp.WaitVisible("#catalog-form"),
 		chromedp.SetValue("#catalog-desc", "UI catalog attribute updated"), chromedp.Click("#catalog-form button[type=submit]"), catalogListReady(),
 	); err != nil {
@@ -91,26 +95,26 @@ func TestAdminCatalogSessionsUIAcrossPods(t *testing.T) {
 		assertCatalogAttribute(t, adminClient, node, attributeName, "UI catalog attribute updated")
 	}
 
-	if err := chromedp.Run(browser, chromedp.Navigate(primary+"/auth/v1/admin/scopes"), catalogListReady(), chromedp.Click("#catalog-new"), chromedp.WaitVisible("#catalog-form"), chromedp.SetValue("#catalog-name", scopeName), chromedp.SetValue("#catalog-access", attributeName), chromedp.SetValue("#catalog-id", attributeName), chromedp.Click("#catalog-form button[type=submit]"), catalogListReady()); err != nil {
+	if err := chromedp.Do(browser, chromedp.Navigate(primary+"/auth/v1/admin/scopes"), catalogListReady(), chromedp.Click("#catalog-new"), chromedp.WaitVisible("#catalog-form"), chromedp.SetValue("#catalog-name", scopeName), chromedp.SetValue("#catalog-access", attributeName), chromedp.SetValue("#catalog-id", attributeName), chromedp.Click("#catalog-form button[type=submit]"), catalogListReady()); err != nil {
 		t.Fatalf("scope CRUD UI: %v", err)
 	}
 	assertCatalogScope(t, adminClient, primary, scopeName, attributeName, false)
-	if err := chromedp.Run(browser, chromedp.Click(`a[href="/auth/v1/admin/scopes/`+scopeName+`"]`), chromedp.WaitVisible("#catalog-form"), chromedp.Click("#catalog-root"), chromedp.Click("#catalog-form button[type=submit]"), catalogListReady()); err != nil {
+	if err := chromedp.Do(browser, chromedp.Click(`a[href="/auth/v1/admin/scopes/`+scopeName+`"]`), chromedp.WaitVisible("#catalog-form"), chromedp.Click("#catalog-root"), chromedp.Click("#catalog-form button[type=submit]"), catalogListReady()); err != nil {
 		t.Fatalf("scope edit UI: %v", err)
 	}
 	for _, node := range nodes {
 		assertCatalogScope(t, adminClient, node, scopeName, attributeName, true)
 	}
 	expectedDialog.Store("Delete this scope permanently?")
-	if err := chromedp.Run(browser, chromedp.Click(`a[href="/auth/v1/admin/scopes/`+scopeName+`"]`), chromedp.WaitVisible("#catalog-form"), chromedp.Click("#catalog-delete"), catalogListReady(), chromedp.WaitNotPresent(`a[href="/auth/v1/admin/scopes/`+scopeName+`"]`)); err != nil {
+	if err := chromedp.Do(browser, chromedp.Click(`a[href="/auth/v1/admin/scopes/`+scopeName+`"]`), chromedp.WaitVisible("#catalog-form"), chromedp.Click("#catalog-delete"), catalogListReady(), chromedp.WaitNotPresent(`a[href="/auth/v1/admin/scopes/`+scopeName+`"]`)); err != nil {
 		t.Fatalf("scope delete UI: %v", err)
 	}
 	expectedDialog.Store("Delete this attribute permanently?")
-	if err := chromedp.Run(browser, chromedp.Navigate(primary+"/auth/v1/admin/attributes"), catalogListReady(), chromedp.Click(`a[href="/auth/v1/admin/attributes/`+attributeName+`"]`), chromedp.WaitVisible("#catalog-form"), chromedp.Click("#catalog-delete"), catalogListReady(), chromedp.WaitNotPresent(`a[href="/auth/v1/admin/attributes/`+attributeName+`"]`)); err != nil {
+	if err := chromedp.Do(browser, chromedp.Navigate(primary+"/auth/v1/admin/attributes"), catalogListReady(), chromedp.Click(`a[href="/auth/v1/admin/attributes/`+attributeName+`"]`), chromedp.WaitVisible("#catalog-form"), chromedp.Click("#catalog-delete"), catalogListReady(), chromedp.WaitNotPresent(`a[href="/auth/v1/admin/attributes/`+attributeName+`"]`)); err != nil {
 		t.Fatalf("attribute delete UI: %v", err)
 	}
 
-	if err := chromedp.Run(browser, chromedp.Navigate(primary+"/auth/v1/admin/sessions"), sessionListReady(), chromedp.SetValue("#session-state", "Auth"), chromedp.Click("#session-filter button[type=submit]"), sessionListReady()); err != nil {
+	if err := chromedp.Do(browser, chromedp.Navigate(primary+"/auth/v1/admin/sessions"), sessionListReady(), chromedp.SetValue("#session-state", "Auth"), chromedp.Click("#session-filter button[type=submit]"), sessionListReady()); err != nil {
 		t.Fatalf("session list/filter UI: %v", err)
 	}
 	for _, node := range nodes {
@@ -121,11 +125,11 @@ func TestAdminCatalogSessionsUIAcrossPods(t *testing.T) {
 		}
 	}
 	var sessionID string
-	if err := chromedp.Run(browser, chromedp.Evaluate(`(()=>{const want=`+jsonString(ordinaryID)+`; const row=[...document.querySelectorAll('#session-table tbody tr')].find(x=>x.textContent.includes(want)); return row?.querySelector('[data-revoke-session]')?.dataset.revokeSession || '';})()`, &sessionID)); err != nil || sessionID == "" {
+	if err := chromedp.Do(browser, testbrowser.Evaluate(`(()=>{const want=`+jsonString(ordinaryID)+`; const row=[...document.querySelectorAll('#session-table tbody tr')].find(x=>x.textContent.includes(want)); return row?.querySelector('[data-revoke-session]')?.dataset.revokeSession || '';})()`, &sessionID)); err != nil || sessionID == "" {
 		t.Fatalf("ordinary session not listed id=%q err=%v", sessionID, err)
 	}
 	expectedDialog.Store("Revoke this browser session?")
-	if err := chromedp.Run(browser, chromedp.Click(`[data-revoke-session="`+sessionID+`"]`, chromedp.ByQuery), chromedp.WaitNotPresent(`[data-revoke-session="`+sessionID+`"]`), sessionListReady()); err != nil {
+	if err := chromedp.Do(browser, chromedp.Click(chromedp.CSS(`[data-revoke-session="`+sessionID+`"]`)), chromedp.WaitNotPresent(`[data-revoke-session="`+sessionID+`"]`), sessionListReady()); err != nil {
 		t.Fatalf("session revoke UI: %v", err)
 	}
 	for _, node := range nodes {
@@ -246,10 +250,10 @@ func assertCatalogScope(t *testing.T, client *http.Client, base, name, attribute
 	t.Fatalf("scope %q binding not persisted", name)
 }
 
-func catalogListReady() chromedp.Tasks {
-	return chromedp.Tasks{chromedp.WaitVisible("#catalog-list"), chromedp.Poll(`document.querySelector('#catalog-status')?.textContent !== 'Loading…' && document.querySelector('#catalog-status')?.textContent?.length > 0`, nil)}
+func catalogListReady() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(chromedp.WaitVisible("#catalog-list"), chromedp.Poll[chromedp.Void](`document.querySelector('#catalog-status')?.textContent !== 'Loading…' && document.querySelector('#catalog-status')?.textContent?.length > 0`))
 }
-func sessionListReady() chromedp.Tasks {
-	return chromedp.Tasks{chromedp.WaitVisible("#session-table"), chromedp.Poll(`document.querySelector('#session-status')?.textContent !== 'Loading…' && document.querySelector('#session-status')?.textContent?.length > 0`, nil)}
+func sessionListReady() chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(chromedp.WaitVisible("#session-table"), chromedp.Poll[chromedp.Void](`document.querySelector('#session-status')?.textContent !== 'Loading…' && document.querySelector('#session-status')?.textContent?.length > 0`))
 }
 func jsonString(value string) string { encoded, _ := json.Marshal(value); return string(encoded) }

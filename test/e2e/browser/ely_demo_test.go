@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"github.com/mrchypark/goauthy/internal/testbrowser"
+
 	"bytes"
 	"context"
 	"encoding/json"
@@ -110,7 +112,7 @@ func TestElyDemoSSO(t *testing.T) {
 	}
 	ctx, cancel := newCollectionUIContext(t, nil, base)
 	defer cancel()
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origins[0]+"/"), chromedp.Click(`a[href="/login"]`),
 		chromedp.WaitVisible(`input[name="username"]`),
 		chromedp.SendKeys(`input[name="username"]`, email), chromedp.SendKeys(`input[name="password"]`, userPassword),
@@ -119,19 +121,17 @@ func TestElyDemoSSO(t *testing.T) {
 		t.Fatal("Demo A browser OIDC login failed")
 	}
 	var subjectA, subjectB, emailA, emailB string
-	if err := chromedp.Run(ctx, chromedp.Text(`#account-subject`, &subjectA), chromedp.Text(`#account-email`, &emailA),
-		chromedp.Navigate(origins[1]+"/"), chromedp.Click(`a[href="/login"]`), chromedp.WaitVisible(`#account-subject`),
-		chromedp.Text(`#account-subject`, &subjectB), chromedp.Text(`#account-email`, &emailB),
-	); err != nil {
+	if err := chromedp.Do(ctx, testbrowser.Save(&subjectA, chromedp.Text(`#account-subject`)), testbrowser.Save(&emailA, chromedp.Text(`#account-email`)), chromedp.Navigate(origins[1]+"/"), chromedp.Click(`a[href="/login"]`), chromedp.WaitVisible(`#account-subject`), testbrowser.Save(&subjectB, chromedp.Text(`#account-subject`)), testbrowser.Save(&emailB, chromedp.Text(`#account-email`))); err != nil {
 		t.Fatal("Demo B did not complete SSO without credentials")
 	}
 	if subjectA != subject || subjectB != subject || emailA != email || emailB != email {
 		t.Fatal("demo apps did not verify the same synthetic identity")
 	}
 	var cookies []*network.Cookie
-	if err := chromedp.Run(ctx, chromedp.ActionFunc(func(ctx context.Context) error {
+	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, _ *chromedp.Target) error {
 		var err error
-		cookies, err = network.GetCookies().WithURLs(origins[:]).Do(ctx)
+		result, err := chromedp.Call(ctx, network.GetCookies, network.GetCookiesParams{URLs: origins[:]})
+		cookies = result.Cookies
 		return err
 	})); err != nil {
 		t.Fatal("read demo cookie metadata failed")
@@ -147,10 +147,10 @@ func TestElyDemoSSO(t *testing.T) {
 	if appCookies[0] == "" || appCookies[1] == "" || appCookies[0] == appCookies[1] {
 		t.Fatal("demo apps did not create separate sessions")
 	}
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(origins[0]+"/"), chromedp.Click(`form[action="/logout"] button`), chromedp.WaitVisible(`a[href="/login"]`),
 		chromedp.Click(`a[href="/login"]`), chromedp.WaitVisible(`input[name="username"]`),
-		chromedp.Navigate(origins[1]+"/"), chromedp.WaitVisible(`#account-subject`), chromedp.Text(`#account-subject`, &subjectB),
+		chromedp.Navigate(origins[1]+"/"), chromedp.WaitVisible(`#account-subject`), testbrowser.Save(&subjectB, chromedp.Text(`#account-subject`)),
 	); err != nil || subjectB != subject {
 		t.Fatal("A logout/forced login disturbed B session")
 	}
